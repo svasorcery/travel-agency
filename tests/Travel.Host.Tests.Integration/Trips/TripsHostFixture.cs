@@ -33,7 +33,8 @@ internal sealed class TripsHostFixture(
     TimeProvider? clock = null,
     bool flightLinks = false,
     Action<IServiceCollection>? diagnostics = null,
-    bool hotelLinks = false
+    bool hotelLinks = false,
+    bool rulesPreview = false
 ) : IAsyncDisposable
 {
     internal const string Issuer = "https://fictional.trips-host.test/realms/travel";
@@ -44,6 +45,7 @@ internal sealed class TripsHostFixture(
     private readonly TripsTestRing ring = new();
     private Factory? factory;
     internal HttpClient Client { get; private set; } = null!;
+    internal TripsProtectionProvider Protection => ring.Provider;
 
     internal string[] LinkRouteDescriptions() =>
         factory!
@@ -126,7 +128,8 @@ internal sealed class TripsHostFixture(
             clock,
             flightLinks,
             diagnostics,
-            hotelLinks
+            hotelLinks,
+            rulesPreview
         );
         factory.ClientOptions.AllowAutoRedirect = false;
         Client = factory.CreateClient();
@@ -185,7 +188,8 @@ internal sealed class TripsHostFixture(
         TimeProvider? clock,
         bool flightLinks,
         Action<IServiceCollection>? diagnostics,
-        bool hotelLinks
+        bool hotelLinks,
+        bool rulesPreview
     ) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -206,7 +210,15 @@ internal sealed class TripsHostFixture(
             builder.UseSetting("Trips:Enabled", "true");
             builder.UseSetting("Trips:FlightLinks:Enabled", flightLinks.ToString());
             builder.UseSetting("Trips:HotelLinks:Enabled", hotelLinks.ToString());
-            builder.UseSetting("Trips:Itinerary:Enabled", facts is null ? "false" : "true");
+            builder.UseSetting(
+                "Trips:Itinerary:Enabled",
+                (facts is not null || rulesPreview).ToString()
+            );
+            builder.UseSetting("Trips:OptionPreview:Enabled", rulesPreview.ToString());
+            builder.UseSetting("Trips:OptionPreview:Profile", "spb-option");
+            builder.UseSetting("Trips:OptionPreview:Catalogue", "B");
+            builder.UseSetting("Trips:SavedOptions:Enabled", rulesPreview.ToString());
+            builder.UseSetting("Trips:RuleBasedBrief:Enabled", rulesPreview.ToString());
             builder.ConfigureLogging(logging => logging.ClearProviders());
             builder.ConfigureAppConfiguration(
                 (context, configuration) =>
@@ -245,7 +257,14 @@ internal sealed class TripsHostFixture(
                             ["Flights:Duffel:BaseUrl"] = "http://127.0.0.1:1",
                             ["Flights:Providers:Frankfurter:BaseAddress"] = "http://127.0.0.1:1",
                             ["Trips:Enabled"] = "true",
-                            ["Trips:Itinerary:Enabled"] = facts is null ? "false" : "true",
+                            ["Trips:Itinerary:Enabled"] = (
+                                facts is not null || rulesPreview
+                            ).ToString(),
+                            ["Trips:OptionPreview:Enabled"] = rulesPreview.ToString(),
+                            ["Trips:OptionPreview:Profile"] = "spb-option",
+                            ["Trips:OptionPreview:Catalogue"] = "B",
+                            ["Trips:SavedOptions:Enabled"] = rulesPreview.ToString(),
+                            ["Trips:RuleBasedBrief:Enabled"] = rulesPreview.ToString(),
                             ["Trips:Protection:KeyRingPath"] = ring.Settings.KeyRingPath,
                             ["Trips:Protection:ActiveCertificatePath"] =
                                 ring.Settings.ActiveCertificatePath,
@@ -307,6 +326,10 @@ public sealed class TripsHostAuthentication(
             new("sub", owner.ToString(), ClaimValueTypes.String, TripsHostFixture.Issuer),
             new("iss", TripsHostFixture.Issuer, ClaimValueTypes.String, TripsHostFixture.Issuer),
         ];
+        if (Request.Headers.TryGetValue("X-Trips-OtherSubject", out var other))
+            claims.Add(
+                new("sub", other.ToString(), ClaimValueTypes.String, TripsHostFixture.Issuer)
+            );
         if (Request.Headers["X-Trips-Hotels-Scope"] == "true")
         {
             claims.Add(new Claim("scope", "hotels:book"));

@@ -70,6 +70,19 @@ public static class TripBriefDateNormalizer
         string text,
         DateTimeOffset referenceInstant,
         string? referenceZone
+    ) => Normalize(text, referenceInstant, referenceZone, requireExplicitPair: false, default);
+
+    internal static TripBriefDateResult ExplicitPair(
+        string text,
+        CancellationToken cancellationToken
+    ) => Normalize(text, default, null, requireExplicitPair: true, cancellationToken);
+
+    private static TripBriefDateResult Normalize(
+        string text,
+        DateTimeOffset referenceInstant,
+        string? referenceZone,
+        bool requireExplicitPair,
+        CancellationToken cancellationToken
     )
     {
         var start = BriefFields.Missing();
@@ -77,17 +90,38 @@ public static class TripBriefDateNormalizer
         var duration = BriefFields.Missing();
         var issues = new List<TripsBriefIssue>();
         var dates = new List<(TripsBriefSpan Span, DateOnly? Date, string? Problem, bool End)>();
+        var sharedRanges = new HashSet<TripsBriefSpan>();
         var relative = false;
+        var sharedMonthRange = requireExplicitPair
+            ? @"с\s+(?<first>[0-9]{1,2})\s+по\s+(?<last>[0-9]{1,2})\s+(?<month>"
+                + string.Join('|', Months)
+                + @")(?:\s+(?<year>[0-9]{4})(?:\s+года)?)?|"
+            : "";
         var datePattern =
-            @"(?<![\p{L}\p{N}])(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{2}\.[0-9]{2}\.[0-9]{4}|[0-9]{1,2}\s+(?:"
+            @"(?<![\p{L}\p{N}])(?:"
+            + sharedMonthRange
+            + @"[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{2}\.[0-9]{2}\.[0-9]{4}|[0-9]{1,2}\s+(?:"
             + string.Join('|', Months)
             + @")(?:\s+[0-9]{4}(?:\s+года)?)?|[0-9]{1,2}/[0-9]{1,2}/[0-9]{4}|послезавтра|завтра|сегодня)(?![\p{L}\p{N}])";
         foreach (Match match in TripBriefLexicon.Regex(datePattern).Matches(text))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (TripBriefLexicon.IsNegative(text, match.Index))
                 continue;
             var value = match.Value.ToLowerInvariant();
             var span = new TripsBriefSpan(match.Index, match.Index + match.Length);
+            if (match.Groups["first"].Success)
+            {
+                sharedRanges.Add(span);
+                var month = match.Groups["month"].Value.ToLowerInvariant();
+                var year = match.Groups["year"].Value;
+                foreach (var (day, endOfRange) in new[] { ("first", false), ("last", true) })
+                {
+                    var dateInRange = RussianDate(match.Groups[day].Value, month, year);
+                    dates.Add((span, dateInRange.Date, dateInRange.Problem, endOfRange));
+                }
+                continue;
+            }
             var isEnd = TripBriefLexicon
                 .Regex(
                     @"(?:^|\s)(?:по|до)\s+(?:(?:(?:в|во)\s+)?(?:"
@@ -102,7 +136,9 @@ public static class TripBriefDateNormalizer
                 relative = true;
                 var local = LocalDate(referenceInstant, referenceZone);
                 if (local is null)
-                    problem = "referenceZoneMissing";
+                    problem = requireExplicitPair
+                        ? "unsupportedDateExpression"
+                        : "referenceZoneMissing";
                 else
                 {
                     try
@@ -124,23 +160,7 @@ public static class TripBriefDateNormalizer
             else if (TripBriefLexicon.Regex(@"^[0-9]{1,2}\s+\p{L}+").IsMatch(value))
             {
                 var parts = value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length < 3)
-                    problem = "yearMissing";
-                else
-                {
-                    try
-                    {
-                        date = new DateOnly(
-                            int.Parse(parts[2], CultureInfo.InvariantCulture),
-                            Array.IndexOf(Months, parts[1]) + 1,
-                            int.Parse(parts[0], CultureInfo.InvariantCulture)
-                        );
-                    }
-                    catch (ArgumentOutOfRangeException)
-                    {
-                        problem = "invalidDate";
-                    }
-                }
+                (date, problem) = RussianDate(parts[0], parts[1], parts.ElementAtOrDefault(2));
             }
             else if (
                 DateOnly.TryParseExact(
@@ -238,6 +258,8 @@ public static class TripBriefDateNormalizer
         var weekdayConflicts = new List<TripsBriefSpan>();
         foreach (var dated in dates.Where(date => date.Date is not null))
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            var shared = sharedRanges.Contains(dated.Span);
             foreach (var (aliases, index) in Weekdays.Select((aliases, index) => (aliases, index)))
             {
                 if (index == (int)dated.Date!.Value.DayOfWeek)
@@ -256,12 +278,12 @@ public static class TripBriefDateNormalizer
                             + @")(?![\p{L}\p{M}\p{N}_-])"
                     )
                     .Match(text[dated.Span.End..]);
-                if (before.Success)
+                if (before.Success && (!shared || !dated.End))
                 {
                     var weekday = before.Groups["weekday"];
                     weekdayConflicts.Add(new(weekday.Index, weekday.Index + weekday.Length));
                 }
-                if (after.Success)
+                if (after.Success && (!shared || dated.End))
                 {
                     var weekday = after.Groups["weekday"];
                     weekdayConflicts.Add(
@@ -324,7 +346,8 @@ public static class TripBriefDateNormalizer
             }
         }
         else if (
-            start.State == "extracted"
+            !requireExplicitPair
+            && start.State == "extracted"
             && end.State == "missing"
             && duration.State == "extracted"
         )
@@ -354,6 +377,13 @@ public static class TripBriefDateNormalizer
                 @"следующие\s+выходные|выходные|следующ(?:ую|ая|ий)\s+\p{L}+|праздники|летом|зимой|весной|осенью|на\s+(?:"
                     + TripBriefLexicon.NumberPattern
                     + @")\s+(?:ночи|ночей|ночь|рабочих\s+дней)"
+                    + (
+                        requireExplicitPair && dates.Count == 0
+                            ? @"|(?<!\p{L})в\s+(?:"
+                                + TripBriefLexicon.MonthAfterPreposition
+                                + @")(?!\p{L})"
+                            : ""
+                    )
             )
             .Match(text);
         if (unsupported.Success)
@@ -379,6 +409,47 @@ public static class TripBriefDateNormalizer
                 )
             );
         }
+        if (requireExplicitPair)
+        {
+            // A duration has no separate review row in the local rules contract.
+            // Keep its evidence and require an explicit decision on the date pair.
+            var pairIssue = issues.FirstOrDefault(issue => issue.Slots.Contains("durationDays"));
+            if (
+                pairIssue is not null
+                && duration.State is "invalid" or "ambiguous" or "unsupported"
+            )
+                start = end = BriefFields.State(duration.State, pairIssue.Evidence);
+            if (dates.Any(item => item.Problem == "invalidDate"))
+                start = end = BriefFields.State("invalid", group);
+            else if (relative)
+                start = end = BriefFields.State("unsupported", group);
+            else if (group.Length > 0 && (start.State == "missing" || end.State == "missing"))
+            {
+                start = end = BriefFields.State("ambiguous", group);
+                issues.Add(
+                    BriefFields.Issue("incompleteDatePair", ["startDate", "endDate"], group)
+                );
+            }
+            issues = issues
+                .Select(issue => issue with { Slots = ["startDate", "endDate"] })
+                .ToList();
+        }
         return new(start, end, duration, issues.DistinctBy(x => x.Code).ToArray(), relative);
+    }
+
+    private static (DateOnly? Date, string? Problem) RussianDate(
+        string day,
+        string month,
+        string? year
+    )
+    {
+        if (string.IsNullOrEmpty(year))
+            return (null, "yearMissing");
+        var y = int.Parse(year, CultureInfo.InvariantCulture);
+        var m = Array.IndexOf(Months, month) + 1;
+        var d = int.Parse(day, CultureInfo.InvariantCulture);
+        return y is >= 1 and <= 9999 && m > 0 && d >= 1 && d <= DateTime.DaysInMonth(y, m)
+            ? (new DateOnly(y, m, d), null)
+            : (null, "invalidDate");
     }
 }

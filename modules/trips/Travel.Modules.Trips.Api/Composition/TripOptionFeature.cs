@@ -12,6 +12,7 @@ namespace Travel.Modules.Trips.Api.Composition;
 public sealed record TripOptionFeature(bool Enabled)
 {
     public bool SaveEnabled { get; private init; }
+    public bool RuleBasedBriefEnabled { get; private init; }
     internal Func<TripOptionPreview, bool> CanCreate { get; private init; } = _ => false;
 
     public static void Register(IHostApplicationBuilder builder, bool itineraryEnabled)
@@ -28,10 +29,12 @@ public sealed record TripOptionFeature(bool Enabled)
             config.GetValue<bool>("Trips:Itinerary:Withdrawn")
             || config.GetValue<bool>("Trips:Itinerary:Destinations:saint-petersburg:Withdrawn");
         var saving = enabled && config.GetValue<bool>("Trips:SavedOptions:Enabled");
+        var parsing = enabled && config.GetValue<bool>("Trips:RuleBasedBrief:Enabled");
         builder.Services.AddSingleton(
             new TripOptionFeature(enabled)
             {
                 SaveEnabled = saving,
+                RuleBasedBriefEnabled = parsing,
                 CanCreate = p =>
                     saving
                     && !Withdrawn()
@@ -42,6 +45,8 @@ public sealed record TripOptionFeature(bool Enabled)
         );
         if (!enabled)
             return;
+        if (parsing)
+            builder.Services.AddSingleton<RuleBasedBriefReader>();
         if (saving)
             builder.Services.AddSingleton<SavedOptionPreviewReadiness>();
         var release = CuratedItineraryRelease.ReviewedSaintPetersburgV1;

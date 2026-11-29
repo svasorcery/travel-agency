@@ -266,109 +266,7 @@ public static class TripBriefCandidateValidator
                 );
             }
         }
-        var adults = BriefFields.Missing();
-        var counts = TripBriefLexicon
-            .Regex(
-                @"(?<![\p{L}\p{N}])(?<n>"
-                    + TripBriefLexicon.NumberPattern
-                    + @")\s+(?:взрослых|взрослый|взрослого)(?!\p{L})"
-            )
-            .Matches(text)
-            .Cast<Match>()
-            .Where(match => !TripBriefLexicon.IsNegative(text, match.Index))
-            .ToArray();
-        if (counts.Length > 0)
-        {
-            var evidence = counts.Select(Span).ToArray();
-            var distinct = counts
-                .Select(x => TripBriefLexicon.Number(x.Groups["n"].Value))
-                .Distinct()
-                .ToArray();
-            if (distinct.Length > 1)
-            {
-                adults = BriefFields.State(
-                    "ambiguous",
-                    evidence,
-                    distinct
-                        .Where(n => !PartySize.Create(n).IsError)
-                        .Select(value => JsonSerializer.SerializeToElement(value))
-                );
-                issues.Add(BriefFields.Issue("adultConflict", ["adults"], evidence));
-            }
-            else if (PartySize.Create(distinct[0]).IsError)
-            {
-                adults = BriefFields.State("invalid", evidence);
-                issues.Add(BriefFields.Issue("adultBounds", ["adults"], evidence));
-            }
-            else
-                adults = BriefFields.Extract(distinct[0], evidence);
-        }
-        else
-        {
-            var composition = TripBriefLexicon
-                .Regex(
-                    @"нас\s+(?:"
-                        + TripBriefLexicon.NumberPattern
-                        + @")|(?:"
-                        + TripBriefLexicon.NumberPattern
-                        + @")\s+человека|семья"
-                )
-                .Match(text);
-            if (composition.Success)
-            {
-                adults = BriefFields.State("ambiguous", [Span(composition)]);
-                issues.Add(BriefFields.Issue("partyComposition", ["adults"], adults.Evidence));
-            }
-        }
-        var interests = BriefFields.Missing();
-        var interestMatches = Find(text, TripBriefLexicon.Interests)
-            .Where(x => !TripBriefLexicon.IsNegative(text, x.Span.Start))
-            .ToArray();
-        var none = TripBriefLexicon.Regex(@"(?<!\p{L})без\s+интересов(?!\p{L})").Match(text);
-        if (interestMatches.Length > 0)
-            interests = BriefFields.Extract(
-                TripBriefLexicon
-                    .InterestOrder.Where(id => interestMatches.Any(x => x.Value == id))
-                    .ToArray(),
-                interestMatches.Select(x => x.Span).ToArray()
-            );
-        else if (none.Success)
-            interests = BriefFields.Extract(Array.Empty<string>(), Span(none));
-        var paceMatches = Find(text, TripBriefLexicon.Paces)
-            .Where(x => !TripBriefLexicon.IsNegative(text, x.Span.Start))
-            .ToArray();
-        var paces = paceMatches.Select(x => x.Value).Distinct().ToArray();
-        var pace =
-            paces.Length == 0 ? BriefFields.Missing()
-            : paces.Length == 1
-                ? BriefFields.Extract(paces[0], paceMatches.Select(x => x.Span).ToArray())
-            : BriefFields.State(
-                "ambiguous",
-                paceMatches.Select(x => x.Span),
-                paces.Select(value => JsonSerializer.SerializeToElement(value))
-            );
-        if (paces.Length > 1)
-            issues.Add(BriefFields.Issue("paceConflict", ["pace"], pace.Evidence));
-        foreach (
-            var (code, pattern) in new[]
-            {
-                (
-                    "unsupportedMoney",
-                    @"бюджет|рублей|рубля|рубль|долларов|евро|(?<!\p{L})(?:RUB|EUR|USD)(?!\p{L})|[$€₽]"
-                ),
-                (
-                    "unsupportedChildren",
-                    @"(?<!\p{L})(?:ребёнок|ребенок|ребёнка|ребенка|дети|детей)(?!\p{L})"
-                ),
-                ("unsupportedAction", @"игнорируй|сохрани|перепиши|отправь|<script>"),
-                ("unsupportedBooking", @"забронируй|бронирование|купи\s+билет"),
-            }
-        )
-        {
-            var matches = TripBriefLexicon.Regex(pattern).Matches(text).Cast<Match>().ToArray();
-            if (matches.Length > 0)
-                issues.Add(BriefFields.Issue(code, [], matches.Select(Span).ToArray()));
-        }
+        var (adults, interests, pace) = TripBriefPreferenceRules.Analyze(text, issues);
         var dates = TripBriefDateNormalizer.Normalize(
             text,
             input.ReferenceInstant,
@@ -404,8 +302,6 @@ public static class TripBriefCandidateValidator
         string text,
         (string Value, string Aliases)[] aliases
     ) => TripBriefLexicon.FindAliases(text, aliases);
-
-    private static TripsBriefSpan Span(Match match) => new(match.Index, match.Index + match.Length);
 
     private static TripsBriefField[] Fields(TripsBriefFields fields) =>
         [

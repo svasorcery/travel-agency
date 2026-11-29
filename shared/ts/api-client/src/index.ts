@@ -55,3 +55,5 @@ export * from './trips-itinerary.types';
 export * from './trips-itinerary-api.service';
 export * from './trips-option.decoder';
 export * from './trips-option-api.service';
+export * from './trips-rules.decoder';
+export * from './trips-rules-api.service';

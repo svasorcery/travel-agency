@@ -44,6 +44,11 @@ public sealed class TripsRequestGuardMiddleware(RequestDelegate next, TripsFeatu
             await TripsEndpoint.Failure(owner.FirstError).ExecuteAsync(context);
             return;
         }
+        if (RuleBasedBriefRoutes.Contains(context.Request.Path))
+        {
+            await RuleBasedBriefRoutes.GuardAsync(context, next);
+            return;
+        }
         if (
             context
                 .Request.Path.Value?.TrimEnd('/')

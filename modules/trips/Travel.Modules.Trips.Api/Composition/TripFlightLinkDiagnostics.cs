@@ -40,6 +40,7 @@ internal static class TripFlightLinkDiagnostics
         var end = path.IndexOf('?');
         var route = (end < 0 ? path.AsSpan() : path.AsSpan(0, end)).TrimEnd('/');
         return route.StartsWith("/api/trips/saved-options", StringComparison.OrdinalIgnoreCase)
+            || route.StartsWith("/api/trips/rule-based-brief", StringComparison.OrdinalIgnoreCase)
             || route.EndsWith("/saved-option", StringComparison.OrdinalIgnoreCase)
             || route.StartsWith("/api/trips/option-preview", StringComparison.OrdinalIgnoreCase)
             || route.Contains("/flight-links", StringComparison.OrdinalIgnoreCase)

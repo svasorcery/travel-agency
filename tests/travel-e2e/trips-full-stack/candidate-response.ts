@@ -25,13 +25,25 @@ export function observeOptionPreviewResponse<T>(page: Page, action: () => Promis
   );
 }
 
+/** Capture only the first-party rules response. Raw private input stays in the tab. */
+export function observeRulesResponse<T>(page: Page, action: () => Promise<unknown>) {
+  return observeOriginal<T>(
+    page,
+    new URL('/api/trips/rule-based-brief/candidate', page.url()).href,
+    action,
+    30_000,
+    undefined,
+    'rules',
+  );
+}
+
 async function observeOriginal<T>(
   page: Page,
   url: string,
   action: () => Promise<unknown>,
   timeoutMs: number,
   decode: ((bytes: Uint8Array) => T) | undefined,
-  route: 'candidate' | 'preview',
+  route: 'candidate' | 'preview' | 'rules',
 ): Promise<{ response: Response; body: T }> {
   const target = new URL(url);
   if (
@@ -43,7 +55,9 @@ async function observeOriginal<T>(
     target.hash ||
     (route === 'preview'
       ? target.pathname !== '/api/trips/option-preview'
-      : !/^\/api\/trips\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/itinerary-candidate$/i.test(target.pathname)) ||
+      : route === 'rules'
+        ? target.pathname !== '/api/trips/rule-based-brief/candidate'
+        : !/^\/api\/trips\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/itinerary-candidate$/i.test(target.pathname)) ||
     !Number.isFinite(timeoutMs) ||
     timeoutMs <= 0 ||
     timeoutMs > 30_000

@@ -40,8 +40,11 @@ public sealed class FixedE2eTimeProvider(string profile = "moscow") : TimeProvid
 
 // Executes the actual Host entry point with the local fixture clock and loopback Keycloak.
 [TestOnly]
-public sealed class E2eHostFactory(string profile = "moscow", SavedOptionBarrier? barrier = null)
-    : WebApplicationFactory<TravelHostApp::Program>
+public sealed class E2eHostFactory(
+    string profile = "moscow",
+    SavedOptionBarrier? barrier = null,
+    RuleBoundaryObservation? observation = null
+) : WebApplicationFactory<TravelHostApp::Program>
 {
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -69,6 +72,8 @@ public sealed class E2eHostFactory(string profile = "moscow", SavedOptionBarrier
                 HotelLinksSeed.Configure(services);
             if (profile is "spb-option" or "saved-spb-option")
                 services.AddSingleton<IStartupFilter, OptionHttpObservation>();
+            if (observation is not null)
+                services.AddSingleton<IStartupFilter>(observation);
             if (barrier is not null)
             {
                 services.ConfigureDbContext<TripsDbContext>(options =>
@@ -163,7 +168,11 @@ public sealed class E2eHostFactory(string profile = "moscow", SavedOptionBarrier
         if (state.ApplicationAsOfUtc != ApplicationInstant(profile))
             throw new LocalStackRefusal("E2E state clock does not match the declared profile.");
         var barrier = state.E2eProfile == "saved-spb-option" ? new SavedOptionBarrier() : null;
-        await using var factory = new E2eHostFactory(profile, barrier);
+        using var observation =
+            state.RuleBasedBrief == true && state.E2eProfile is not null
+                ? new RuleBoundaryObservation(state)
+                : null;
+        await using var factory = new E2eHostFactory(profile, barrier, observation);
         factory.UseKestrel();
         factory.StartServer();
         ValidateListeners(
@@ -180,7 +189,12 @@ public sealed class E2eHostFactory(string profile = "moscow", SavedOptionBarrier
         );
         try
         {
-            if (barrier is not null)
+            if (observation is not null)
+                await Task.WhenAll(
+                    observation.ObserveAsync(linked.Token),
+                    barrier?.ServeAsync(state.Id, linked.Token) ?? Task.CompletedTask
+                );
+            else if (barrier is not null)
                 await barrier.ServeAsync(state.Id, linked.Token);
             else if (FlightLinksSeed.SupportsProfile(state.E2eProfile))
                 await FlightLinksSeed.ServeAsync(state, factory.Services, linked.Token);

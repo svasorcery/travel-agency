@@ -10,7 +10,9 @@ import {
   TripsApiService,
   TripsFlightLinksApiService,
   TripsHotelLinkApiService,
+  TripsRulesApiService,
   tripItineraryReleases,
+  tripRulesSlots,
 } from '@travel/api-client';
 import { tripsExample } from '@travel/api-client/testing/trips';
 import { BehaviorSubject, of } from 'rxjs';
@@ -210,8 +212,12 @@ async function setup() {
   expect(availability.request.headers.get('Authorization')).toBe('Bearer access');
   const action = () => root.querySelector<HTMLButtonElement>('#trip-option-preview');
   const result = () => root.querySelector<HTMLElement>('#trip-option-result');
-  async function enable() {
+  async function enable(rules = false) {
     availability.flush(JSON.stringify(discovery));
+    await render();
+    const local = http.expectOne('/api/trips/rule-based-brief/availability');
+    if (rules) local.flush(JSON.stringify({ mode: 'rules', rulesVersion: 1, profileId: 'spb-option' }));
+    else local.flush('', { status: 404, statusText: 'Not Found' });
     await render();
   }
   async function fill() {
@@ -512,6 +518,336 @@ describe('Trip option in the unsaved creation form', () => {
 });
 type Scene = Awaited<ReturnType<typeof setup>>;
 const button = (s: Scene, id: string) => s.root.querySelector<HTMLButtonElement>('#' + id)!;
+const localUrl = '/api/trips/rule-based-brief/candidate';
+const phrase =
+  'Из Москвы в Питер с 28 по 30 октября 2026 года, двое взрослых. Хочется посмотреть архитектуру, гулять в спокойном темпе';
+const missing = { state: 'missing', value: null, evidence: [], alternatives: [] };
+function extracted(value: unknown, source: string, quote: string) {
+  const start = source.indexOf(quote);
+  return { state: 'extracted', value, evidence: [{ start, end: start + quote.length }], alternatives: [] };
+}
+async function parseLocal(s: Scene, source: string) {
+  if (!s.page.rules()!.active()) button(s, 'trip-rules-mode').click();
+  await s.render();
+  const input = s.root.querySelector<HTMLTextAreaElement>('#trip-rules-text')!;
+  input.value = source;
+  input.dispatchEvent(new Event('input'));
+  await s.render();
+  s.http.expectNone(localUrl);
+  button(s, 'trip-rules-parse').click();
+  button(s, 'trip-rules-parse').click();
+  await s.render();
+  const req = s.http.expectOne(localUrl);
+  const { requestId } = req.request.body;
+  expect(req.request.body).toEqual({ requestId, rulesVersion: 1, text: source });
+  expect(req.request.transferCache).toBe(false);
+  expect(req.request.cache).toBe('no-store');
+  expect(req.request.params.keys()).toEqual([]);
+  expect(req.request.headers.get('Authorization')).toBe('Bearer access');
+  return {
+    req,
+    answer: async (overrides: Record<string, unknown>, issues: unknown[] = []) => {
+      req.flush(
+        JSON.stringify({
+          requestId,
+          rulesVersion: 1,
+          fields: { ...Object.fromEntries(tripRulesSlots.map((key) => [key, missing])), ...overrides },
+          issues,
+        }),
+      );
+      await s.render();
+    },
+  };
+}
+function historicalFields() {
+  return Object.fromEntries(
+    tripRulesSlots.map((key, index) => [
+      key,
+      extracted(
+        brief[key],
+        phrase,
+        [
+          'Москвы',
+          'Питер',
+          'с 28 по 30 октября 2026 года',
+          'с 28 по 30 октября 2026 года',
+          'двое взрослых',
+          'архитектуру',
+          'спокойном',
+        ][index],
+      ),
+    ]),
+  );
+}
+function choose(s: Scene, row: string, choice: string) {
+  s.root.querySelector<HTMLButtonElement>(`[data-rule-row="${row}"] [data-choice="${choice}"]`)!.click();
+}
+async function verifiedRules() {
+  const s = await setup();
+  await s.enable(true);
+  const request = await parseLocal(s, phrase);
+  await request.answer(historicalFields());
+  expect(s.action()?.disabled).toBe(true);
+  expect(s.root.querySelector('[data-choice][aria-pressed=true]')).toBeNull();
+  button(s, 'trip-rules-use-all').click();
+  await s.render();
+  button(s, 'trip-rules-confirm').click();
+  await s.render();
+  expect(s.page.briefDraft()).toEqual(brief);
+  expect(s.root.textContent).not.toContain(phrase);
+  expect(s.root.querySelector<HTMLTextAreaElement>('#trip-rules-text')?.value).toBe('');
+  expect(s.root.querySelector('#trip-rules-review')).toBeNull();
+  expect(s.action()?.disabled).toBe(false);
+  s.http.expectNone(url);
+  s.http.expectNone(createUrl);
+  s.http.expectNone('/api/trips/brief-candidate');
+  return s;
+}
+describe('Local rules on the new trip form', () => {
+  it.each([429, 504, 503])(
+    'shows bounded HTTP %i and returns to manual entry without retry or private state',
+    async (code) => {
+      const s = await setup();
+      await s.enable(true);
+      const source = 'В Питер на выходные — вымышленная проверка';
+      const { req } = await parseLocal(s, source);
+      req.flush(source, { status: code, statusText: 'Unavailable' });
+      await s.render();
+      const status = s.root.querySelector('#trip-rules-status')!;
+      expect(status.textContent).toContain(
+        code === 503 ? 'Разбор сейчас недоступен' : 'Разбор занят или время ожидания истекло',
+      );
+      expect(status.textContent).not.toContain(source);
+      expect(button(s, 'trip-rules-parse').disabled).toBe(false);
+      expect(s.action()?.disabled).toBe(true);
+      button(s, 'trip-rules-manual').click();
+      await s.render();
+      expect(s.page.rules()?.text()).toBe('');
+      expect(s.root.querySelector('#trip-rules-text')).toBeNull();
+      expect(s.action()?.disabled).toBe(false);
+      s.http.expectNone(localUrl);
+      s.http.expectNone(url);
+      s.http.expectNone('/api/trips/brief-candidate');
+    },
+  );
+  it.each(['noMatch', 'unsupported', 'no token', 'expired token', 'network error'])(
+    'keeps %s from saving or starting another preview',
+    async (kind) => {
+      const s = await verifiedRules();
+      const req = await s.send();
+      switch (kind) {
+        case 'network error':
+          req.error(new ProgressEvent('error'));
+          break;
+        case 'noMatch':
+        case 'unsupported':
+          req.flush(
+            JSON.stringify({
+              preview: {
+                ...common,
+                outcome: kind,
+                option: null,
+                reasons: [kind === 'noMatch' ? 'noWalks' : 'directionUnsupported'],
+              },
+              selection: null,
+            }),
+          );
+          break;
+        default:
+          req.flush(
+            JSON.stringify({
+              preview: success,
+              selection: kind === 'no token' ? null : { ...selection, expiresAtUtc: '2020-01-01T10:00:00Z' },
+            }),
+          );
+      }
+      await s.render();
+      expect(s.root.querySelector('#trip-option-save')).toBeNull();
+      expect(!!s.result()).toBe(kind !== 'network error');
+      s.http.expectNone(url);
+      s.http.expectNone(localUrl);
+      s.http.expectNone(createUrl);
+    },
+  );
+  it('dispatches exactly one reviewed brief and offers only its original selection for a separate save', async () => {
+    const s = await verifiedRules();
+    const req = await s.send();
+    s.action()!.click();
+    s.http.expectNone(url);
+    expect(req.request.body).toEqual({ brief });
+    expect(req.request.headers.get('X-Trips-Option-Save')).toBe('1');
+    req.flush(JSON.stringify({ preview: success, selection }));
+    await s.render();
+    s.http.expectNone(createUrl);
+    s.page.title('Поездка с прогулками');
+    await s.render();
+    button(s, 'trip-option-save').click();
+    await s.render();
+    const save = s.http.expectOne(createUrl);
+    expect(save.request.body).toEqual({ selectionToken: selection.selectionToken, title: 'Поездка с прогулками' });
+    save.error(new ProgressEvent('error'));
+    await s.render();
+    expect(s.page.state.optionSave.phase()).toBe('uncertain');
+    expect(button(s, 'trip-rules-manual').disabled).toBe(true);
+    s.page.rules()!.changeMode(false);
+    expect(s.page.rules()?.active()).toBe(true);
+    s.http.expectNone(localUrl);
+    s.http.expectNone(url);
+    s.http.verify();
+  });
+  it('blocks an unsupported destination over a complete form and demands an explicit replacement', async () => {
+    const s = await setup();
+    await s.enable(true);
+    await s.fill();
+    const source = 'Из Москвы в Казань';
+    const { answer } = await parseLocal(s, source);
+    const dest = { ...extracted(null, source, 'Казань'), state: 'unsupported' };
+    await answer({ originId: extracted('moscow', source, 'Москвы'), destinationId: dest }, [
+      { code: 'unsupportedDestination', slots: ['destinationId'], evidence: dest.evidence },
+    ]);
+    const row = s.root.querySelector('[data-rule-row=destinationId]')!;
+    expect(row.textContent).toContain('Казань');
+    expect(row.querySelector('[data-choice=form]')).toBeNull();
+    expect(button(s, 'trip-rules-confirm').disabled).toBe(true);
+    s.page.optionPreview()!.select();
+    s.http.expectNone(url);
+    choose(s, 'destinationId', 'correct');
+    await s.render();
+    expect(button(s, 'trip-rules-confirm').disabled).toBe(true);
+    const city = s.root.querySelector<HTMLSelectElement>('#trip-rules-edit-destinationId')!;
+    city.value = 'saint-petersburg';
+    city.dispatchEvent(new Event('change'));
+    await s.render();
+    button(s, 'trip-rules-confirm').click();
+    await s.render();
+    expect(s.action()?.disabled).toBe(false);
+    s.http.expectNone(localUrl);
+    s.http.expectNone(url);
+  });
+  it('retains a partial transfer, resolves adult and pace conflicts separately and preserves exact manual money', async () => {
+    const s = await setup();
+    await s.enable(true);
+    await s.fill();
+    s.page.patchBrief('interests', []);
+    s.page.patchBrief('totalBudget', '25000');
+    await s.render();
+    const source = 'Архитектура, один и двое взрослых. Спокойно или активно. Бюджет';
+    const { answer } = await parseLocal(s, source);
+    const conflict = (quote: string, alternatives: unknown[]) => ({
+      ...extracted(null, source, quote),
+      state: 'ambiguous',
+      alternatives,
+    });
+    const adults = conflict('один и двое взрослых', [1, 2]),
+      pace = conflict('Спокойно или активно', ['relaxed', 'active']);
+    await answer({ interests: extracted(['architecture'], source, 'Архитектура'), adults, pace }, [
+      { code: 'adultConflict', slots: ['adults'], evidence: adults.evidence },
+      { code: 'paceConflict', slots: ['pace'], evidence: pace.evidence },
+      { code: 'unsupportedMoney', slots: [], evidence: extracted(null, source, 'Бюджет').evidence },
+    ]);
+    choose(s, 'interests', 'phrase');
+    await s.render();
+    button(s, 'trip-rules-transfer').click();
+    await s.render();
+    expect(s.page.briefDraft()?.interests).toEqual(['architecture']);
+    expect(s.root.querySelector('[data-rule-row=adults] [data-rule-problem]')).not.toBeNull();
+    s.page.patchBrief('totalBudget', '25000.50');
+    await s.render();
+    expect(button(s, 'trip-rules-confirm').disabled).toBe(true);
+    s.page.rules()!.refresh();
+    await s.render();
+    expect(s.root.querySelector('[data-rule-row=interests]')?.textContent).toMatch(
+      /В форме — Архитектура \(из фразы\)/,
+    );
+    expect(s.root.querySelector('[data-rule-row=budget]')?.textContent).toMatch(/25000.50 RUB \(исправлено вами\)/);
+    choose(s, 'adults', 'correct');
+    await s.render();
+    const n = s.root.querySelector<HTMLInputElement>('#trip-rules-edit-adults')!;
+    n.value = '1';
+    n.dispatchEvent(new Event('input'));
+    choose(s, 'pace', 'form');
+    await s.render();
+    expect(button(s, 'trip-rules-confirm').disabled).toBe(true);
+    choose(s, 'budget', 'form');
+    await s.render();
+    button(s, 'trip-rules-confirm').click();
+    await s.render();
+    expect(s.page.briefDraft()).toMatchObject({
+      adults: 1,
+      interests: ['architecture'],
+      totalBudget: '25000.50',
+      currency: 'RUB',
+    });
+    expect(s.root.textContent).toContain('исправлено вами');
+    s.http.expectNone(localUrl);
+    s.http.expectNone(url);
+  });
+  it('drops a late parse on edit and revert and refuses a transfer after an unrelated edit', async () => {
+    const s = await setup();
+    await s.enable(true);
+    const first = await parseLocal(s, phrase);
+    s.page.patchBrief('adults', 2);
+    s.page.patchBrief('adults', 1);
+    first.req.flush(
+      JSON.stringify({
+        requestId: first.req.request.body.requestId,
+        rulesVersion: 1,
+        fields: historicalFields(),
+        issues: [],
+      }),
+    );
+    await s.render();
+    expect(s.page.rules()?.review()).toBeNull();
+    const second = await parseLocal(s, phrase);
+    await second.answer(historicalFields());
+    choose(s, 'interests', 'phrase');
+    await s.render();
+    s.page.patchBrief('totalBudget', '10500');
+    s.page.rules()!.transfer(false);
+    expect(s.page.briefDraft()?.interests).toEqual([]);
+    expect(s.page.briefDraft()?.totalBudget).toBe('10500');
+    await s.render();
+    expect(button(s, 'trip-rules-confirm').disabled).toBe(true);
+  });
+  it.each(['text', 'manual edit', 'owner', 'pagehide', 'logout'] as const)(
+    'invalidates a late preview after %s',
+    async (kind) => {
+      const s = await verifiedRules();
+      const req = await s.send();
+      if (kind === 'text') s.page.rules()!.changeText('Новая поездка');
+      if (kind === 'manual edit') {
+        s.page.patchBrief('adults', 1);
+        s.page.patchBrief('adults', 2);
+      }
+      if (kind === 'owner') s.auth.status.set({ kind: 'authenticated', userId: 'owner-b' });
+      if (kind === 'logout') await s.page.logout();
+      if (kind === 'pagehide') window.dispatchEvent(new Event('pagehide'));
+      if (!req.cancelled) req.flush(JSON.stringify({ preview: success, selection }));
+      await s.render();
+      expect(s.result()).toBeNull();
+      expect(s.root.querySelector('#trip-option-save')).toBeNull();
+      if (kind === 'manual edit') {
+        expect(s.action()?.disabled).toBe(true);
+        button(s, 'trip-rules-reconfirm').click();
+        await s.render();
+        expect(s.action()?.disabled).toBe(false);
+      }
+      s.http.expectNone(createUrl);
+      s.http.expectNone(localUrl);
+      s.http.expectNone(url);
+    },
+  );
+  it('keeps private discovery and text out of SSR', () => {
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting(), { provide: PLATFORM_ID, useValue: 'server' }],
+    });
+    const api = TestBed.inject(TripsRulesApiService),
+      http = TestBed.inject(HttpTestingController);
+    expect(() => api.availability('access')).toThrow();
+    expect(() => api.candidate({ requestId: selection.tripId, text: phrase, rulesVersion: 1 }, 'access')).toThrow();
+    http.verify();
+  });
+});
 async function offered() {
   const scene = await setup();
   await scene.enable();

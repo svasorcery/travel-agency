@@ -1,23 +1,18 @@
-import {
-  parseTripsJson,
-  TripsContractError,
-  tripBound,
-  tripDate,
-  tripGuid,
-  tripRecord,
-  tripText,
-} from './trips.decoder';
-import { tripCities, tripInterests, tripPaces } from './trips.types';
+import { parseTripsJson, tripBound, tripDate, tripGuid, tripRecord, tripText } from './trips.decoder';
 import {
   type TripBriefCandidate,
   type TripBriefCapability,
-  type TripBriefEvidence,
-  type TripBriefField,
   type TripBriefRequest,
-  type TripBriefSlot,
   type TripBriefZone,
   tripBriefSlots,
 } from './trips-brief.types';
+import {
+  decodeBriefField,
+  failBrief as fail,
+  briefList as list,
+  briefMember as member,
+  briefSpans as spans,
+} from './trips-brief-field.codec';
 
 const issueCodes = [
   'partyComposition',
@@ -45,11 +40,6 @@ const issueCodes = [
   'unsupportedAction',
   'unsupportedBooking',
 ] as const;
-const fail = (): never => {
-  throw new TripsContractError();
-};
-const member = <T extends string>(x: unknown, values: readonly T[]): T =>
-  typeof x === 'string' && values.includes(x as T) ? (x as T) : fail();
 const policy = (x: unknown): string => (typeof x === 'string' && /^[a-f0-9]{64}$/.test(x) ? x : fail());
 const publicId = (x: unknown): string => (typeof x === 'string' && /^[\x21-\x7e]{1,128}$/.test(x) ? x : fail());
 const zone = (x: unknown): TripBriefZone | null =>
@@ -97,46 +87,6 @@ const instant = (x: unknown): string =>
   Number.isFinite(Date.parse(x))
     ? (tripDate(x.slice(0, 10)), x)
     : fail();
-function list<T>(x: unknown, max: number, decode: (v: unknown) => T): T[] {
-  if (!Array.isArray(x) || x.length > max) fail();
-  return (x as unknown[]).map(decode);
-}
-function spans(x: unknown, text: string): TripBriefEvidence[] {
-  return list(x, 4, (v) => {
-    const r = tripRecord(v, ['start', 'end']);
-    const start = r['start'],
-      end = r['end'];
-    if (
-      typeof start !== 'number' ||
-      typeof end !== 'number' ||
-      !Number.isInteger(start) ||
-      !Number.isInteger(end) ||
-      start < 0 ||
-      end <= start ||
-      end > text.length
-    )
-      fail();
-    const split = (n: number) =>
-      n > 0 && n < text.length && /[\ud800-\udbff]/.test(text[n - 1]) && /[\udc00-\udfff]/.test(text[n]);
-    if (split(start as number) || split(end as number)) fail();
-    return { start: start as number, end: end as number };
-  });
-}
-function fieldValue(x: unknown, key: TripBriefSlot): NonNullable<TripBriefField['value']> {
-  if (key === 'destinationId') return member(x, tripCities);
-  if (key === 'pace') return member(x, tripPaces);
-  if (key === 'startDate' || key === 'endDate') return tripDate(x);
-  if (key === 'interests') {
-    const values = list(x, 5, (v) => member(v, tripInterests));
-    if (
-      new Set(values).size !== values.length ||
-      values.some((v, i) => i > 0 && tripInterests.indexOf(v) <= tripInterests.indexOf(values[i - 1]))
-    )
-      fail();
-    return values;
-  }
-  return typeof x === 'number' && Number.isInteger(x) && x >= 1 && x <= (key === 'adults' ? 9 : 14) ? x : fail();
-}
 export function decodeTripBriefCandidate(
   value: unknown,
   request: Pick<TripBriefRequest, 'requestId' | 'text' | 'processingPolicyVersion' | 'referenceZone'>,
@@ -183,18 +133,7 @@ export function decodeTripBriefCandidate(
   const fs = tripRecord(r['fields'], [...tripBriefSlots]);
   const fields = {} as TripBriefCandidate['fields'];
   for (const key of tripBriefSlots) {
-    const f = tripRecord(fs[key], ['state', 'value', 'evidence', 'alternatives']);
-    const state = member(f['state'], ['extracted', 'missing', 'ambiguous', 'unsupported', 'invalid']);
-    const evidence = spans(f['evidence'], request.text),
-      alternatives = list(f['alternatives'], 4, (v) => fieldValue(v, key));
-    if (
-      (state !== 'extracted' && f['value'] !== null) ||
-      (state !== 'missing' && evidence.length === 0) ||
-      (state !== 'ambiguous' && alternatives.length > 0) ||
-      (state === 'missing' && (evidence.length > 0 || alternatives.length > 0))
-    )
-      fail();
-    fields[key] = { state, value: state === 'extracted' ? fieldValue(f['value'], key) : null, evidence, alternatives };
+    fields[key] = decodeBriefField(fs[key], key, request.text);
   }
   const issues = list(r['issues'], 16, (v) => {
     const issue = tripRecord(v, ['code', 'slots', 'evidence']);

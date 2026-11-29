@@ -1,0 +1,347 @@
+@if (available()) {
+  <section aria-labelledby="trip-rules-heading">
+    <h3 id="trip-rules-heading">Поездка из Москвы в Петербург</h3>
+    @if (!active()) {
+      <button
+        id="trip-rules-mode"
+        type="button"
+        [disabled]="!!editor.optionSave.phase()"
+        (click)="changeMode(true)"
+      >
+        Разобрать по правилам
+      </button>
+    } @else {
+      <p>
+        Фразу обработает собственный Trips Host по локальным правилам.
+        Историческое демо охватывает перелёт из Москвы в Санкт-Петербург и
+        обратно, одну комнату и прогулки. Фраза нужна только для сверки.
+      </p>
+      <button
+        type="button"
+        id="trip-rules-manual"
+        (click)="changeMode(false)"
+        [disabled]="!!editor.optionSave.phase()"
+      >
+        Вернуться к ручному вводу
+      </button>
+      <fieldset [disabled]="!!editor.optionSave.phase()">
+        <legend>Пожелания к поездке</legend>
+        <label for="trip-rules-text">Опишите поездку одной фразой</label>
+        <textarea
+          id="trip-rules-text"
+          autocomplete="off"
+          spellcheck="false"
+          rows="3"
+          [value]="text()"
+          (input)="changeText($any($event.target).value)"
+        ></textarea>
+        <button
+          type="button"
+          id="trip-rules-parse"
+          [disabled]="!!pending() || !text().trim()"
+          (click)="parse()"
+        >
+          Разобрать
+        </button>
+      </fieldset>
+      <p id="trip-rules-status" role="status" aria-live="polite">
+        {{ message() }}
+      </p>
+      @if (review()) {
+        <section id="trip-rules-review" aria-label="Сверка полей">
+          <h4>Сверьте поля поездки</h4>
+          @if (notices().length) {
+            <p>Упомянутые действия и бронирования в демо не выполняются.</p>
+          }
+          @if (stale()) {
+            <p>Форма изменилась. Для переноса сверьте значения ещё раз.</p>
+            <button type="button" (click)="refresh()">
+              Сверить текущую форму
+            </button>
+          }
+          <fieldset [disabled]="stale() || !!editor.optionSave.phase()">
+            <legend>Какие значения использовать</legend>
+            <button
+              id="trip-rules-use-all"
+              type="button"
+              [disabled]="!hasSuggestions()"
+              (click)="useAll()"
+            >
+              Выбрать все значения из фразы
+            </button>
+            @for (item of rows(); track item.row) {
+              <fieldset [attr.data-rule-row]="item.row">
+                <legend>{{ rowNames[item.row] }}</legend>
+                <p>
+                  В форме — {{ format(item.row, item.current) }} ({{
+                    source(item.source)
+                  }}).
+                </p>
+                @if (item.row === 'budget') {
+                  <p>Сумму и валюту можно указать вручную.</p>
+                } @else {
+                  <p>
+                    {{ item.states }}
+                    @if (item.proposal) {
+                      <span> · {{ format(item.row, item.proposal) }}</span>
+                    }
+                  </p>
+                }
+                @if (item.quotes.length) {
+                  <p>
+                    Из фразы:
+                    @for (quote of item.quotes; track quote) {
+                      <q>{{ quote }}</q>
+                    }
+                  </p>
+                }
+                @if (item.alternatives.length) {
+                  <p>
+                    Возможные значения — {{ item.alternatives.join(', ') }}.
+                  </p>
+                }
+                @if (item.proposal) {
+                  <button
+                    type="button"
+                    data-choice="phrase"
+                    [attr.aria-pressed]="item.choice === 'phrase'"
+                    (click)="choose(item.row, 'phrase')"
+                  >
+                    Из фразы
+                  </button>
+                }
+                @if (
+                  !item.requiresChange &&
+                  (item.row !== 'budget' || !!draft().totalBudget)
+                ) {
+                  <button
+                    type="button"
+                    data-choice="form"
+                    [attr.aria-pressed]="item.choice === 'form'"
+                    (click)="choose(item.row, 'form')"
+                  >
+                    Оставить из формы
+                  </button>
+                }
+                <button
+                  type="button"
+                  data-choice="correct"
+                  [attr.aria-pressed]="item.choice === 'correct'"
+                  (click)="choose(item.row, 'correct')"
+                >
+                  Исправить
+                </button>
+                @if (item.row === 'budget') {
+                  <button
+                    type="button"
+                    data-choice="none"
+                    [attr.aria-pressed]="item.choice === 'none'"
+                    (click)="choose('budget', 'none')"
+                  >
+                    Без бюджета
+                  </button>
+                }
+                @if (item.choice === 'correct') {
+                  @switch (item.row) {
+                    @case ('originId') {
+                      <label
+                        >Город отправления
+                        <select
+                          id="trip-rules-edit-originId"
+                          [value]="edits().originId?.originId ?? ''"
+                          (change)="
+                            edit('originId', {
+                              originId: $any($event.target).value,
+                            })
+                          "
+                        >
+                          <option value="">Выберите город</option>
+                          @for (city of cities; track city) {
+                            <option [value]="city">{{ labels[city] }}</option>
+                          }
+                        </select>
+                      </label>
+                    }
+                    @case ('destinationId') {
+                      <label
+                        >Новое назначение
+                        <select
+                          id="trip-rules-edit-destinationId"
+                          [value]="edits().destinationId?.destinationId ?? ''"
+                          (change)="
+                            edit('destinationId', {
+                              destinationId: $any($event.target).value,
+                            })
+                          "
+                        >
+                          <option value="">Выберите город</option>
+                          @for (city of cities; track city) {
+                            <option [value]="city">{{ labels[city] }}</option>
+                          }
+                        </select>
+                      </label>
+                    }
+                    @case ('dates') {
+                      <label
+                        >Первый день
+                        <input
+                          id="trip-rules-edit-startDate"
+                          type="date"
+                          [value]="item.patch.startDate"
+                          (input)="
+                            edit('dates', {
+                              startDate: $any($event.target).value,
+                            })
+                          "
+                      /></label>
+                      <label
+                        >Последний день
+                        <input
+                          id="trip-rules-edit-endDate"
+                          type="date"
+                          [value]="item.patch.endDate"
+                          (input)="
+                            edit('dates', {
+                              endDate: $any($event.target).value,
+                            })
+                          "
+                      /></label>
+                    }
+                    @case ('adults') {
+                      <label
+                        >Состав группы, только взрослые
+                        <input
+                          id="trip-rules-edit-adults"
+                          type="number"
+                          min="1"
+                          max="2"
+                          [value]="edits().adults?.adults ?? ''"
+                          (input)="
+                            edit('adults', {
+                              adults: $any($event.target).valueAsNumber,
+                            })
+                          "
+                      /></label>
+                    }
+                    @case ('interests') {
+                      @for (i of interests; track i) {
+                        <label
+                          ><input
+                            type="checkbox"
+                            [checked]="item.patch.interests?.includes(i)"
+                            (change)="
+                              editInterest(i, $any($event.target).checked)
+                            "
+                          />{{ labels[i] }}</label
+                        >
+                      }
+                    }
+                    @case ('pace') {
+                      <label
+                        >Темп
+                        <select
+                          id="trip-rules-edit-pace"
+                          [value]="edits().pace?.pace ?? ''"
+                          (change)="
+                            edit('pace', { pace: $any($event.target).value })
+                          "
+                        >
+                          <option value="">Выберите темп</option>
+                          @for (p of paces; track p) {
+                            <option [value]="p">{{ labels[p] }}</option>
+                          }
+                        </select></label
+                      >
+                    }
+                    @case ('budget') {
+                      <label
+                        >Сумма
+                        <input
+                          id="trip-rules-edit-budget"
+                          type="text"
+                          inputmode="decimal"
+                          [value]="item.patch.totalBudget ?? ''"
+                          (input)="
+                            edit('budget', {
+                              totalBudget: $any($event.target).value || null,
+                            })
+                          "
+                      /></label>
+                      <label
+                        >Валюта
+                        <select
+                          id="trip-rules-edit-currency"
+                          [value]="item.patch.currency"
+                          (change)="
+                            edit('budget', {
+                              currency: $any($event.target).value,
+                            })
+                          "
+                        >
+                          @for (c of currencies; track c) {
+                            <option [value]="c">{{ c }}</option>
+                          }
+                        </select></label
+                      >
+                    }
+                  }
+                }
+                <p>
+                  Для подбора — {{ format(item.row, item.patch) }} ({{
+                    source(item.selectedSource)
+                  }}).
+                </p>
+                @if (item.problem) {
+                  <p data-rule-problem>{{ item.problem }}</p>
+                }
+              </fieldset>
+            }
+            <button
+              type="button"
+              id="trip-rules-transfer"
+              [disabled]="!canTransfer()"
+              (click)="transfer(false)"
+            >
+              Перенести выбранные поля
+            </button>
+            <button
+              type="button"
+              id="trip-rules-confirm"
+              [disabled]="!canConfirm()"
+              (click)="transfer(true)"
+            >
+              Подтвердить поля поездки
+            </button>
+          </fieldset>
+        </section>
+      }
+      @if (confirmation()) {
+        <fieldset [disabled]="!!editor.optionSave.phase()">
+          <legend>Поля для подбора</legend>
+          <dl>
+            @for (row of ruleRows; track row) {
+              <dt>{{ rowNames[row] }}</dt>
+              <dd>{{ format(row, draft()) }} · {{ confirmedSource(row) }}</dd>
+            }
+          </dl>
+          @if (!allowed()) {
+            <p>
+              {{
+                confirmedProblem() ??
+                  'Параметры изменились. Подтвердите текущие значения перед подбором.'
+              }}
+            </p>
+            <button
+              type="button"
+              id="trip-rules-reconfirm"
+              [disabled]="!!confirmedProblem()"
+              (click)="reconfirm()"
+            >
+              Подтвердить текущие поля
+            </button>
+          }
+        </fieldset>
+      }
+    }
+  </section>
+}
