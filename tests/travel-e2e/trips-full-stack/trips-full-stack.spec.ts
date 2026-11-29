@@ -1122,8 +1122,8 @@ test('preview the historical Petersburg option from an unsaved form against the 
   test.skip(process.env['TRIPS_STACK_PROFILE'] !== 'spb-option', 'Requires the option profile');
   const mark = (stage: Stage) => info.annotations.push({ type: 'trips-safe-stage', description: stage });
   // eslint-disable-next-line @nx/enforce-module-boundaries
-  const { readState, optionHttpObservations, optionBuildFingerprints, ruleBoundaryFacts, ruleFixtureText } =
-    await import('../../../tools/trips/local-stack.mjs');
+  const stack = await import('../../../tools/trips/local-stack.mjs');
+  const { readState, optionHttpObservations, optionBuildFingerprints, ruleBoundaryFacts, ruleFixtureText } = stack;
   const state = await readState(process.env['TRIPS_STACK_STATE']);
   expect(state.e2eProfile).toBe('spb-option');
   expect(state.applicationAsOfUtc).toBeNull();
