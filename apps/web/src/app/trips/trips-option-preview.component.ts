@@ -43,6 +43,8 @@ type PreviewState = {
 })
 export class TripsOptionPreviewComponent {
   readonly draft = input.required<TripBrief>();
+  readonly allowSelection = input<() => boolean>(() => true);
+  readonly allowed = computed(() => this.allowSelection()());
   readonly saved = output<string>();
   readonly editor = inject(TripsStateService);
   private readonly api = inject(TripsOptionApiService);
@@ -58,6 +60,7 @@ export class TripsOptionPreviewComponent {
     const state = this.attempt();
     return state &&
       this.availability() &&
+      this.allowed() &&
       state.draft === this.draft() &&
       this.editor.isBriefTicketCurrent(state.ticket)
       ? state
@@ -109,7 +112,7 @@ export class TripsOptionPreviewComponent {
   select(): void {
     const discovery = this.availability(),
       ticket = this.editor.captureBriefTicket();
-    if (!discovery || !ticket || this.view()?.busy || this.editor.optionSave.phase()) return;
+    if (!discovery || !ticket || !this.allowed() || this.view()?.busy || this.editor.optionSave.phase()) return;
     this.editor.optionSave.clear();
     this.request?.unsubscribe();
     const draft = this.draft(),

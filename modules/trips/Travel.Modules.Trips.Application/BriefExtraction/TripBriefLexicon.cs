@@ -41,6 +41,8 @@ public static class TripBriefLexicon
     ];
     internal const string NumberPattern =
         "[0-9]+|один|одна|одного|два|две|двое|три|трое|четыре|четверо|пять|пятеро|шесть|шестеро|семь|семеро|восемь|восьмеро|девять|девятеро|десять|одиннадцать|двенадцать|тринадцать|четырнадцать|пятнадцать";
+    internal const string MonthAfterPreposition =
+        "январе|феврале|марте|апреле|мае|июне|июле|августе|сентябре|октябре|ноябре|декабре";
 
     internal static int Number(string text) =>
         text.ToLowerInvariant() switch

@@ -48,6 +48,7 @@ import { TripsHotelLinkStateService } from './trips-hotel-link-state.service';
 import { TripsItineraryStateService } from './trips-itinerary-state.service';
 import { TripsOptionPreviewComponent } from './trips-option-preview.component';
 import { projectRailIntention } from './trips-rail-projection';
+import { type ApplyRuleReview, TripsRulesReviewComponent } from './trips-rules-review.component';
 import { TripsSavedOptionComponent } from './trips-saved-option.component';
 import { type TripsSavedFoundation, TripsStateService } from './trips-state.service';
 
@@ -66,6 +67,7 @@ const labels: Record<TripInterest, string> = {
     RouterLink,
     RailSearchComponent,
     TripsBriefReviewComponent,
+    TripsRulesReviewComponent,
     TripsOptionPreviewComponent,
     TripsSavedOptionComponent,
     TripsFlightLinksComponent,
@@ -94,6 +96,17 @@ export class TripsPageComponent {
   readonly auth = this.state.auth;
   readonly availability = this.state.availability;
   readonly optionPreview = viewChild(TripsOptionPreviewComponent);
+  readonly rules = viewChild(TripsRulesReviewComponent);
+  readonly allowOption = () => {
+    const rules = this.rules();
+    return !rules?.active() || (rules.allowed() && rules.confirmation()?.brief === this.briefDraft());
+  };
+  readonly applyRuleReview: ApplyRuleReview = (ticket, previous, value) => {
+    if (!this.state.isBriefTicketCurrent(ticket) || this.state.selectedId() || this.briefDraft() !== previous)
+      return null;
+    this.transferBrief(value);
+    return this.briefDraft() === value ? this.state.captureBriefTicket() : null;
+  };
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly document = inject(DOCUMENT);
@@ -272,7 +285,9 @@ export class TripsPageComponent {
     this.focus(`block-${block.blockId}`);
   }
   private hasUnsavedChanges(): boolean {
-    return this.state.dirty() || this.briefDirty() || this.briefReview()?.flow.unsaved() === true;
+    return (
+      this.state.dirty() || this.briefDirty() || !!this.rules()?.text() || this.briefReview()?.flow.unsaved() === true
+    );
   }
   canLeave(): boolean {
     if (this.openingSavedOption) return true;
@@ -288,7 +303,10 @@ export class TripsPageComponent {
       this.document.defaultView?.confirm(
         'Есть несохранённые изменения в плане или разборе. Покинуть план и удалить их?',
       ) === true;
-    if (discard) this.briefReview()?.flow.leave();
+    if (discard) {
+      this.briefReview()?.flow.leave();
+      this.rules()?.changeMode(false);
+    }
     return discard;
   }
   @HostListener('window:beforeunload', ['$event']) beforeUnload(event: BeforeUnloadEvent): void {
@@ -321,6 +339,7 @@ export class TripsPageComponent {
   }
   async logout(): Promise<void> {
     this.briefReview()?.flow.leave();
+    this.rules()?.pagehide();
     this.briefDraft.set(null);
     await this.state.logout();
   }
@@ -364,7 +383,9 @@ export class TripsPageComponent {
   title(value: string): void {
     const d = this.state.buffer();
     if (!d || this.state.optionSave.phase()) return;
-    const update = () => this.state.edit({ ...d, title: value });
+    const editTitle = () => this.state.edit({ ...d, title: value });
+    const rules = this.rules();
+    const update = () => (rules ? rules.changeTitle(editTitle) : editTitle());
     const preview = this.optionPreview();
     if (preview) preview.changeTitle(update);
     else update();

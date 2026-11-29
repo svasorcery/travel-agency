@@ -33,6 +33,10 @@ public sealed class TripsResponsePolicyMiddleware(
         });
         if (
             !feature.Enabled
+            || (
+                option?.RuleBasedBriefEnabled != true
+                && RuleBasedBriefRoutes.Contains(context.Request.Path)
+            )
             || (option?.SaveEnabled != true && TripOptionRoutes.IsSave(context.Request.Path))
             || (option?.Enabled != true && TripOptionRoutes.Contains(context.Request.Path))
             || (

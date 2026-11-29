@@ -152,6 +152,7 @@ public static class TripsModule
         builder.Services.AddOpenApi(options =>
             options
                 .AddOperationTransformer<TripOptionOpenApi>()
+                .AddOperationTransformer<RuleBasedBriefOpenApi>()
                 .AddOperationTransformer<FlightLinkOpenApi>()
                 .AddOperationTransformer<TripWorkspaceOpenApi>()
         );

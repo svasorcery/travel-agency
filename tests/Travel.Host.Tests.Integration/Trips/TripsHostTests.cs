@@ -131,6 +131,17 @@ public sealed class TripsHostTests
     {
         await using var fixture = new TripsHostFixture(new SchemaOnlyFacts());
         await fixture.StartAsync(Ct);
+        fixture.Client.DefaultRequestHeaders.Remove("X-Trips-Owner");
+        using var rules = await fixture.Client.GetAsync(
+            "/api/trips/rule-based-brief/availability",
+            Ct
+        );
+        rules.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        rules.Headers.CacheControl!.NoStore.ShouldBeTrue();
+        fixture.Client.DefaultRequestHeaders.Add(
+            "X-Trips-Owner",
+            TripsHostFixture.Owner.ToString()
+        );
         using var response = await fixture.Client.GetAsync("/openapi/v1.json", Ct);
         response.EnsureSuccessStatusCode();
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));

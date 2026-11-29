@@ -43,7 +43,9 @@ public sealed record LocalStackState(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         bool? SmallSubnets = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        string? OptionCatalogue = null
+        string? OptionCatalogue = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        bool? RuleBasedBrief = null
 )
 {
     [JsonIgnore]
@@ -139,6 +141,8 @@ public sealed record LocalStackState(
                 : state.E2eProfile == "spb-option" ? state.OptionCatalogue is not ("A" or "B")
                 : state.OptionCatalogue is not null
             )
+            || state.RuleBasedBrief is false
+            || state.RuleBasedBrief is true && !(retained || state.E2eProfile == "spb-option")
             || state.SmallSubnets is false
             || state.ApplicationAsOfUtc
                 != (e2e ? E2eHostFactory.ApplicationInstant(state.E2eProfile ?? "moscow") : null)

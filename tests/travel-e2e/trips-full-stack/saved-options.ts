@@ -3,6 +3,7 @@ import { type BrowserContext, expect, type Page, type Route } from '@playwright/
 import type { TripBrief, TripOptionPreview } from '@travel/api-client';
 import { observeOptionPreviewResponse } from './candidate-response';
 import { observeResponse } from './response-observation';
+import { checkedBoundaries, privateBrowser, reviewFull, watchRuleRequests } from './rule-based-brief';
 import type { Stage } from './safe-reporter';
 
 type Session = { page: Page; context: BrowserContext; token: string | null };
@@ -27,12 +28,22 @@ export async function verifySavedOptions(
   state: Owned,
   directory: string,
   mark: (stage: Stage) => void,
-  open: () => Promise<Session>,
+  open: (owner?: number) => Promise<Session>,
 ) {
-  const { savedOptionFixture, switchSavedVerification, captureDatabaseSnapshot, optionBuildFingerprints } =
+  const {
+    savedOptionFixture,
+    switchSavedVerification,
+    captureDatabaseSnapshot,
+    optionBuildFingerprints,
+    ruleBoundaryFacts,
+    ruleFixtureText,
+  } =
     // eslint-disable-next-line @nx/enforce-module-boundaries -- This E2E fixture uses the launcher for its owned stack.
     await import('../../../tools/trips/local-stack.mjs');
   const web = `http://127.0.0.1:${state.webPort}`;
+  const texts = ruleFixtureText(state.id);
+  const boundaries: ReturnType<typeof checkedBoundaries>[] = [];
+  let ruleTraffic: ReturnType<typeof watchRuleRequests> | undefined;
   let fixture = await savedOptionFixture(state);
   const builds = await optionBuildFingerprints(state);
   const transitions: Awaited<ReturnType<typeof switchSavedVerification>>[] = [];
@@ -66,6 +77,7 @@ export async function verifySavedOptions(
     return f;
   }
   async function transition(mode: string, refusals = false) {
+    boundaries.push(checkedBoundaries(await ruleBoundaryFacts(state)));
     observations.push(...(await fixture.observations()));
     transitions.push(await switchSavedVerification(state, mode, refusals));
     fixture = await savedOptionFixture(state);
@@ -77,22 +89,28 @@ export async function verifySavedOptions(
     title = '',
     net = false,
     eur = false,
+    rules = false,
   ): Promise<{ shown: Shown; brief: TripBrief }> {
     const page = s.page;
     if (new URL(page.url()).pathname !== '/trips')
       await page.getByRole('button', { name: 'Новый план', exact: true }).click();
     await page.locator('#trip-title').fill(title);
-    await page.locator('#trip-destination').selectOption('saint-petersburg');
-    await page.locator('#trip-origin').selectOption('moscow');
-    await page.locator('#trip-start').fill('2026-10-28');
-    await page.locator('#trip-end').fill(net ? '2026-10-29' : '2026-10-30');
-    await page.locator('#trip-adults').fill('2');
-    await page.locator('#trip-currency').selectOption(eur ? 'EUR' : 'RUB');
-    await page.locator('#trip-budget').fill(eur ? '1.00' : '');
-    await page.locator('#trip-pace').selectOption('relaxed');
-    for (const name of ['Культура', 'Еда', 'Природа', 'История'])
-      await page.getByLabel(name, { exact: true }).uncheck();
-    await page.getByLabel('Архитектура', { exact: true }).check();
+    if (rules) {
+      ruleTraffic = watchRuleRequests(page, texts);
+      await reviewFull(page, texts, ruleTraffic, true);
+    } else {
+      await page.locator('#trip-destination').selectOption('saint-petersburg');
+      await page.locator('#trip-origin').selectOption('moscow');
+      await page.locator('#trip-start').fill('2026-10-28');
+      await page.locator('#trip-end').fill(net ? '2026-10-29' : '2026-10-30');
+      await page.locator('#trip-adults').fill('2');
+      await page.locator('#trip-currency').selectOption(eur ? 'EUR' : 'RUB');
+      await page.locator('#trip-budget').fill(eur ? '1.00' : '');
+      await page.locator('#trip-pace').selectOption('relaxed');
+      for (const name of ['Культура', 'Еда', 'Природа', 'История'])
+        await page.getByLabel(name, { exact: true }).uncheck();
+      await page.getByLabel('Архитектура', { exact: true }).check();
+    }
     const captured = await observeOptionPreviewResponse<Shown>(page, () =>
       page.locator('#trip-option-preview').click(),
     );
@@ -210,7 +228,9 @@ export async function verifySavedOptions(
   expect(fixture.mode).toBe('B');
   const empty = await counts(0);
   let s = await newLogin();
-  const b = await prep(s, 'B');
+  checkedBoundaries(await ruleBoundaryFacts(state));
+  const b = await prep(s, 'B', '', false, false, true);
+  expect([previewPosts, savePosts]).toEqual([1, 0]);
   const id = b.shown.selection.tripId;
   expect(b.shown.preview.option).toMatchObject({
     flight: {
@@ -247,6 +267,10 @@ export async function verifySavedOptions(
   });
   await counts(0, id, false);
   await save(s, id, true);
+  expect([previewPosts, savePosts]).toEqual([1, 1]);
+  await privateBrowser(s.page, texts, true);
+  expect(ruleTraffic).toEqual({ parses: 1, previews: 1, saves: 1, leaks: 0 });
+  expect(texts.needles.some((n) => JSON.stringify(b.brief).includes(n))).toBe(false);
   await expect(s.page.locator('#trip-title')).toHaveValue(/Санкт-Петербург.*28.*30.*2026/);
   const digest = await factsMatch(s, b);
   await visibleB(s);
@@ -259,11 +283,20 @@ export async function verifySavedOptions(
   s = await newLogin();
   const firstHistorySession = s;
   expect((await s.context.request.get(previewPath + '/availability', { headers: auth(s) })).status()).toBe(404);
+  const rulesOff = await s.context.request.get('/api/trips/rule-based-brief/availability', { headers: auth(s) });
+  expect(rulesOff.status()).toBe(404);
+  const foreign = await open(1);
+  const refused = await foreign.context.request.get(historyPath(id), { headers: auth(foreign) });
+  expect(refused.status()).toBe(404);
+  await foreign.context.close();
   const coldDisabled = (await s.context.request.post(savePath, { headers: auth(s), data: {} })).status();
   expect(coldDisabled).toBe(404);
   await chooseFromList(s, id);
   await visibleB(s);
   expect(hash(canonical(await stored(s, id)))).toBe(digest);
+  await privateBrowser(s.page, texts, true);
+  const coldFacts = checkedBoundaries(await ruleBoundaryFacts(state));
+  expect(coldFacts.observer).toMatchObject({ parses: 0, previews: 0 });
   const reopened = await captureDatabaseSnapshot(state, id);
   expect(String(reopened.revision)).toBe('1');
   expect(reopened.keyFileHashes).toEqual(foundation.keyFileHashes);
@@ -365,6 +398,8 @@ export async function verifySavedOptions(
   const final = await counts(4);
   expect(await optionBuildFingerprints(state)).toEqual(builds);
   observations.push(...(await fixture.observations()));
+  boundaries.push(checkedBoundaries(await ruleBoundaryFacts(state)));
+  expect(boundaries[0].observer).toMatchObject({ parses: 1, previews: 1, saves: 1 });
   const history = observations.filter((o) => o.kind === 'historical');
   expect(history.length).toBeGreaterThan(6);
   expect(history.every((o) => o.http === 0 && o.previews === 0 && o.packages === 0)).toBe(true);
@@ -378,6 +413,8 @@ export async function verifySavedOptions(
     status: 'passed',
     stackId: state.id,
     profile: state.mode,
+    boundaries,
+    coldForeignOwnerStatus: refused.status(),
     tripId: id,
     revision: '1',
     snapshotSha256: digest,

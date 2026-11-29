@@ -1,6 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import type { TripOptionPreview } from '@travel/api-client';
-import { observeResponse } from './response-observation';
+import { observeOptionPreviewResponse } from './candidate-response';
+import { parsePath, reviewFull, verifyClarifications, watchRuleRequests } from './rule-based-brief';
 import type { Stage } from './safe-reporter';
 
 const previewPath = '/api/trips/option-preview';
@@ -11,12 +12,15 @@ export async function verifyOptionCard(
   page: Page,
   version: 'A' | 'B',
   directory: string,
+  texts: Parameters<typeof watchRuleRequests>[1],
   mark: (stage: Stage) => void,
 ) {
   const early = version === 'A';
   const card = page.locator('#trip-option-result');
   const select = page.getByRole('button', { name: 'Подобрать вариант', exact: true });
   const apiOrigin = new URL(page.url()).origin;
+  const counts = watchRuleRequests(page, texts);
+  await verifyClarifications(page, texts, counts, mark);
   let previewRequests = 0;
   let previewResponses = 0;
   let writes = 0;
@@ -29,7 +33,7 @@ export async function verifyOptionCard(
     )
       return;
     if (url.pathname === previewPath && request.method() === 'POST') previewRequests++;
-    else writes++;
+    else if (url.pathname !== parsePath) writes++;
   });
   async function clickForPreview(
     startDate: string,
@@ -43,36 +47,30 @@ export async function verifyOptionCard(
     }: { keyboard?: boolean; originId?: string; adults?: number; currency?: string; totalBudget?: string | null } = {},
   ): Promise<TripOptionPreview> {
     const expectedCount = previewResponses + 1;
-    const got = page
-      .waitForResponse(
-        (response) => response.url() === apiOrigin + previewPath && response.request().method() === 'POST',
-      )
-      .then(async (response) => {
-        previewResponses++;
-        expect(response.fromServiceWorker()).toBe(false);
-        expect(response.status()).toBe(200);
-        expect(response.headers()['cache-control']).toContain('no-store');
-        expect(response.request().postDataJSON()).toEqual({
-          brief: {
-            originId,
-            destinationId: 'saint-petersburg',
-            adults,
-            currency,
-            startDate,
-            endDate,
-            totalBudget,
-            interests: ['architecture'],
-            pace: 'relaxed',
-          },
-        });
-        expect(await response.request().headerValue('X-Trips-Option-Save')).toBe('1');
-        const representation = await response.json();
-        expect(representation.selection).toBeNull();
-        return representation.preview;
-      });
-    const body: TripOptionPreview = await observeResponse(got, () =>
-      keyboard ? select.press('Enter') : select.click(),
-    );
+    const { response, body: representation } = await observeOptionPreviewResponse<{
+      preview: TripOptionPreview;
+      selection: unknown;
+    }>(page, () => (keyboard ? select.press('Enter') : select.click()));
+    previewResponses++;
+    expect(response.fromServiceWorker()).toBe(false);
+    expect(response.status()).toBe(200);
+    expect(response.headers()['cache-control']).toContain('no-store');
+    expect(response.request().postDataJSON()).toEqual({
+      brief: {
+        originId,
+        destinationId: 'saint-petersburg',
+        adults,
+        currency,
+        startDate,
+        endDate,
+        totalBudget,
+        interests: ['architecture'],
+        pace: 'relaxed',
+      },
+    });
+    expect(await response.request().headerValue('X-Trips-Option-Save')).toBe('1');
+    expect(representation.selection).toBeNull();
+    const body = representation.preview;
     expect(previewRequests).toBe(expectedCount);
     expect(previewResponses).toBe(expectedCount);
     expect(body.catalogueVersion).toBe(version);
@@ -84,17 +82,7 @@ export async function verifyOptionCard(
   await expect(page.locator('#trip-title')).toHaveValue('');
   await expect(page.locator('#trip-option-example time')).toHaveAttribute('datetime', /2026-10-27T12:00:00/);
   await expect(select).toHaveAttribute('type', 'button');
-  await page.locator('#trip-destination').selectOption('saint-petersburg');
-  await page.locator('#trip-origin').selectOption('moscow');
-  await page.locator('#trip-start').fill('2026-10-28');
-  await page.locator('#trip-end').fill('2026-10-30');
-  await page.locator('#trip-adults').fill('2');
-  await page.locator('#trip-currency').selectOption('RUB');
-  await page.locator('#trip-pace').selectOption('relaxed');
-  for (const label of ['Культура', 'Еда', 'Природа', 'История'])
-    await page.getByLabel(label, { exact: true }).uncheck();
-  await page.getByLabel('Архитектура', { exact: true }).check();
-  await page.locator('#trip-budget').fill('');
+  await reviewFull(page, texts, counts, false);
   mark('option-original-response');
   const original = await clickForPreview('2026-10-28', '2026-10-30', { keyboard: early });
   expect(original.outcome).toBe('option');
@@ -190,6 +178,7 @@ export async function verifyOptionCard(
   await expect(page.locator('#trip-end')).toHaveValue('2026-10-30');
   await expect(page).toHaveURL(`${apiOrigin}/trips`);
   await card.screenshot({ path: `${directory}/option-${version.toLowerCase()}.png` });
+  await page.locator('#trip-rules-manual').click();
   mark('option-foreign-currency');
   await page.locator('#trip-currency').selectOption('EUR');
   await page.locator('#trip-budget').fill('1.00');
@@ -261,7 +250,8 @@ export async function verifyOptionCard(
   expect(writes).toBe(0);
   return {
     referenceUtc,
-    previewResponses,
+    previewResponses: previewResponses + 1,
+    correctionPreview: true,
     writes,
     unknownTotal: true,
     roundTripId: result.flight.id,

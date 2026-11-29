@@ -54,7 +54,8 @@ internal sealed class TripsHttpFixture : IAsyncDisposable
         string? optionCatalogue = null,
         bool withdrawn = false,
         Action<IServiceCollection>? configureAfterWolverine = null,
-        bool saveOptions = false
+        bool saveOptions = false,
+        bool ruleBasedBrief = false
     )
     {
         var fixture = new TripsHttpFixture();
@@ -75,6 +76,7 @@ internal sealed class TripsHttpFixture : IAsyncDisposable
             {
                 { "Trips:Enabled", enabled.ToString() },
                 { "Trips:OptionPreview:Enabled", optionPreview.ToString() },
+                { "Trips:RuleBasedBrief:Enabled", ruleBasedBrief.ToString() },
                 { "Trips:SavedOptions:Enabled", saveOptions.ToString() },
                 { "Trips:OptionPreview:Profile", optionProfile },
                 { "Trips:OptionPreview:Catalogue", optionCatalogue },

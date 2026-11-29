@@ -80,6 +80,14 @@ From an interactive terminal in the repository root, start the disposable Testin
 node tools/trips/local-stack.mjs e2e --profile spb-option --inspect
 ```
 
+For local rules, choose **Разобрать по правилам** in a new plan. Only **Разобрать**
+sends the phrase to your own Trips Host. Try «Из Москвы в Питер с 28 по 30 октября
+2026 года, двое взрослых. Хочется посмотреть архитектуру, гулять в спокойном темпе».
+Review the suggested fields, select the ones to transfer and confirm. Budget stays
+editable in the form. **Подобрать вариант** requests one fictional option. On the
+saved profile a separate **Сохранить поездку** saves the displayed card. The demo
+uses the historical reference of 27 October 2026 and has zero model cost.
+
 Open the printed loopback URL (port 4206) and sign in with either fictional user from
 the printed local credentials file. Leave the plan title blank. In the new plan form
 choose Moscow as the origin, Saint Petersburg as the destination, 28–30 October 2026,

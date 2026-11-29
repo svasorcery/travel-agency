@@ -11,7 +11,7 @@
     <button
       type="button"
       id="trip-option-preview"
-      [disabled]="view()?.busy || editor.optionSave.phase() !== null"
+      [disabled]="!allowed() || view()?.busy || editor.optionSave.phase() !== null"
       aria-describedby="trip-option-example"
       (click)="select()"
     >

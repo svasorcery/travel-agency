@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import images from './images.json' with { type: 'json' };
+import rulePhrases from './Travel.Trips.LocalStack/rule-fixtures.json' with { type: 'json' };
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const OWNER = 'travel.trips.local-stack-id';
@@ -80,7 +81,8 @@ export function validateStateObject(state, repoRoot = REPO_ROOT) {
   if (!state || typeof state !== 'object' || Array.isArray(state)) throw new Error('Invalid owned state.');
   if (
     Object.keys(state).some(
-      (key) => ![...stateKeys, 'stateDir', 'e2eProfile', 'smallSubnets', 'optionCatalogue'].includes(key),
+      (key) =>
+        ![...stateKeys, 'stateDir', 'e2eProfile', 'smallSubnets', 'optionCatalogue', 'ruleBasedBrief'].includes(key),
     ) ||
     stateKeys.some((key) => !(key in state))
   )
@@ -100,6 +102,8 @@ export function validateStateObject(state, repoRoot = REPO_ROOT) {
         : 'optionCatalogue' in state
   )
     throw new Error('The option catalogue must belong to the named preview profile.');
+  if ('ruleBasedBrief' in state && (state.ruleBasedBrief !== true || !(retained || state.e2eProfile === 'spb-option')))
+    throw new Error('Invalid local rules profile.');
   if ('smallSubnets' in state && state.smallSubnets !== true) throw new Error('Invalid small-subnet selection.');
   if (demo && Object.hasOwn(state, 'e2eProfile')) throw new Error('Interactive demo cannot have a fixed E2E profile.');
   if (
@@ -270,6 +274,7 @@ function hostEnvironment(state) {
       Trips__OptionPreview__Profile: 'spb-option',
       Trips__OptionPreview__Catalogue: state.optionCatalogue,
     }),
+    ...(state.ruleBasedBrief && { Trips__RuleBasedBrief__Enabled: 'true', Trips__BriefExtraction__Enabled: 'false' }),
     ...(retained && { Trips__SavedOptions__Enabled: 'true' }),
     Trips__Protection__KeyRingPath: '/state/private/keys/trips/ring',
     Trips__Protection__ActiveCertificatePath: '/state/private/keys/trips/certificate.pfx',
@@ -413,7 +418,7 @@ function expectedFiles(state) {
     });
   if (state.mode === 'saved-spb-option') {
     for (const mode of savedModes(state).filter((x) => x !== 'B')) {
-      files[`compose.saved-${mode}.json`] = json({ services: { host: { environment: savedSettings(mode) } } });
+      files[`compose.saved-${mode}.json`] = json({ services: { host: { environment: savedSettings(mode, state) } } });
     }
   }
   return files;
@@ -1118,6 +1123,44 @@ export async function captureDatabaseSnapshot(state, tripId) {
   return JSON.parse((await tool(state, 'snapshot', ['--trip-id', tripId])).stdout.trim());
 }
 
+export function ruleFixtureText(id) {
+  const marker = 'private-rule-' + id;
+  const tagged = rulePhrases.full + '. ' + marker;
+  const refused = rulePhrases.unsupported + '. ' + marker;
+  const texts = [...Object.values(rulePhrases), tagged, refused, marker];
+  const needles = texts.flatMap((s) => [s, ...['hex', 'base64'].map((e) => createHash('sha256').update(s).digest(e))]);
+  return { ...rulePhrases, marker, tagged, refused, needles };
+}
+
+// Read immutable owned containers before recreation. Neither raw logs nor private probes are returned to the reporter.
+export async function ruleBoundaryFacts(state) {
+  if (!state.ruleBasedBrief || !['spb-option', 'saved-spb-option'].includes(state.e2eProfile))
+    throw new Error('Expected a disposable local rules profile.');
+  const inventory = await verifyOwned(state);
+  const host = inventory.find((c) => c.service === 'host' && c.state?.Running);
+  if (!host) throw new Error('Owned rules Host is unavailable.');
+  const facts = JSON.parse(
+    (
+      await docker(state, [
+        'exec',
+        host.id,
+        'dotnet',
+        '/tool/Travel.Trips.LocalStack.dll',
+        'rule-facts',
+        '--state',
+        '/state',
+      ])
+    ).stdout,
+  );
+  const { needles } = ruleFixtureText(state.id);
+  let logLeaks = 0;
+  for (const item of inventory.filter((c) => c.type === 'container')) {
+    const { stdout, stderr } = await docker(state, ['logs', item.id]);
+    if (needles.some((n) => stdout.includes(n) || stderr.includes(n))) logLeaks++;
+  }
+  return { ...facts, logLeaks };
+}
+
 export async function optionHttpObservations(state) {
   if (state.e2eProfile !== 'spb-option' || state.mode !== 'e2e') throw new Error('Expected the owned option profile.');
   const inventory = await verifyOwned(state);
@@ -1272,8 +1315,8 @@ export async function switchSavedVerification(state, target, checkRefusals = fal
     refusedUnknownMode: checkRefusals,
     refusedStorageMismatch: checkRefusals,
     resumedVerifiedMode: checkRefusals,
-    originalSettings: savedSettings(original),
-    effectiveSettings: savedSettings(target),
+    originalSettings: savedSettings(original, state),
+    effectiveSettings: savedSettings(target, state),
     volumePreserved: true,
     services: processFacts(after).map((p) => p.service),
   };
@@ -1354,7 +1397,7 @@ async function startFresh(mode, stateDir, profile = 'moscow', smallSubnets = fal
     oidcPort,
     applicationAsOfUtc: mode === 'e2e' ? e2eProfile(profile).instant : null,
     ...(verification ? { e2eProfile: profile } : {}),
-    ...(optionCatalogue ? { optionCatalogue } : {}),
+    ...(optionCatalogue ? { optionCatalogue, ruleBasedBrief: true } : {}),
     ...(smallSubnets ? { smallSubnets: true } : {}),
     createdAtUtc: new Date().toISOString(),
     dockerEndpoint: daemon.endpoint,
@@ -1396,13 +1439,17 @@ function savedModes(state) {
   return state.e2eProfile === 'saved-spb-option' ? ['B', 'history', 'A', 'expired'] : ['B', 'history'];
 }
 
-function savedSettings(mode) {
+function savedSettings(mode, state) {
   return {
     ASPNETCORE_ENVIRONMENT: 'Testing',
     DOTNET_ENVIRONMENT: 'Testing',
     Trips__Enabled: 'true',
     Trips__Itinerary__Enabled: String(mode !== 'history'),
     Trips__OptionPreview__Enabled: String(mode !== 'history'),
+    ...(state.ruleBasedBrief && {
+      Trips__RuleBasedBrief__Enabled: String(mode === 'A' || mode === 'B'),
+      Trips__BriefExtraction__Enabled: 'false',
+    }),
     Trips__OptionPreview__Profile: 'spb-option',
     Trips__OptionPreview__Catalogue: mode === 'A' ? 'A' : 'B',
     Trips__SavedOptions__Enabled: String(mode !== 'history'),
@@ -1416,7 +1463,7 @@ async function savedEffectiveMode(state, inventory) {
   const [host] = hosts;
   if (!host) return null;
   // Render only these non-secret flags from Docker's actual Host configuration.
-  const keys = Object.keys(savedSettings('B')).concat('TRIPS_FIXTURE_EXPIRED_SOURCE');
+  const keys = Object.keys(savedSettings('B', state)).concat('TRIPS_FIXTURE_EXPIRED_SOURCE');
   const filter = keys.map((k) => `(eq (index (split . "=") 0) "${k}")`).join(' ');
   const result = await docker(state, [
     'container',
@@ -1432,7 +1479,7 @@ async function savedEffectiveMode(state, inventory) {
       .map((s) => s.split('=')),
   );
   for (const mode of savedModes(state)) {
-    const expected = savedSettings(mode);
+    const expected = savedSettings(mode, state);
     if (
       Object.keys(expected).length === Object.keys(actual).length &&
       Object.entries(expected).every(([k, v]) => actual[k] === v)
@@ -1574,6 +1621,24 @@ async function exportEvidence(state, receipt) {
   return output;
 }
 
+function verifiedBoundary(facts) {
+  const o = facts?.observer;
+  return (
+    o?.busControl === true &&
+    o.controlTrace === true &&
+    o.controlHttp === 1 &&
+    [
+      o.modelBus,
+      o.outboundHttp,
+      o.queueLeaks,
+      o.traceLeaks,
+      facts.ledgerWrites,
+      facts.commercialRecords,
+      facts.logLeaks,
+    ].every((v) => v === 0)
+  );
+}
+
 export async function requireCompletedBrowserProfile(state, { manualStaysRollback = false } = {}) {
   const refuse = () => new Error('A complete profile-bound browser completion receipt is required.');
   validateStateObject(state, state.repoRoot);
@@ -1599,6 +1664,15 @@ export async function requireCompletedBrowserProfile(state, { manualStaysRollbac
       receipt.profile !== profile ||
       !/^[a-f0-9]{64}$/.test(receipt.snapshotSha256) ||
       receipt.coldRead !== true ||
+      (state.ruleBasedBrief &&
+        (receipt.coldForeignOwnerStatus !== 404 ||
+          receipt.boundaries?.length !== 5 ||
+          !receipt.boundaries.every(verifiedBoundary) ||
+          receipt.boundaries[0].observer.parses !== 1 ||
+          receipt.boundaries[0].observer.previews !== 1 ||
+          receipt.boundaries[0].observer.saves !== 1 ||
+          receipt.boundaries[1].observer.parses !== 0 ||
+          receipt.boundaries[1].observer.previews !== 0)) ||
       receipt.protectedKeysPreserved !== true ||
       !Number.isSafeInteger(receipt.historyReads) ||
       receipt.historyReads < 1 ||
@@ -1639,7 +1713,14 @@ export async function requireCompletedBrowserProfile(state, { manualStaysRollbac
       receipt.catalogue !== state.optionCatalogue ||
       receipt.applicationAsOfUtc !== null ||
       receipt.referenceUtc !== '2026-10-27T12:00:00Z' ||
-      receipt.previewResponses !== 5 ||
+      receipt.previewResponses !== (state.ruleBasedBrief ? 6 : 5) ||
+      (state.ruleBasedBrief &&
+        (!verifiedBoundary(receipt.boundaries) ||
+          receipt.boundaries.observer.parses !== 4 ||
+          receipt.boundaries.observer.previews !== 6 ||
+          receipt.boundaries.plans !== 0 ||
+          receipt.boundaries.receipts !== 0 ||
+          receipt.correctionPreview !== true)) ||
       receipt.externalRequests !== 0 ||
       receipt.writes !== 0 ||
       receipt.outboundHttpCalls !== 0 ||
@@ -1910,7 +1991,13 @@ async function e2e(profile = 'moscow', smallSubnets = false, optionCatalogue, in
     } else {
       await run(
         process.execPath,
-        [await resolveLocalCli('playwright'), 'test', '-c', 'tests/travel-e2e/playwright.trips-full-stack.config.ts'],
+        [
+          await resolveLocalCli('playwright'),
+          'test',
+          '-c',
+          'tests/travel-e2e/playwright.trips-full-stack.config.ts',
+          ...(state.ruleBasedBrief ? ['--output', path.join(stateDir, 'playwright-output')] : []),
+        ],
         {
           env: {
             TRIPS_STACK_STATE: path.join(stateDir, 'state.json'),

@@ -78,6 +78,10 @@ test('spb-option keeps the Host on wall clock and enables only its server-select
   const option = { ...(await completionWorkspace(t, 'spb-option')), optionCatalogue: 'A' };
   implementation.validateStateObject(option, option.repoRoot);
   assert.equal(option.applicationAsOfUtc, null);
+  const rules = implementation.buildCompose({ ...option, ruleBasedBrief: true });
+  assert.equal(rules.services.host.environment.Trips__RuleBasedBrief__Enabled, 'true');
+  assert.equal(rules.services.host.environment.Trips__BriefExtraction__Enabled, 'false');
+  assert.equal(implementation.buildCompose(option).services.host.environment.Trips__RuleBasedBrief__Enabled, undefined);
   const compose = implementation.buildCompose(option);
   assert.equal(compose.networks.isolated.internal, true);
   assert.equal(compose.services.host.environment.ASPNETCORE_ENVIRONMENT, 'Testing');
@@ -91,6 +95,8 @@ test('spb-option keeps the Host on wall clock and enables only its server-select
   };
   assert.equal(implementation.buildCompose(demo).services.host.environment.Trips__OptionPreview__Enabled, undefined);
   for (const changed of [
+    { ...demo, ruleBasedBrief: true },
+    { ...option, ruleBasedBrief: false },
     { ...demo, optionCatalogue: 'A' },
     { ...option, optionCatalogue: 'C' },
     { ...option, applicationAsOfUtc: '2026-10-27T12:00:00Z' },
@@ -143,6 +149,36 @@ test('spb-option keeps the Host on wall clock and enables only its server-select
   ]) {
     await writeFile(file, JSON.stringify({ ...receipt, ...patch }));
     await assert.rejects(() => implementation.requireCompletedBrowserProfile(option), /completion receipt/);
+  }
+  const modern = { ...option, ruleBasedBrief: true };
+  const observer = {
+    busControl: true,
+    controlTrace: true,
+    controlHttp: 1,
+    modelBus: 0,
+    outboundHttp: 0,
+    queueLeaks: 0,
+    traceLeaks: 0,
+    parses: 4,
+    previews: 6,
+  };
+  const boundaries = { observer, ledgerWrites: 0, commercialRecords: 0, logLeaks: 0, plans: 0, receipts: 0 };
+  const modernReceipt = { ...receipt, previewResponses: 6, correctionPreview: true, boundaries };
+  await writeFile(file, JSON.stringify(modernReceipt));
+  await implementation.requireCompletedBrowserProfile(modern);
+  for (const change of [
+    { modelBus: 1 },
+    { queueLeaks: 1 },
+    { traceLeaks: 1 },
+    { controlHttp: 0 },
+    { busControl: false },
+    { parses: 3 },
+  ]) {
+    await writeFile(
+      file,
+      JSON.stringify({ ...modernReceipt, boundaries: { ...boundaries, observer: { ...observer, ...change } } }),
+    );
+    await assert.rejects(() => implementation.requireCompletedBrowserProfile(modern), /completion receipt/);
   }
 });
 
@@ -496,10 +532,12 @@ test('retained saved option has a distinct owner identity, real clock and fixed 
     stateDir: path.join(root, 'TestResults', 'trips-local-stack', mode),
   };
   await mkdir(owned.stateDir, { recursive: true });
+  owned.ruleBasedBrief = true;
   await implementation.writeStackConfiguration(owned, root);
   const base = JSON.parse(await readFile(path.join(owned.stateDir, 'compose.json'), 'utf8'));
   const history = JSON.parse(await readFile(path.join(owned.stateDir, 'compose.saved-history.json'), 'utf8'));
   assert.equal(base.services.host.environment.Trips__SavedOptions__Enabled, 'true');
+  assert.equal(base.services.host.environment.Trips__RuleBasedBrief__Enabled, 'true');
   assert.equal(base.services.host.environment.Trips__OptionPreview__Catalogue, 'B');
   assert.equal(base.services.host.environment.ASPNETCORE_ENVIRONMENT, 'Testing');
   assert.deepEqual(history.services.host.environment, {
@@ -508,6 +546,8 @@ test('retained saved option has a distinct owner identity, real clock and fixed 
     Trips__Enabled: 'true',
     Trips__Itinerary__Enabled: 'false',
     Trips__OptionPreview__Enabled: 'false',
+    Trips__RuleBasedBrief__Enabled: 'false',
+    Trips__BriefExtraction__Enabled: 'false',
     Trips__OptionPreview__Profile: 'spb-option',
     Trips__OptionPreview__Catalogue: 'B',
     Trips__SavedOptions__Enabled: 'false',

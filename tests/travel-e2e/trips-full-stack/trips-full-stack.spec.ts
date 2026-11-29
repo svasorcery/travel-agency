@@ -15,6 +15,16 @@ import { decodeTripItineraryCandidateV2 } from '@travel/api-client/trips-itinera
 import { observeCandidateResponse } from './candidate-response';
 import { verifyOptionCard } from './option-preview';
 import { observeResponse } from './response-observation';
+import {
+  checkedBoundaries,
+  completeLogout,
+  enterRules,
+  parsePath,
+  privateBrowser,
+  safeRuleDiagnostic,
+  verifyRefused,
+  watchRuleDiscovery,
+} from './rule-based-brief';
 import { type SafeFailure, type Stage, safeFailure } from './safe-reporter';
 import { verifySavedOptions } from './saved-options';
 
@@ -118,6 +128,7 @@ async function freshSession(browser: Browser, state: OwnedState): Promise<Sessio
     serviceWorkers: 'block',
   });
   const page = await context.newPage();
+  if (state.e2eProfile === 'spb-option' || state.e2eProfile === 'saved-spb-option') watchRuleDiscovery(page);
   // Date only: native timers and the real Keycloak/JWT service clocks keep running.
   if (state.applicationAsOfUtc !== null) await page.clock.setFixedTime(new Date(state.applicationAsOfUtc));
   const session: Session = {
@@ -144,7 +155,8 @@ async function freshSession(browser: Browser, state: OwnedState): Promise<Sessio
       if (
         ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method()) &&
         !url.pathname.endsWith('/itinerary-candidate') &&
-        url.pathname !== '/api/trips/option-preview'
+        url.pathname !== '/api/trips/option-preview' &&
+        url.pathname !== parsePath
       )
         session.writeMethods.push(request.method());
       if (request.method() === 'POST' && url.pathname.endsWith('/itinerary-candidate')) session.candidateRequests++;
@@ -1110,9 +1122,8 @@ test('preview the historical Petersburg option from an unsaved form against the 
   test.skip(process.env['TRIPS_STACK_PROFILE'] !== 'spb-option', 'Requires the option profile');
   const mark = (stage: Stage) => info.annotations.push({ type: 'trips-safe-stage', description: stage });
   // eslint-disable-next-line @nx/enforce-module-boundaries
-  const { readState, optionHttpObservations, optionBuildFingerprints } = await import(
-    '../../../tools/trips/local-stack.mjs'
-  );
+  const stack = await import('../../../tools/trips/local-stack.mjs');
+  const { readState, optionHttpObservations, optionBuildFingerprints, ruleBoundaryFacts, ruleFixtureText } = stack;
   const state = await readState(process.env['TRIPS_STACK_STATE']);
   expect(state.e2eProfile).toBe('spb-option');
   expect(state.applicationAsOfUtc).toBeNull();
@@ -1131,13 +1142,31 @@ test('preview the historical Petersburg option from an unsaved form against the 
       expect((await response.json()).items).toEqual([]);
     };
     await listPlans();
-    const facts = await verifyOptionCard(session.page, state.optionCatalogue, directory, mark);
-    mark('private-evidence');
+    const texts = ruleFixtureText(state.id);
+    const modelMode = await session.context.request.get('/api/trips/brief-extraction-capability', {
+      headers: { Authorization: 'Bearer ' + session.token },
+    });
+    expect(modelMode.status()).toBe(404);
+    checkedBoundaries(await ruleBoundaryFacts(state));
+    const facts = await verifyOptionCard(session.page, state.optionCatalogue, directory, texts, mark);
+    await verifyRefused(session.page, session.token, texts);
     await listPlans();
+    mark('rule-logout');
+    await enterRules(session.page);
+    await session.page.locator('#trip-rules-text').fill(texts.tagged);
+    await completeLogout(session.page, state.oidcPort);
+    await privateBrowser(session.page, texts, true);
+    await session.page.reload();
+    await expect(session.page.getByRole('button', { name: 'Войти', exact: true })).toBeVisible();
+    await privateBrowser(session.page, texts, true);
+    mark('private-evidence');
     expect(session.externalRequests).toBe(0);
     expect(session.writeMethods).toEqual([]);
     const outbound = await optionHttpObservations(state);
-    expect(outbound).toEqual([0, 0, 0, 0, 0]);
+    expect(outbound).toEqual([0, 0, 0, 0, 0, 0]);
+    const boundaries = checkedBoundaries(await ruleBoundaryFacts(state));
+    expect(boundaries.observer).toMatchObject({ parses: 4, previews: 6, saves: 0 });
+    expect([boundaries.plans, boundaries.receipts]).toEqual([0, 0]);
     await writeFile(
       resolve(directory, 'browser-receipt.json'),
       JSON.stringify({
@@ -1151,12 +1180,17 @@ test('preview the historical Petersburg option from an unsaved form against the 
         outboundHttpCalls: outbound.reduce((sum, value) => sum + value, 0),
         builds: await optionBuildFingerprints(state),
         ...facts,
+        boundaries,
       }),
     );
+    const receiptText = await readFile(resolve(directory, 'browser-receipt.json'), 'utf8');
+    expect(texts.needles.some((n) => receiptText.includes(n))).toBe(false);
   } catch (error) {
     info.annotations.push({ type: 'trips-safe-failure-category', description: safeFailure(error).failureCategory });
     const location =
-      error instanceof Error ? /\b(option-preview|trips-full-stack\.spec)\.ts:(\d+):\d+/.exec(error.stack ?? '') : null;
+      error instanceof Error
+        ? /\b(rule-based-brief|option-preview|trips-full-stack\.spec)\.ts:(\d+):\d+/.exec(error.stack ?? '')
+        : null;
     await writeFile(
       resolve(directory, 'browser-receipt.json'),
       JSON.stringify({
@@ -1166,6 +1200,8 @@ test('preview the historical Petersburg option from an unsaved form against the 
         catalogue: state.optionCatalogue,
         status: 'failed',
         ...safeFailure(error),
+        stage: info.annotations.filter((a) => a.type === 'trips-safe-stage').at(-1)?.description,
+        diagnostics: await safeRuleDiagnostic(session.page),
         testFile: location?.[1] ?? null,
         line: location ? Number(location[2]) : null,
       }),
@@ -1181,7 +1217,7 @@ test('a saved option survives a cold historical reopen and both uncertain outcom
   // This profile proves four separate cold/read-only/evidence transitions on one owned database.
   test.setTimeout(1_200_000);
   // eslint-disable-next-line @nx/enforce-module-boundaries
-  const { readState } = await import('../../../tools/trips/local-stack.mjs');
+  const { readState, ruleFixtureText } = await import('../../../tools/trips/local-stack.mjs');
   const state = await readState(process.env['TRIPS_STACK_STATE']);
   const directory = resolve(state.stateDir, 'evidence');
   expect(await realpath(directory)).toBe(process.env['TRIPS_STACK_EVIDENCE']);
@@ -1195,14 +1231,16 @@ test('a saved option survives a cold historical reopen and both uncertain outcom
     info.annotations.push({ type: 'trips-safe-stage', description: value });
   };
   try {
-    const receipt = await verifySavedOptions(state, directory, mark, async () => {
+    const receipt = await verifySavedOptions(state, directory, mark, async (owner = 0) => {
       const s = await freshSession(browser, state);
       sessions.push(s);
-      await login(s, state, credentials[0]);
+      await login(s, state, credentials[owner]);
       return s;
     });
     for (const s of sessions) expect(s.externalRequests).toBe(0);
-    await writeFile(resolve(directory, 'browser-receipt.json'), JSON.stringify(receipt));
+    const receiptText = JSON.stringify(receipt);
+    expect(ruleFixtureText(state.id).needles.some((n) => receiptText.includes(n))).toBe(false);
+    await writeFile(resolve(directory, 'browser-receipt.json'), receiptText);
   } catch (error) {
     const line = error instanceof Error ? /saved-options\.ts:(\d+):\d+/.exec(error.stack ?? '') : null;
     await writeFile(
@@ -1211,6 +1249,7 @@ test('a saved option survives a cold historical reopen and both uncertain outcom
         stackId: state.id,
         status: 'failed',
         stage,
+        diagnostics: sessions.length ? await safeRuleDiagnostic(sessions[sessions.length - 1].page) : null,
         line: line ? Number(line[1]) : null,
         ...safeFailure(error),
       }),

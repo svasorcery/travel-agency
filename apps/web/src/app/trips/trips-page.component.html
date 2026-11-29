@@ -171,7 +171,12 @@
             </span>
           </div>
           @if (briefDraft(); as brief) {
-            <app-trips-brief-review [draft]="brief" [blocked]="itinerary.pending() !== null || railOpen() || state.optionSave.phase() !== null" (transferred)="transferBrief($event)" />
+            @if (optionPreview()?.availability(); as profile) {
+              <app-trips-rules-review [draft]="brief" [profile]="profile" [applyReview]="applyRuleReview" />
+            }
+            @if (!rules()?.active()) {
+              <app-trips-brief-review [draft]="brief" [blocked]="itinerary.pending() !== null || railOpen() || state.optionSave.phase() !== null" (transferred)="transferBrief($event)" />
+            }
           }
           <form (ngSubmit)="submit()" novalidate>
             <fieldset [disabled]="state.pending() === 'delete' || state.optionSave.phase() !== null">
@@ -776,7 +781,7 @@
               }
             }
             @if (!state.selectedId() && briefDraft(); as brief) {
-              <app-trips-option-preview [draft]="brief" (saved)="openSavedOption($event)" />
+              <app-trips-option-preview [draft]="brief" [allowSelection]="allowOption" (saved)="openSavedOption($event)" />
               <p role="status" aria-live="polite">{{ state.optionSave.message() }}</p>
               @if (state.optionSave.recovering()) {
                 <div class="actions">

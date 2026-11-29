@@ -24,6 +24,7 @@ public static class ToolProgram
                     ? ["--state", "--trip-id"]
                     : ["--state"],
                 "schema"
+                or "rule-facts"
                 or "saved-facts"
                 or "saved-arm"
                 or "saved-held"
@@ -81,6 +82,9 @@ public static class ToolProgram
                 case "saved-release":
                     await SavedOptionBarrier.ControlAsync(state, args[0], timeout.Token);
                     Write(new { ok = true });
+                    return 0;
+                case "rule-facts":
+                    Write(await RuleBoundaryObservation.FactsAsync(state, timeout.Token));
                     return 0;
                 case "saved-facts":
                     Guid? savedId = null;
