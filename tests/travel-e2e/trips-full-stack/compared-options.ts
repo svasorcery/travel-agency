@@ -80,8 +80,9 @@ async function rendered(card: Locator, preview: TripOptionPreview) {
 
 export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) => void, open: Open) {
   // eslint-disable-next-line @nx/enforce-module-boundaries -- Only the launcher has the owned container identities.
+  const stack = await import('../../../tools/trips/local-stack.mjs');
   const { savedOptionFixture, switchSavedVerification, ruleBoundaryFacts, ruleFixtureText, captureDatabaseSnapshot } =
-    await import('../../../tools/trips/local-stack.mjs');
+    stack;
   const texts = ruleFixtureText(state.id);
   const privateValues: string[] = [];
   const tripFacts: string[] = [];
