@@ -6,11 +6,13 @@ import { assertPhysical } from '../openspec/files.mjs';
 
 const VERSION = '10.2.5';
 const ADVISORY = 'https://github.com/advisories/GHSA-g3hv-75wg-m249';
+const ESCAPE_ADVISORY = 'https://github.com/advisories/GHSA-c859-jr93-m5j4';
+const ESCAPE_FIX = '784603e09641970d2ba2caf8c73a95d1015cc67d';
 const BASE_INTEGRITY =
   'sha512-MULkVLfKGYDFYejP07QOurDLLQpcjk7Fw+7jXS2R2czRQzR56yHRveU5NDJEOviH+hETZKSkIk5c+T23GjFUMg==';
 const SOURCE = 'tools/vendor/minimatch-10.2.5';
 const BASE = 'tools/vendor/minimatch-10.2.5-upstream.tgz';
-const ARTIFACT = 'tools/vendor/minimatch-10.2.5-travel.1.tgz';
+const ARTIFACT = 'tools/vendor/minimatch-10.2.5-travel.2.tgz';
 const BASE_FILES = [
   'LICENSE.md',
   'README.md',
@@ -68,6 +70,10 @@ const BASE_FILES = [
 ];
 const PATCH_FILES = [...BASE_FILES, 'PATCH-NOTICE.md'];
 const CHANGED = [
+  'dist/commonjs/escape.js',
+  'dist/esm/escape.js',
+  'dist/commonjs/unescape.js',
+  'dist/esm/unescape.js',
   'dist/commonjs/index.js',
   'dist/esm/index.js',
   'dist/commonjs/index.d.ts',
@@ -159,8 +165,10 @@ export async function verifyMinimatchArtifact(root) {
     p.schemaVersion !== 1 ||
     p.name !== 'minimatch' ||
     p.version !== VERSION ||
-    p.patchRevision !== 1 ||
+    p.patchRevision !== 2 ||
     p.advisory !== ADVISORY ||
+    p.escapeAdvisory !== ESCAPE_ADVISORY ||
+    p.review.escapeFix !== ESCAPE_FIX ||
     p.upstream.archive !== BASE ||
     p.upstream.tarball !== 'https://registry.npmjs.org/minimatch/-/minimatch-10.2.5.tgz' ||
     p.upstream.integrity !== BASE_INTEGRITY ||
@@ -190,8 +198,10 @@ export async function verifyMinimatchArtifact(root) {
     meta.name !== 'minimatch' ||
     meta.version !== VERSION ||
     meta.license !== 'BlueOak-1.0.0' ||
-    meta.travelSecurityPatch?.revision !== 1 ||
+    meta.travelSecurityPatch?.revision !== 2 ||
     meta.travelSecurityPatch.advisory !== 'GHSA-g3hv-75wg-m249' ||
+    meta.travelSecurityPatch.escapeAdvisory !== 'GHSA-c859-jr93-m5j4' ||
+    meta.travelSecurityPatch.escapeFix !== ESCAPE_FIX ||
     JSON.stringify(meta.scripts) !== JSON.stringify(original.scripts)
   )
     throw new Error('Backport package metadata drift');
@@ -221,9 +231,9 @@ export function expectedRegistryMinimatchLock(proof) {
   requireMinimatchProof(proof);
   return {
     node: 'node_modules/glob/node_modules/minimatch',
-    version: '11.0.7',
-    resolved: 'https://registry.npmjs.org/minimatch/-/minimatch-11.0.7.tgz',
-    integrity: 'sha512-Tnk+M9mPjqKDZlUd77eMSjPjhnlBIa1mABOwetMryIshUwi1YmOBdGFfQnHgn4Z8A66eLT8ENzJrxwYmKfqrZg==',
+    version: '11.0.8',
+    resolved: 'https://registry.npmjs.org/minimatch/-/minimatch-11.0.8.tgz',
+    integrity: 'sha512-nFQuYSTVrGvysVBps5Ih+0BdnYFN/Cj3C816r6+p7yK+FHrVLGE4O4N9AFwykrlNlvM2HYt+Rad1Uiro6h88Ig==',
   };
 }
 export function verifyMinimatchLock(lock, proof) {
@@ -301,5 +311,5 @@ export async function verifyInstalledMinimatch(proof, lock) {
   if (registryMeta.name !== 'minimatch' || registryMeta.version !== registry.version)
     throw new Error('Installed registry minimatch drift');
 
-  return { scope: 'root', status: 'verified-installed-backport', copies: 2, patchRevision: 1 };
+  return { scope: 'root', status: 'verified-installed-backport', copies: 2, patchRevision: 2 };
 }

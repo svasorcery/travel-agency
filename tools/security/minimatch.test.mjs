@@ -7,6 +7,24 @@ for (const [format, module] of [
   ['CommonJS', require('minimatch')],
   ['ESM', await import('minimatch')],
 ]) {
+  test(format + ': escaped literal names match without becoming glob syntax', () => {
+    for (const options of [{}, { windowsPathsNoEscape: true }]) {
+      for (const literal of ['!notice.txt', '#notes.md', 'literal{a,b}.txt']) {
+        const mode = { ...options, magicalBraces: true };
+        const escaped = module.escape(literal, mode);
+        assert.equal(module.unescape(escaped, mode), literal);
+        assert.equal(module.minimatch(literal, escaped, mode), true);
+        assert.equal(module.minimatch('notice.txt', escaped, mode), false);
+        assert.equal(module.minimatch('literala.txt', escaped, mode), false);
+      }
+    }
+    const literal = 'report\\*{a,b}.txt';
+    const mode = { platform: 'linux', magicalBraces: true };
+    const escaped = module.escape(literal, mode);
+    assert.equal(module.unescape(escaped, mode), literal);
+    assert.equal(module.minimatch(literal, escaped, mode), true);
+    assert.equal(module.minimatch('report\\notes{a,b}.txt', escaped, mode), false);
+  });
   test(format + ': preprocessing caps amplification without changing ordinary matches', () => {
     const { Minimatch } = module;
     const bounded = new Minimatch('a/**/../b/**/../c/**/../d/**/../x', { optimizationLevel: 2, braceExpandMax: 4 });

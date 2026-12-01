@@ -29,6 +29,7 @@ import {
 } from '../security/minimatch-artifact.mjs';
 
 const MINIMATCH = 'https://github.com/advisories/GHSA-g3hv-75wg-m249';
+const MINIMATCH_ESCAPE = 'https://github.com/advisories/GHSA-c859-jr93-m5j4';
 const DEEPMERGE = 'https://github.com/advisories/GHSA-gcqx-w48m-w2h4';
 const KNOWN = 'https://github.com/advisories/GHSA-vfj7-8cjw-p6xm';
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -228,11 +229,9 @@ export function validateAuditReport(
     );
     const isMinimatch = (leaf) =>
       leaf.name === 'minimatch' &&
-      leaf.url === MINIMATCH &&
       leaf.severity === 'moderate' &&
-      // The same GHSA narrowed its lower bound on 2026-11-04. Both report
-      // spellings cover our exact 10.2.5 artifact; a new upper bound still fails.
-      ['<11.0.1', '>=7.0.0 <11.0.1'].includes(leaf.range);
+      ((leaf.url === MINIMATCH && ['<11.0.1', '>=7.0.0 <11.0.1'].includes(leaf.range)) ||
+        (leaf.url === MINIMATCH_ESCAPE && leaf.range === '>=7.4.0 <=11.0.7'));
     const isDeepmerge = (leaf) =>
       leaf.name === 'deepmerge' &&
       leaf.url === DEEPMERGE &&
@@ -250,7 +249,11 @@ export function validateAuditReport(
         if (remediation.deepmergeBackport?.advisory !== DEEPMERGE || remediation.deepmergeBackport.patchRevision !== 1)
           throw new Error('Verified deepmerge remediation metadata is required');
       }
-      if (remediation.minimatchBackport?.advisory !== MINIMATCH || remediation.minimatchBackport.patchRevision !== 1)
+      if (
+        remediation.minimatchBackport?.advisory !== MINIMATCH ||
+        remediation.minimatchBackport.escapeAdvisory !== MINIMATCH_ESCAPE ||
+        remediation.minimatchBackport.patchRevision !== 2
+      )
         throw new Error('Verified minimatch remediation metadata is required');
     }
     if (!bracesOnly && !(deepmergeOnly && deepmergeProof && scope === 'root') && !minimatchChain)
@@ -354,7 +357,7 @@ async function main() {
       );
       console.log(
         `${name}: ${artifactsOnly ? 'LOCK/ARTIFACT ONLY; installed runtime NOT verified' : `${installed.copies} braces and ${installedDeepmerge?.copies ?? 0} deepmerge installed copies verified`}; ` +
-          `LOCAL SECURITY BACKPORTS: braces3.0.3 revision1${name === 'root' ? ', deepmerge4.3.1 revision1, minimatch10.2.5 revision1' : ''}. Raw audit reports ${result.allowed.length} exact proof-bound matching entries; no upstream fixed-release claim or time-based waiver.`,
+          `LOCAL SECURITY BACKPORTS: braces3.0.3 revision1${name === 'root' ? ', deepmerge4.3.1 revision1, minimatch10.2.5 revision2' : ''}. Raw audit reports ${result.allowed.length} exact proof-bound matching entries; no upstream fixed-release claim or time-based waiver.`,
       );
     } catch (error) {
       failed = true;
