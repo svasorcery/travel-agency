@@ -8,6 +8,52 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 
+test('Angular and webpack-dev-server resolve fixed proxy middleware on their existing major versions', () => {
+  const require = createRequire(import.meta.url);
+  for (const [consumer, version] of [
+    ['@angular-devkit/build-angular', '3.0.11'],
+    ['webpack-dev-server', '2.0.12'],
+  ]) {
+    const resolveFor = createRequire(require.resolve(consumer + '/package.json'));
+    assert.equal(resolveFor('http-proxy-middleware/package.json').version, version);
+    assert.equal(typeof resolveFor('http-proxy-middleware').createProxyMiddleware, 'function');
+  }
+});
+
+test('the installed WebSocket consumers exchange an ordinary message over loopback', {
+  timeout: 15_000,
+}, async () => {
+  const require = createRequire(import.meta.url);
+  for (const consumer of ['faye-websocket', 'sockjs']) {
+    const resolveFor = createRequire(require.resolve(consumer + '/package.json'));
+    assert.equal(resolveFor('websocket-driver/package.json').version, '0.8.1');
+  }
+  const resolveForWebpack = createRequire(require.resolve('webpack-dev-server/package.json'));
+  assert.equal(resolveForWebpack('ws/package.json').version, '8.23.0');
+  const Client = resolveForWebpack('ws');
+  const Faye = require('faye-websocket');
+  const server = createServer();
+  server.on('upgrade', (request, socket, head) => {
+    const websocket = new Faye(request, socket, head);
+    websocket.on('message', ({ data }) => websocket.send(data));
+  });
+  let client;
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    client = new Client(`ws://127.0.0.1:${server.address().port}`);
+    const signal = AbortSignal.timeout(5000);
+    await once(client, 'open', { signal });
+    const message = once(client, 'message', { signal });
+    client.send('fictional compatibility marker');
+    const [received] = await message;
+    assert.equal(received.toString(), 'fictional compatibility marker');
+  } finally {
+    client?.terminate();
+    await new Promise((done) => server.close(done));
+  }
+});
+
 test('Angular CLI SDK retains tool registration and calls over a fictional in-memory connection', {
   timeout: 15_000,
 }, async () => {
@@ -235,7 +281,10 @@ test('Storybook resolves patched middleware and its retained Webpack API serves 
   const require = createRequire(import.meta.url);
   const storybook = createRequire(require.resolve('@storybook/builder-webpack5'));
   const middlewareFactory = storybook('webpack-dev-middleware');
-  assert.equal(storybook('webpack-dev-middleware/package.json').version, '7.4.5');
+  for (const consumer of ['@angular-devkit/build-angular', '@storybook/builder-webpack5', 'webpack-dev-server']) {
+    const importer = createRequire(require.resolve(consumer + '/package.json'));
+    assert.equal(importer('webpack-dev-middleware/package.json').version, '7.4.6', consumer);
+  }
   const webpack = require('webpack');
   const express = require('express');
   await mkdir(resolve('TestResults'), { recursive: true });

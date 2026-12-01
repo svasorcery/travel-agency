@@ -174,19 +174,23 @@ export async function readOpenSpecInventory(input) {
   const pkg = await json('tools/openspec/package.json');
   const lock = await json('tools/openspec/package-lock.json');
   const rootPkg = await json('package.json');
+  const crossSpawnVersion = '7.1.0';
   if (
     pkg &&
     (!exactKeys(pkg.dependencies, [PIN.name, 'braces']) ||
       pkg.dependencies[PIN.name] !== PIN.version ||
       pkg.dependencies.braces !== 'file:../vendor/braces-3.0.3-travel.1.tgz' ||
-      !exactKeys(pkg.overrides, ['braces']) ||
-      pkg.overrides.braces !== '$braces')
+      !exactKeys(pkg.overrides, ['braces', PIN.name]) ||
+      pkg.overrides.braces !== '$braces' ||
+      !exactKeys(pkg.overrides[PIN.name], ['cross-spawn']) ||
+      pkg.overrides[PIN.name]['cross-spawn'] !== crossSpawnVersion)
   )
-    add('pin', 'tools/openspec/package.json', 'tool pin and exact local security anchor/override are required');
+    add('pin', 'tools/openspec/package.json', 'tool pin and exact dependency security overrides are required');
   if (
     lock &&
     (lock.packages?.['node_modules/' + PIN.name]?.version !== PIN.version ||
-      lock.packages?.['node_modules/' + PIN.name]?.integrity !== PIN.integrity)
+      lock.packages?.['node_modules/' + PIN.name]?.integrity !== PIN.integrity ||
+      lock.packages?.['node_modules/cross-spawn']?.version !== crossSpawnVersion)
   )
     add('pin', 'tools/openspec/package-lock.json', 'lock version/integrity differs');
   if (rootPkg?.scripts?.openspec !== 'node tools/openspec/run.mjs')

@@ -209,7 +209,8 @@
   },
   "minimatchBackport": {
     "advisory": "https://github.com/advisories/GHSA-g3hv-75wg-m249",
-    "patchRevision": 1,
+    "escapeAdvisory": "https://github.com/advisories/GHSA-c859-jr93-m5j4",
+    "patchRevision": 2,
     "packages": {
       "@angular-eslint/builder": {
         "severity": "moderate",
