@@ -26,7 +26,7 @@ test('the installed WebSocket consumers exchange an ordinary message over loopba
   const require = createRequire(import.meta.url);
   for (const consumer of ['faye-websocket', 'sockjs']) {
     const resolveFor = createRequire(require.resolve(consumer + '/package.json'));
-    assert.equal(resolveFor('websocket-driver/package.json').version, '0.8.0');
+    assert.equal(resolveFor('websocket-driver/package.json').version, '0.8.1');
   }
   const resolveForWebpack = createRequire(require.resolve('webpack-dev-server/package.json'));
   assert.equal(resolveForWebpack('ws/package.json').version, '8.23.0');
