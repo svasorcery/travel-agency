@@ -154,7 +154,13 @@ const braceExpand = (pattern, options = {}) => {
         // shortcut. no need to expand.
         return [pattern];
     }
-    return (0, brace_expansion_1.expand)(pattern, { max: options.braceExpandMax });
+    // Keep an escaped backslash escaped through brace-expansion.
+    let escaped = pattern.replace(/\\\\/g, '\\\\\\\\');
+    // Brace expansion does not recognize bracket classes as literal braces.
+    if (options.windowsPathsNoEscape || options.allowWindowsEscape === false) {
+        escaped = escaped.replace(/\[([{}])\]/g, '[\\$1]');
+    }
+    return (0, brace_expansion_1.expand)(escaped, { max: options.braceExpandMax });
 };
 exports.braceExpand = braceExpand;
 exports.minimatch.braceExpand = exports.braceExpand;

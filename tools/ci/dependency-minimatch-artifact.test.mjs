@@ -13,7 +13,7 @@ const proof = await verifyMinimatchArtifact(root);
 const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
 
 test('installed proof verifies the local backport and the exact glob registry copy', async () => {
-  assert.equal((await verifyInstalledMinimatch(proof, lock)).patchRevision, 1);
+  assert.equal((await verifyInstalledMinimatch(proof, lock)).patchRevision, 2);
 });
 
 test('backport lock gate refuses substituted archives, unverified proof and extra copies', () => {
@@ -43,7 +43,8 @@ test('backport lock gate refuses substituted archives, unverified proof and extr
 
 for (const target of [
   'tools/vendor/minimatch-10.2.5/dist/commonjs/index.js',
-  'tools/vendor/minimatch-10.2.5-travel.1.tgz',
+  'tools/vendor/minimatch-10.2.5/dist/esm/escape.js',
+  'tools/vendor/minimatch-10.2.5-travel.2.tgz',
 ]) {
   test(`artifact gate refuses changed bytes in ${target}`, async () => {
     await mkdir(resolve('TestResults'), { recursive: true });
@@ -53,7 +54,7 @@ for (const target of [
       for (const path of [
         'tools/vendor/minimatch-10.2.5',
         'tools/vendor/minimatch-10.2.5-upstream.tgz',
-        'tools/vendor/minimatch-10.2.5-travel.1.tgz',
+        'tools/vendor/minimatch-10.2.5-travel.2.tgz',
         'tools/security/minimatch-provenance.json',
       ]) {
         await mkdir(join(temp, path, '..'), { recursive: true });

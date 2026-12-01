@@ -72,8 +72,10 @@
     "brace-expansion": "^5.0.5"
   },
   "travelSecurityPatch": {
-    "revision": 1,
+    "revision": 2,
     "advisory": "GHSA-g3hv-75wg-m249",
-    "upstreamFix": "77a0f5c4b80bdc641c3c930a1d9edf5ad2db57f8"
+    "upstreamFix": "77a0f5c4b80bdc641c3c930a1d9edf5ad2db57f8",
+    "escapeAdvisory": "GHSA-c859-jr93-m5j4",
+    "escapeFix": "784603e09641970d2ba2caf8c73a95d1015cc67d"
   }
 }

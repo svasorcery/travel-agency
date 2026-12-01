@@ -332,7 +332,8 @@ function mixedFixture() {
   f.report.metadata.vulnerabilities = { info: 0, low: 1, moderate: 2, high: 0, critical: 0, total: 3 };
   f.remediation.minimatchBackport = {
     advisory: 'https://github.com/advisories/GHSA-g3hv-75wg-m249',
-    patchRevision: 1,
+    escapeAdvisory: 'https://github.com/advisories/GHSA-c859-jr93-m5j4',
+    patchRevision: 2,
     packages: {
       minimatch: {
         severity: 'moderate',
@@ -390,4 +391,22 @@ test('accepts the reviewed minimatch advisory after its affected range was narro
     f.report.vulnerabilities.minimatch.via[0].range = unreviewed;
     assert.throws(evaluate, /advisory|chain/);
   }
+});
+
+test('literal-escaping advisory is accepted only with the verified revision and exact advisory range', () => {
+  const f = mixedFixture();
+  const evaluate = () => validateAuditReport(f.report, f.lock, f.remediation, proof, 'root', deepProof, miniProof);
+  const leaf = {
+    name: 'minimatch',
+    url: 'https://github.com/advisories/GHSA-c859-jr93-m5j4',
+    range: '>=7.4.0 <=11.0.7',
+    severity: 'moderate',
+  };
+  f.report.vulnerabilities.minimatch.via.push(leaf);
+  assert.equal(evaluate().allowed.length, 3);
+  leaf.range = '>=7.4.0 <=11.0.8';
+  assert.throws(evaluate, /advisory/);
+  leaf.range = '>=7.4.0 <=11.0.7';
+  f.remediation.minimatchBackport.patchRevision = 1;
+  assert.throws(evaluate, /remediation metadata/);
 });
