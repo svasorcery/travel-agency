@@ -14,6 +14,8 @@ import {
 } from '@angular/core';
 import {
   type TripBrief,
+  type TripComparison,
+  type TripComparisonAvailability,
   type TripOptionAvailability,
   type TripOptionPreview,
   type TripOptionSelection,
@@ -22,7 +24,8 @@ import {
   tripBrief,
 } from '@travel/api-client';
 import { EMPTY, from, type Subscription, switchMap, TimeoutError } from 'rxjs';
-import { TripOptionCardComponent } from './trip-option-card.component';
+import { optionLabels, TripOptionCardComponent } from './trip-option-card.component';
+import { comparisonNames, savings } from './trip-option-comparison';
 import { TripsStateService } from './trips-state.service';
 
 type PreviewState = {
@@ -32,6 +35,8 @@ type PreviewState = {
   message: string;
   result: TripOptionPreview | null;
   selection: TripOptionSelection | null;
+  comparison?: TripComparison;
+  choice?: number;
 };
 @Component({
   selector: 'app-trips-option-preview',
@@ -56,6 +61,20 @@ export class TripsOptionPreviewComponent {
     return offer && offer.scope === this.scope() ? offer.value : null;
   });
   private readonly attempt = signal<PreviewState | null>(null);
+  private readonly comparisonOffer = signal<{
+    parent: TripOptionAvailability;
+    value: TripComparisonAvailability;
+  } | null>(null);
+  readonly comparisonAvailability = computed(() => {
+    const offer = this.comparisonOffer();
+    return offer?.parent === this.availability() ? offer?.value : null;
+  });
+  readonly labels = optionLabels;
+  private readonly comparedOptions = computed(
+    () => this.view()?.comparison?.items.flatMap((item) => (item.preview.option ? [item.preview.option] : [])) ?? [],
+  );
+  readonly names = computed(() => comparisonNames(this.comparedOptions()));
+  readonly savingDifference = computed(() => savings(this.comparedOptions()));
   readonly view = computed(() => {
     const state = this.attempt();
     return state &&
@@ -90,6 +109,28 @@ export class TripsOptionPreviewComponent {
         this.offer.set(null);
       });
     });
+    effect((onCleanup) => {
+      const parent = this.availability();
+      if (!parent) return;
+      const epoch = this.editor.auth.identityEpoch();
+      const request = untracked(() =>
+        from(this.editor.auth.accessToken())
+          .pipe(switchMap((token) => (parent === this.availability() ? this.api.comparisonAvailability(token) : EMPTY)))
+          .subscribe({
+            next: (value) => {
+              if (parent === this.availability()) this.comparisonOffer.set({ parent, value });
+            },
+            error: (error) => {
+              if (parent === this.availability() && error instanceof HttpErrorResponse && error.status === 401)
+                this.editor.auth.deny(epoch);
+            },
+          }),
+      );
+      onCleanup(() => {
+        request.unsubscribe();
+        this.comparisonOffer.set(null);
+      });
+    });
     effect(() => {
       if (this.attempt() && !this.view())
         untracked(() => {
@@ -99,18 +140,22 @@ export class TripsOptionPreviewComponent {
     });
     effect((onCleanup) => {
       const view = this.view();
-      if (!view?.selection) return;
-      const remaining = Date.parse(view.selection.expiresAtUtc) - Date.now();
-      if (remaining <= 0) this.expire(view);
-      else {
-        const timer = setTimeout(() => this.expire(view), Math.min(remaining, 2147483647));
-        onCleanup(() => clearTimeout(timer));
+      if (!view) return;
+      const selections = view.comparison ? view.comparison.items.map((i) => i.selection) : [view.selection];
+      const expiries = selections.flatMap((s) => (s ? [Date.parse(s.expiresAtUtc)] : []));
+      if (!expiries.length) return;
+      const remaining = Math.min(...expiries) - Date.now();
+      if (remaining <= 0) {
+        this.expire(view);
+        return;
       }
+      const timer = setTimeout(() => this.expire(view), Math.min(remaining, 2147483647));
+      onCleanup(() => clearTimeout(timer));
     });
     this.destroy.onDestroy(() => this.request?.unsubscribe());
   }
-  select(): void {
-    const discovery = this.availability(),
+  select(compare = false): void {
+    const discovery = compare ? this.comparisonAvailability() : this.availability(),
       ticket = this.editor.captureBriefTicket();
     if (!discovery || !ticket || !this.allowed() || this.view()?.busy || this.editor.optionSave.phase()) return;
     this.editor.optionSave.clear();
@@ -134,21 +179,56 @@ export class TripsOptionPreviewComponent {
       update('Проверьте даты, число взрослых и сумму бюджета в форме.');
       return;
     }
-    update('Подбираем вариант поездки…', true);
+    update(compare ? 'Сравниваем варианты поездки…' : 'Подбираем вариант поездки…', true);
     const current = () => this.view()?.ticket === ticket;
     this.request = from(this.editor.auth.accessToken())
-      .pipe(switchMap((token) => (current() ? this.api.preview(snapshot, discovery, token) : EMPTY)))
+      .pipe(
+        switchMap((token) => {
+          if (!current()) return EMPTY;
+          return discovery.profileId === 'compare-spb-options'
+            ? this.api.compare(snapshot, discovery, token)
+            : this.api.preview(snapshot, discovery, token);
+        }),
+      )
       .subscribe({
-        next: ({ preview: result, selection }) => {
-          if (current())
-            update(result.option ? 'Вариант поездки готов.' : 'Подбор завершён.', false, result, selection);
+        next: (response) => {
+          if (!current()) return;
+          if ('items' in response) {
+            const message =
+              response.outcome === 'options'
+                ? response.items.length === 1
+                  ? 'Подошёл один вариант поездки.'
+                  : 'Доступны два варианта поездки.'
+                : response.outcome === 'unsupported'
+                  ? 'Параметры вне исторического примера.'
+                  : 'Подходящего сочетания нет.';
+            this.attempt.set({
+              ticket,
+              draft,
+              busy: false,
+              message,
+              result: null,
+              selection: null,
+              comparison: response,
+            });
+          } else
+            update(
+              response.preview.option ? 'Вариант поездки готов.' : 'Подбор завершён.',
+              false,
+              response.preview,
+              response.selection,
+            );
         },
         error: (error) => {
           if (!current()) return;
           const status = error instanceof HttpErrorResponse ? error.status : 0;
           if (status === 401) this.editor.auth.deny(epoch);
-          else if (status === 404) this.offer.set(null);
-          else
+          else if (status === 404) {
+            if (compare) {
+              this.comparisonOffer.set(null);
+              update('Сравнение сейчас недоступно.');
+            } else this.offer.set(null);
+          } else
             update(
               error instanceof TripsContractError
                 ? 'Ответ подбора не соответствует данным примера.'
@@ -163,6 +243,12 @@ export class TripsOptionPreviewComponent {
         },
       });
   }
+  choose(index: number): void {
+    const view = this.view(),
+      item = view?.comparison?.items[index];
+    if (!view || !item || this.editor.optionSave.phase()) return;
+    this.attempt.set({ ...view, choice: index, result: item.preview, selection: item.selection });
+  }
   async save(): Promise<void> {
     const view = this.view();
     if (!view?.selection || !view.result?.option) return;
@@ -171,22 +257,57 @@ export class TripsOptionPreviewComponent {
       return;
     }
     const scope = this.scope();
-    const id = await this.editor.optionSave.begin(
+    const result = await this.editor.optionSave.begin(
       view.selection,
       this.editor.buffer()?.title ?? '',
       view.draft,
       view.result,
     );
-    if (id && scope === this.scope()) this.saved.emit(id);
+    if (scope !== this.scope()) return;
+    if (result?.kind === 'saved') this.saved.emit(result.tripId);
+    if (
+      (result?.kind === 'selectionUnavailable' || result?.kind === 'savingUnavailable') &&
+      view.comparison &&
+      this.allowed() &&
+      view.draft === this.draft() &&
+      this.editor.isBriefTicketCurrent(view.ticket)
+    ) {
+      const items = view.comparison.items.map((item, index) => {
+        if (!item.selection) return item;
+        const unavailable =
+          result.kind === 'savingUnavailable' ||
+          index === view.choice ||
+          Date.parse(item.selection.expiresAtUtc) <= Math.max(Date.now(), result.responseTime);
+        return unavailable ? { ...item, selection: null } : item;
+      });
+      this.attempt.set({
+        ...view,
+        comparison: { ...view.comparison, items },
+        selection: null,
+        message:
+          result.kind === 'selectionUnavailable'
+            ? 'Этот вариант больше нельзя сохранить. Чтобы получить новый выбор, повторите сравнение.'
+            : '',
+      });
+    }
   }
   private expire(view: PreviewState): void {
-    if (this.attempt() === view)
-      this.attempt.set({ ...view, selection: null, message: 'Срок выбора истёк. Подберите вариант снова.' });
+    if (this.attempt() !== view) return;
+    const fresh = (s: TripOptionSelection | null) => (s && Date.parse(s.expiresAtUtc) > Date.now() ? s : null);
+    const comparison = view.comparison;
+    this.attempt.set({
+      ...view,
+      selection: fresh(view.selection),
+      comparison: comparison
+        ? { ...comparison, items: comparison.items.map((i) => ({ ...i, selection: fresh(i.selection) })) }
+        : undefined,
+      message: view.selection && !fresh(view.selection) ? 'Срок выбора истёк. Подберите вариант снова.' : view.message,
+    });
   }
   changeTitle(change: () => void): void {
     const previous = this.view();
     change();
-    if (!previous?.selection) return;
+    if (!previous || (!previous.selection && !previous.comparison)) return;
     const ticket = this.editor.captureBriefTicket();
     if (ticket) this.attempt.set({ ...previous, ticket });
   }

@@ -212,10 +212,14 @@ async function setup() {
   expect(availability.request.headers.get('Authorization')).toBe('Bearer access');
   const action = () => root.querySelector<HTMLButtonElement>('#trip-option-preview');
   const result = () => root.querySelector<HTMLElement>('#trip-option-result');
-  async function enable(rules = false) {
+  async function enable(rules = false, compare = false) {
     availability.flush(JSON.stringify(discovery));
     await render();
     const local = http.expectOne('/api/trips/rule-based-brief/availability');
+    const comparisons = http.expectOne('/api/trips/option-comparison/availability');
+    if (compare)
+      comparisons.flush(JSON.stringify({ ...discovery, profileId: 'compare-spb-options', catalogueVersion: 'C' }));
+    else comparisons.flush('', { status: 404, statusText: 'Not Found' });
     if (rules) local.flush(JSON.stringify({ mode: 'rules', rulesVersion: 1, profileId: 'spb-option' }));
     else local.flush('', { status: 404, statusText: 'Not Found' });
     await render();
@@ -242,7 +246,265 @@ async function setup() {
   };
   return { auth, api, params, page, http, root, render, availability, enable, fill, action, result, send };
 }
+function comparisonExample() {
+  const early = structuredClone(success);
+  early.catalogueVersion = 'C';
+  early.option.price.components = early.option.price.components.slice(0, 2);
+  early.option.price.flightAndStayComplete = true;
+  early.option.selectionReason = 'moreStops';
+  const late = structuredClone(early);
+  late.option.flight.id = 'RT2';
+  late.option.flight.outbound.arrivesAt = '2026-10-28T20:00:00+03:00';
+  late.option.hotel.checkInAt = '2026-10-28T21:30:00+03:00';
+  late.option.days[1] = { ...structuredClone(late.option.days[0]), date: '2026-10-29' };
+  late.option.days[0] = { ...structuredClone(late.option.days[2]), date: brief.startDate };
+  late.option.selectionReason = 'alternativeMatch';
+  late.option.price.components[0].amount = '12000.00';
+  late.option.price.knownSubtotal = '24000.00';
+  const evening = { ...selection, tripId: 'aa000000-0000-4000-8000-000000000002', selectionToken: 'evening-ticket' };
+  return {
+    outcome: 'options',
+    reasons: [],
+    items: [
+      { preview: early, selection },
+      { preview: late, selection: evening },
+    ],
+  };
+}
+const comparisonUrl = '/api/trips/option-comparison';
+async function requestComparison(s: Scene) {
+  button(s, 'trip-option-compare').click();
+  await s.render();
+  return s.http.expectOne(comparisonUrl);
+}
 describe('Trip option in the unsaved creation form', () => {
+  it('chooses the labelled evening card explicitly and only submits its original selection', async () => {
+    const s = await setup();
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    await s.enable(false, true);
+    await s.fill();
+    const req = await requestComparison(s);
+    expect(req.request.body).toEqual({ brief });
+    const sample = comparisonExample(),
+      evening = sample.items[1].selection;
+    req.flush(JSON.stringify(sample));
+    await s.render();
+    const radios = Array.from(s.root.querySelectorAll<HTMLInputElement>('input[name="trip-comparison-choice"]'));
+    expect(
+      radios.map((r) => s.root.querySelector('#' + r.getAttribute('aria-labelledby'))?.textContent?.trim()),
+    ).toEqual(['Утренний прилёт, 09:00', 'Вечерний прилёт, 20:00']);
+    const ids = Array.from(s.root.querySelectorAll('[id]'), (n) => n.id);
+    expect(ids.length).toBe(new Set(ids).size);
+    expect(radios.every((r) => !r.checked)).toBe(true);
+    expect(s.root.querySelector<HTMLButtonElement>('#trip-option-save')?.disabled).toBe(true);
+    radios[0].click();
+    await s.render();
+    radios[1].focus();
+    radios[1].click();
+    await s.render();
+    expect(radios[1].checked).toBe(true);
+    expect(radios[0].checked).toBe(false);
+    expect(s.root.textContent?.replace(/[\s\u00a0\u202f]/g, '')).toContain('6000');
+    s.http.expectNone(createUrl);
+    s.root.querySelector<HTMLButtonElement>('#trip-option-save')!.click();
+    await s.render();
+    const write = s.http.expectOne(createUrl);
+    expect(write.request.body).toEqual({ selectionToken: evening.selectionToken });
+    write.error(new ProgressEvent('error'));
+    await s.render();
+    s.root.querySelector<HTMLButtonElement>('#trip-option-retry')!.click();
+    await s.render();
+    const replay = s.http.expectOne(createUrl);
+    expect(replay.request.body).toEqual(write.request.body);
+    replay.flush(JSON.stringify({ tripId: evening.tripId }));
+    await s.render();
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(['/trips', evening.tripId]);
+    s.http.expectNone('/api/trips/option-comparison');
+  });
+  it('discards the entire comparison only after explicitly leaving an uncertain save', async () => {
+    const s = await setup();
+    await s.enable(false, true);
+    await s.fill();
+    const sample = comparisonExample();
+    (await requestComparison(s)).flush(JSON.stringify(sample));
+    await s.render();
+    s.root.querySelectorAll<HTMLInputElement>('input[name="trip-comparison-choice"]')[1].click();
+    await s.render();
+    button(s, 'trip-option-save').click();
+    await s.render();
+    s.http.expectOne(createUrl).error(new ProgressEvent('error'));
+    await s.render();
+    expect(button(s, 'trip-option-compare').disabled).toBe(true);
+    button(s, 'trip-option-check').click();
+    await s.render();
+    const pending = s.http.expectOne('/api/trips/' + sample.items[1].selection.tripId + '/saved-option');
+    button(s, 'trip-option-abandon').click();
+    await s.render();
+    expect(pending.cancelled).toBe(true);
+    expect(s.root.querySelector('#trip-option-save, #trip-compared-0, #trip-compared-1')).toBeNull();
+    expect(button(s, 'trip-option-compare').disabled).toBe(false);
+    s.http.expectNone(createUrl);
+    s.http.expectNone(comparisonUrl);
+  });
+  it('requires an explicit choice when only one card fits', async () => {
+    const s = await setup();
+    await s.enable(false, true);
+    await s.fill();
+    const [item] = comparisonExample().items;
+    item.preview.option.selectionReason = 'singleDisplayedMatch';
+    (await requestComparison(s)).flush(JSON.stringify({ outcome: 'options', reasons: [], items: [item] }));
+    await s.render();
+    const radio = s.root.querySelector<HTMLInputElement>('input[name="trip-comparison-choice"]')!;
+    expect(radio.checked).toBe(false);
+    expect(button(s, 'trip-option-save').disabled).toBe(true);
+    radio.click();
+    await s.render();
+    expect(button(s, 'trip-option-save').disabled).toBe(false);
+    expect(s.root.querySelector('.difference')).toBeNull();
+  });
+  it.each([false, true])(
+    'preserves both cards after rejection and disables tickets that expired on the server (%s)',
+    async (expired) => {
+      const s = await setup();
+      await s.enable(false, true);
+      await s.fill();
+      const sample = comparisonExample();
+      (await requestComparison(s)).flush(JSON.stringify(sample));
+      await s.render();
+      s.root.querySelectorAll<HTMLInputElement>('input[name="trip-comparison-choice"]')[1].click();
+      await s.render();
+      button(s, 'trip-option-save').click();
+      await s.render();
+      s.http.expectOne(createUrl).flush(JSON.stringify({ code: 'Trips.SelectionUnavailable' }), {
+        status: 409,
+        statusText: 'Conflict',
+        headers: {
+          Date: new Date(Date.parse(sample.items[0].selection.expiresAtUtc) + (expired ? 60000 : -60000)).toUTCString(),
+        },
+      });
+      await s.render();
+      const radios = s.root.querySelectorAll<HTMLInputElement>('input[name="trip-comparison-choice"]');
+      expect(radios.length).toBe(2);
+      expect(radios[1].checked).toBe(true);
+      expect(button(s, 'trip-option-save').disabled).toBe(true);
+      radios[0].click();
+      await s.render();
+      expect(button(s, 'trip-option-save').disabled).toBe(expired);
+      s.http.expectNone(comparisonUrl);
+    },
+  );
+  it('keeps the locally reviewed comparison readable if the save route is withdrawn', async () => {
+    const s = await verifiedRules(true);
+    (await requestComparison(s)).flush(JSON.stringify(comparisonExample()));
+    await s.render();
+    s.root.querySelectorAll<HTMLInputElement>('input[name="trip-comparison-choice"]')[1].click();
+    await s.render();
+    button(s, 'trip-option-save').click();
+    await s.render();
+    s.http.expectOne(createUrl).flush(JSON.stringify({ code: 'Trips.NotFound' }), {
+      status: 404,
+      statusText: 'Not Found',
+    });
+    await s.render();
+    const radios = s.root.querySelectorAll<HTMLInputElement>('input[name="trip-comparison-choice"]');
+    expect(radios).toHaveLength(2);
+    expect(radios[1].checked).toBe(true);
+    expect(button(s, 'trip-option-save').disabled).toBe(true);
+    radios[0].click();
+    await s.render();
+    expect(button(s, 'trip-option-save').disabled).toBe(true);
+    expect(button(s, 'trip-option-compare').disabled).toBe(false);
+    s.http.expectNone(comparisonUrl);
+    s.http.expectNone(createUrl);
+  });
+  it.each(['EUR budget', 'unknown fee', 'net room', 'mixed currency'])(
+    'shows only comparable money for %s',
+    async (scenario) => {
+      const s = await setup();
+      await s.enable(false, true);
+      await s.fill();
+      const sample = comparisonExample(),
+        [first, last] = sample.items.map((i) => i.preview.option.price);
+      if (scenario === 'EUR budget') {
+        s.page.patchBrief('currency', 'EUR');
+        s.page.patchBrief('totalBudget', '1.00');
+        for (const price of [first, last]) {
+          price.currency = 'EUR';
+          price.knownSubtotal = '0.00';
+          price.flightAndStayComplete = false;
+          price.budgetStatus = 'indeterminate';
+        }
+      } else {
+        first.flightAndStayComplete = false;
+        if (scenario === 'unknown fee')
+          first.components.push({ kind: 'unknownMandatory', component: 'localFee', amount: null, currency: null });
+        else if (scenario === 'net room') {
+          first.components[1].kind = 'supplierNet';
+          first.knownSubtotal = '18000.00';
+        } else {
+          first.components[1].currency = 'EUR';
+          first.knownSubtotal = '18000.00';
+        }
+      }
+      await s.render();
+      (await requestComparison(s)).flush(JSON.stringify(sample));
+      await s.render();
+      expect(s.root.querySelectorAll('input[name="trip-comparison-choice"]').length).toBe(2);
+      if (scenario === 'EUR budget') {
+        expect(s.root.querySelector('.difference')?.textContent?.replace(/\s/g, '')).toContain('6000');
+        expect(s.root.querySelector('[data-option-budget]')?.textContent).toContain('без пересчёта валют нельзя');
+      } else expect(s.root.querySelector('.difference')).toBeNull();
+    },
+  );
+  it('keeps only the currently reviewed comparison and explains zero matches', async () => {
+    const s = await verifiedRules(true);
+    const req = await requestComparison(s);
+    expect(req.request.body).toEqual({ brief });
+    req.flush(JSON.stringify({ outcome: 'noMatch', reasons: ['budgetExceeded'], items: [] }));
+    await s.render();
+    expect(s.root.textContent).toContain('Известные обязательные расходы превышают указанный бюджет.');
+    expect(s.root.querySelector('#trip-option-save')).toBeNull();
+    const stale = await requestComparison(s);
+    s.page.patchBrief('adults', 1);
+    await s.render();
+    expect(stale.cancelled).toBe(true);
+    expect(button(s, 'trip-option-compare').disabled).toBe(true);
+    s.http.expectNone(createUrl);
+  });
+  it.each(['hotel', 'departure'])(
+    'names cards sharing an arrival by their differing %s and keeps a choice through a title edit',
+    async (difference) => {
+      const s = await setup();
+      await s.enable(false, true);
+      await s.fill();
+      const sample = comparisonExample(),
+        first = sample.items[0].preview.option,
+        last = sample.items[1].preview.option;
+      last.flight.outbound = structuredClone(first.flight.outbound);
+      last.hotel.name = difference === 'hotel' ? 'Дом у канала' : first.hotel.name;
+      last.hotel.id = difference === 'hotel' ? 'H2' : first.hotel.id;
+      if (difference === 'departure') last.flight.outbound.departsAt = '2026-10-28T07:00:00+03:00';
+      const req = await requestComparison(s);
+      req.flush(JSON.stringify(sample));
+      await s.render();
+      expect(s.root.querySelector('#trip-compared-0-title')?.textContent).toContain(
+        difference === 'hotel' ? first.hotel.name : '07:30',
+      );
+      expect(s.root.querySelector('#trip-compared-1-title')?.textContent).toContain(
+        difference === 'hotel' ? last.hotel.name : '07:00',
+      );
+      s.root.querySelectorAll<HTMLInputElement>('input[name="trip-comparison-choice"]')[1].click();
+      await s.render();
+      s.page.title('Моя поездка');
+      await s.render();
+      button(s, 'trip-option-save').click();
+      await s.render();
+      expect(s.http.expectOne(createUrl).request.body).toEqual({
+        selectionToken: sample.items[1].selection.selectionToken,
+        title: 'Моя поездка',
+      });
+    },
+  );
   it('sends the visible unapplied brief once, renders the private result and preserves the ordinary create action', async () => {
     const s = await setup();
     expect(s.action()).toBeNull();
@@ -582,9 +844,9 @@ function historicalFields() {
 function choose(s: Scene, row: string, choice: string) {
   s.root.querySelector<HTMLButtonElement>(`[data-rule-row="${row}"] [data-choice="${choice}"]`)!.click();
 }
-async function verifiedRules() {
+async function verifiedRules(comparison = false) {
   const s = await setup();
-  await s.enable(true);
+  await s.enable(true, comparison);
   const request = await parseLocal(s, phrase);
   await request.answer(historicalFields());
   expect(s.action()?.disabled).toBe(true);

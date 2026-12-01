@@ -88,8 +88,13 @@ public sealed class SavedOptionHttpTests
         return response;
     }
 
-    [Fact]
-    public async Task Negotiated_result_saves_once_and_reopens_when_generation_and_writes_are_off()
+    [Theory]
+    [InlineData("A")]
+    [InlineData("B")]
+    [InlineData("C")]
+    public async Task Negotiated_result_saves_once_and_reopens_when_generation_and_writes_are_off(
+        string version
+    )
     {
         using var ring = new TripsTestRing();
         var store = new FixtureStore();
@@ -98,21 +103,48 @@ public sealed class SavedOptionHttpTests
             TimeProvider.System
         );
         var probe = new TripOptionEffectsProbe();
-        await using var active = await Start(store, ring.Provider, probe);
+        await using var active = await Start(
+            store,
+            ring.Provider,
+            probe,
+            catalogue: version == "A" ? "A" : "B"
+        );
         using var raw = await active.Client.PostAsync(Preview, Body(Brief), Ct);
         using var old = await Json(raw);
         old.RootElement.TryGetProperty("selection", out _).ShouldBeFalse();
-        using var res = await Select(active, Brief);
+        using var res =
+            version == "C"
+                ? await active.Client.PostAsync("/api/trips/option-comparison", Body(Brief), Ct)
+                : await Select(active, Brief);
         res.StatusCode.ShouldBe(HttpStatusCode.OK);
         using var json = await Json(res);
-        JsonElement
-            .DeepEquals(json.RootElement.GetProperty("preview"), old.RootElement)
-            .ShouldBeTrue();
-        var selection = json.RootElement.GetProperty("selection");
+        var item = version == "C" ? json.RootElement.GetProperty("items")[1] : json.RootElement;
+        var original = item.GetProperty("preview");
+        original.GetProperty("catalogueVersion").GetString().ShouldBe(version);
+        if (version != "C")
+            JsonElement.DeepEquals(original, old.RootElement).ShouldBeTrue();
+        var selection = item.GetProperty("selection");
         var token = selection.GetProperty("selectionToken").GetString()!;
         var id = selection.GetProperty("tripId").GetGuid();
         store.Calls.ShouldBe(0);
         store.Records.ShouldBeEmpty();
+        if (version == "C")
+        {
+            using var rejected = new HttpRequestMessage(HttpMethod.Post, Save)
+            {
+                Content = JsonContent.Create(new { selectionToken = token }),
+            };
+            rejected.Headers.Add("X-Trips-Owner", Guid.NewGuid().ToString());
+            using var foreignToken = await active.Client.SendAsync(rejected, Ct);
+            foreignToken.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+            using var tampered = await active.Client.PostAsJsonAsync(
+                Save,
+                new { selectionToken = token + "X" },
+                Ct
+            );
+            tampered.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+            store.Records.ShouldBeEmpty();
+        }
         foreach (
             var (label, title, status) in new[]
             {
@@ -162,7 +194,7 @@ public sealed class SavedOptionHttpTests
         using var saved = await Json(read);
         var history = saved.RootElement.GetProperty("savedOption");
         history.GetProperty("version").GetInt32().ShouldBe(1);
-        JsonElement.DeepEquals(history.GetProperty("preview"), old.RootElement).ShouldBeTrue();
+        JsonElement.DeepEquals(history.GetProperty("preview"), original).ShouldBeTrue();
         history.GetProperty("brief").GetProperty("adults").GetInt32().ShouldBe(2);
         store.Manual = id = Guid.NewGuid();
         using var manual = await Observed(
@@ -198,6 +230,23 @@ public sealed class SavedOptionHttpTests
         foreignProblem.RootElement.GetProperty("code").GetString().ShouldBe("Trips.NotFound");
         var captured = string.Join("\n", active.Logs.Values.Concat(reopened.Logs.Values));
         captured.ShouldNotContain(token);
+        if (version == "C")
+            foreach (var card in json.RootElement.GetProperty("items").EnumerateArray())
+            {
+                var facts = card.GetProperty("preview").GetProperty("option");
+                captured.ShouldNotContain(
+                    card.GetProperty("selection").GetProperty("selectionToken").GetString()!
+                );
+                captured.ShouldNotContain(
+                    facts.GetProperty("hotel").GetProperty("name").GetString()!
+                );
+                var firstWalk = facts
+                    .GetProperty("days")
+                    .EnumerateArray()
+                    .SelectMany(d => d.GetProperty("stops").EnumerateArray())
+                    .First();
+                captured.ShouldNotContain(firstWalk.GetProperty("title").GetString()!);
+            }
     }
 
     [Fact]
@@ -350,21 +399,31 @@ public sealed class SavedOptionHttpTests
         store.Calls.ShouldBe(0);
     }
 
-    [Fact]
-    public async Task Changed_catalogue_refuses_first_write_but_replays_an_already_committed_selection()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Changed_catalogue_refuses_first_write_but_replays_an_already_committed_selection(
+        bool compared
+    )
     {
         using var ring = new TripsTestRing();
         var store = new FixtureStore();
         var bProbe = new TripOptionEffectsProbe();
         await using var b = await Start(store, ring.Provider, bProbe);
-        using var selected = await Select(b, Brief);
+        using var selected = compared
+            ? await b.Client.PostAsync("/api/trips/option-comparison", Body(Brief), Ct)
+            : await Select(b, Brief);
         using var json = await Json(selected);
-        var token = json
-            .RootElement.GetProperty("selection")
-            .GetProperty("selectionToken")
-            .GetString();
+        var item = compared ? json.RootElement.GetProperty("items")[1] : json.RootElement;
+        var token = item.GetProperty("selection").GetProperty("selectionToken").GetString();
         var aProbe = new TripOptionEffectsProbe();
-        await using var a = await Start(store, ring.Provider, aProbe, catalogue: "A");
+        await using var a = await Start(
+            store,
+            ring.Provider,
+            aProbe,
+            catalogue: "A",
+            compare: false
+        );
         using var rejected = await Observed(
             a,
             aProbe,
@@ -402,12 +461,14 @@ public sealed class SavedOptionHttpTests
         TripsProtectionProvider keys,
         TripOptionEffectsProbe probe,
         bool enabled = true,
-        string catalogue = "B"
+        string catalogue = "B",
+        bool compare = true
     ) =>
         TripsHttpFixture.Start(
             itinerary: enabled,
             environment: "Testing",
             optionPreview: enabled,
+            optionComparison: enabled && compare,
             optionProfile: "spb-option",
             optionCatalogue: catalogue,
             saveOptions: enabled,

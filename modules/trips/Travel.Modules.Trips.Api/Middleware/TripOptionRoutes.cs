@@ -9,22 +9,32 @@ internal static class TripOptionRoutes
 {
     internal const string Preview = "/api/trips/option-preview";
     internal const string Availability = Preview + "/availability";
+    internal const string Comparison = "/api/trips/option-comparison";
+    internal const string ComparisonAvailability = Comparison + "/availability";
     internal const string Save = "/api/trips/saved-options";
     internal const string FormatHeader = "X-Trips-Option-Save";
 
     internal static bool IsSave(PathString path) => path.StartsWithSegments(Save);
 
-    internal static bool Contains(PathString path) => path.StartsWithSegments(Preview);
+    internal static bool IsComparison(PathString path) => path.StartsWithSegments(Comparison);
+
+    internal static bool Contains(PathString path) =>
+        path.StartsWithSegments(Preview) || IsComparison(path);
 
     internal static async Task GuardAsync(HttpContext context, RequestDelegate next)
     {
         var request = context.Request;
         var save = IsSave(request.Path);
+        var comparing = IsComparison(request.Path);
         var maximumBytes = save ? 128 * 1024 : 4096;
         if (
             request.Headers.TryGetValue(FormatHeader, out var format)
             && (
-                save || !HttpMethods.IsPost(request.Method) || format.Count != 1 || format[0] != "1"
+                save
+                || comparing
+                || !HttpMethods.IsPost(request.Method)
+                || format.Count != 1
+                || format[0] != "1"
             )
         )
         {
@@ -39,7 +49,11 @@ internal static class TripOptionRoutes
         }
         if (
             HttpMethods.IsGet(request.Method)
-            && string.Equals(path, Availability, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(
+                path,
+                comparing ? ComparisonAvailability : Availability,
+                StringComparison.OrdinalIgnoreCase
+            )
         )
         {
             if (await TripsRequestGuardMiddleware.HasBody(context))
@@ -50,7 +64,13 @@ internal static class TripOptionRoutes
         }
         if (
             !HttpMethods.IsPost(request.Method)
-            || !string.Equals(path, save ? Save : Preview, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(
+                path,
+                save ? Save
+                    : comparing ? Comparison
+                    : Preview,
+                StringComparison.OrdinalIgnoreCase
+            )
         )
         {
             await TripsProblems.Problem("Trips.NotFound", 404).ExecuteAsync(context);

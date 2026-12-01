@@ -277,7 +277,7 @@ public sealed class SavedOptionProtectionTests
                 .Concat([
                     preview with
                     {
-                        CatalogueVersion = "C",
+                        CatalogueVersion = "unknown",
                     },
                     preview with
                     {
@@ -353,6 +353,41 @@ public sealed class SavedOptionProtectionTests
             var opened = crypto.OpenHistory(Owner, id, Envelope(copy));
             opened.IsError.ShouldBeTrue(invalid["name"]!.GetValue<string>());
             opened.FirstError.ShouldBe(TripErrors.Unavailable);
+        }
+    }
+
+    [Fact]
+    public async Task Comparison_issues_independent_owner_bound_tokens_for_the_exact_two_cards()
+    {
+        using var ring = new TripsTestRing();
+        using var data = new CuratedSaintPetersburgFactsTests.Package();
+        var facts = (await data.Source().ReadAsync(Ct)).Value;
+        var crypto = new SavedOptionProtection(ring.Provider);
+        var (input, _) = await Example("A", 30, "RUB", null);
+        var options = OptionPlanner
+            .Rank(
+                TripBrief.Create(input).Value,
+                facts,
+                data.Clock.Now,
+                FictionalOptionCatalogue.For("C", 2),
+                true,
+                Ct
+            )
+            .Value;
+        var ids = new HashSet<Guid>();
+        foreach (var card in new[] { options.First, options.Alternative! })
+        {
+            var selection = crypto.Issue(Owner, input, card, DateTimeOffset.UtcNow).Value;
+            ids.Add(selection.TripId).ShouldBeTrue();
+            var opened = crypto.OpenSelection(Owner, selection.SelectionToken).Value;
+            opened.TripId.ShouldBe(selection.TripId);
+            JsonSerializer.Serialize(opened.Preview).ShouldBe(JsonSerializer.Serialize(card));
+            crypto
+                .OpenSelection(
+                    OwnerIdentity.Create(Owner.Issuer, Guid.NewGuid()).Value,
+                    selection.SelectionToken
+                )
+                .IsError.ShouldBeTrue();
         }
     }
 

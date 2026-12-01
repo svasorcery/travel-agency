@@ -38,11 +38,23 @@ export const E2E_PROFILES = Object.freeze({
   'hotel-links': orderLinkTrip,
   'spb-option': Object.freeze({ instant: null }),
   'saved-spb-option': Object.freeze({ instant: null }),
+  'compare-spb-options': Object.freeze({ instant: null }),
 });
 const CI_PROFILES = ['moscow', 'saint-petersburg', 'flight-links'];
 export function e2eProfile(name = 'moscow') {
   if (!Object.hasOwn(E2E_PROFILES, name)) throw new Error('Unknown E2E city profile.');
   return E2E_PROFILES[name];
+}
+function comparisonProfile(state) {
+  return state.mode === 'e2e' && state.e2eProfile === 'compare-spb-options';
+}
+
+function savedWorkspace(state) {
+  return state.mode === 'saved-spb-option' || comparisonProfile(state);
+}
+
+function disposableSavedWorkspace(state) {
+  return (state.mode === 'saved-spb-option' && state.e2eProfile === state.mode) || comparisonProfile(state);
 }
 const SERVICES = ['postgres', 'redis', 'nats', 'keycloak', 'host', 'ingress', 'tool'];
 const CORE = ['host', 'keycloak', 'postgres'];
@@ -95,14 +107,18 @@ export function validateStateObject(state, repoRoot = REPO_ROOT) {
   )
     throw new Error('Invalid saved profile identity.');
   if (
-    retained
+    savedWorkspace(state)
       ? state.optionCatalogue !== 'B'
       : state.e2eProfile === 'spb-option'
         ? !['A', 'B'].includes(state.optionCatalogue)
         : 'optionCatalogue' in state
   )
     throw new Error('The option catalogue must belong to the named preview profile.');
-  if ('ruleBasedBrief' in state && (state.ruleBasedBrief !== true || !(retained || state.e2eProfile === 'spb-option')))
+  if (
+    (comparisonProfile(state) && state.ruleBasedBrief !== true) ||
+    ('ruleBasedBrief' in state &&
+      (state.ruleBasedBrief !== true || !(savedWorkspace(state) || state.e2eProfile === 'spb-option')))
+  )
     throw new Error('Invalid local rules profile.');
   if ('smallSubnets' in state && state.smallSubnets !== true) throw new Error('Invalid small-subnet selection.');
   if (demo && Object.hasOwn(state, 'e2eProfile')) throw new Error('Interactive demo cannot have a fixed E2E profile.');
@@ -253,8 +269,8 @@ export function validateResources(state, daemon, resources) {
 
 function hostEnvironment(state) {
   const hotelLinks = state.e2eProfile === 'hotel-links';
-  const retained = state.mode === 'saved-spb-option';
-  const option = state.e2eProfile === 'spb-option' || retained;
+  const saved = savedWorkspace(state);
+  const option = state.e2eProfile === 'spb-option' || saved;
   const environment = hotelLinks || option ? 'Testing' : 'Development';
   return {
     ASPNETCORE_ENVIRONMENT: environment,
@@ -275,7 +291,8 @@ function hostEnvironment(state) {
       Trips__OptionPreview__Catalogue: state.optionCatalogue,
     }),
     ...(state.ruleBasedBrief && { Trips__RuleBasedBrief__Enabled: 'true', Trips__BriefExtraction__Enabled: 'false' }),
-    ...(retained && { Trips__SavedOptions__Enabled: 'true' }),
+    ...(saved && { Trips__SavedOptions__Enabled: 'true' }),
+    ...(comparisonProfile(state) && { Trips__OptionComparison__Enabled: 'true' }),
     Trips__Protection__KeyRingPath: '/state/private/keys/trips/ring',
     Trips__Protection__ActiveCertificatePath: '/state/private/keys/trips/certificate.pfx',
     Trips__Protection__ActiveCertificatePassword: certificatePasswordVariable,
@@ -416,7 +433,7 @@ function expectedFiles(state) {
         },
       },
     });
-  if (state.mode === 'saved-spb-option') {
+  if (savedWorkspace(state)) {
     for (const mode of savedModes(state).filter((x) => x !== 'B')) {
       files[`compose.saved-${mode}.json`] = json({ services: { host: { environment: savedSettings(mode, state) } } });
     }
@@ -1133,8 +1150,12 @@ export function ruleFixtureText(id) {
 }
 
 // Read immutable owned containers before recreation. Neither raw logs nor private probes are returned to the reporter.
-export async function ruleBoundaryFacts(state) {
-  if (!state.ruleBasedBrief || !['spb-option', 'saved-spb-option'].includes(state.e2eProfile))
+/** @param {Parameters<typeof verifyOwned>[0]} state @param {string[]} privateValues */
+export async function ruleBoundaryFacts(state, privateValues = []) {
+  if (
+    !comparisonProfile(state) &&
+    !(state.ruleBasedBrief && ['spb-option', 'saved-spb-option'].includes(state.e2eProfile))
+  )
     throw new Error('Expected a disposable local rules profile.');
   const inventory = await verifyOwned(state);
   const host = inventory.find((c) => c.service === 'host' && c.state?.Running);
@@ -1152,7 +1173,7 @@ export async function ruleBoundaryFacts(state) {
       ])
     ).stdout,
   );
-  const { needles } = ruleFixtureText(state.id);
+  const needles = [...ruleFixtureText(state.id).needles, ...privateValues];
   let logLeaks = 0;
   for (const item of inventory.filter((c) => c.type === 'container')) {
     const { stdout, stderr } = await docker(state, ['logs', item.id]);
@@ -1171,14 +1192,14 @@ export async function optionHttpObservations(state) {
 }
 
 export async function savedOptionFixture(state) {
-  if (state.mode !== 'saved-spb-option' || state.e2eProfile !== 'saved-spb-option')
-    throw new Error('Disposable saved-profile fixture required.');
+  if (!disposableSavedWorkspace(state)) throw new Error('Disposable saved-profile fixture required.');
   const inventory = await verifyOwned(state);
   const mode = await savedEffectiveMode(state, inventory);
   const host = inventory.find((item) => item.service === 'host' && item.state.Running);
   if (!host || !mode) throw new Error('Owned saved Host is unavailable.');
   // Target the immutable full container ID from the verified inventory, including across a later recreation.
   async function command(operation, tripId) {
+    if (comparisonProfile(state) && operation !== 'saved-facts') throw new Error('Comparison only reads saved facts.');
     if (!['saved-facts', 'saved-arm', 'saved-held', 'saved-release'].includes(operation))
       throw new Error('Invalid saved fixture command.');
     if (tripId && (operation !== 'saved-facts' || !/^[a-f0-9-]{36}$/i.test(tripId)))
@@ -1212,7 +1233,11 @@ export async function savedOptionFixture(state) {
 
 export async function switchSavedVerification(state, target, checkRefusals = false) {
   const before = await verifyOwned(state);
-  if (state.mode !== 'saved-spb-option' || state.e2eProfile !== state.mode || !savedModes(state).includes(target))
+  if (
+    !disposableSavedWorkspace(state) ||
+    !savedModes(state).includes(target) ||
+    (comparisonProfile(state) && checkRefusals)
+  )
     throw new Error('Disposable saved-profile transition required.');
   const statePath = path.join(state.stateDir, 'state.json');
   const original = await savedEffectiveMode(state, before);
@@ -1318,6 +1343,8 @@ export async function switchSavedVerification(state, target, checkRefusals = fal
     originalSettings: savedSettings(original, state),
     effectiveSettings: savedSettings(target, state),
     volumePreserved: true,
+    hostRecreated:
+      before.find((item) => item.service === 'host').id !== after.find((item) => item.service === 'host').id,
     services: processFacts(after).map((p) => p.service),
   };
 }
@@ -1363,9 +1390,9 @@ async function status(state) {
     wallUtc: new Date().toISOString(),
     applicationAsOfUtc: state.applicationAsOfUtc,
     services: running,
-    ...(state.mode === 'saved-spb-option' && { savedMode: await savedEffectiveMode(state, inventory) }),
+    ...(savedWorkspace(state) && { savedMode: await savedEffectiveMode(state, inventory) }),
     boundary:
-      state.e2eProfile === 'spb-option' || state.mode === 'saved-spb-option'
+      state.e2eProfile === 'spb-option' || savedWorkspace(state)
         ? 'Wall-clock Host, browser and identity; only option evidence uses the historical reference date.'
         : state.mode === 'demo'
           ? 'Wall-clock demo: immutable Moscow data can expire; saved manual plans remain available. Keys have a finite 90-day lifetime.'
@@ -1426,7 +1453,7 @@ async function startFresh(mode, stateDir, profile = 'moscow', smallSubnets = fal
   await tool(owned, 'schema');
   await compose(owned, ['up', '-d']);
   await waitReady(owned, mode !== 'demo');
-  if (retained) {
+  if (savedWorkspace(owned)) {
     const inventory = await verifyOwned(owned);
     if ((await savedEffectiveMode(owned, inventory)) !== 'B')
       throw new Error('Fresh saved profile must run catalogue B.');
@@ -1453,6 +1480,7 @@ function savedSettings(mode, state) {
     Trips__OptionPreview__Profile: 'spb-option',
     Trips__OptionPreview__Catalogue: mode === 'A' ? 'A' : 'B',
     Trips__SavedOptions__Enabled: String(mode !== 'history'),
+    ...(comparisonProfile(state) && { Trips__OptionComparison__Enabled: String(mode !== 'history') }),
     ...(mode === 'expired' && { TRIPS_FIXTURE_EXPIRED_SOURCE: 'true' }),
   };
 }
@@ -1490,7 +1518,7 @@ async function savedEffectiveMode(state, inventory) {
 }
 
 export async function stoppedSavedMode(state, inventory, requestedMode) {
-  if (state.mode !== 'saved-spb-option' || (requestedMode !== undefined && !savedModes(state).includes(requestedMode)))
+  if (!savedWorkspace(state) || (requestedMode !== undefined && !savedModes(state).includes(requestedMode)))
     throw new Error('Mode requires the matching stopped saved profile.');
   if (inventory.some((item) => item.state?.Running))
     throw new Error('Stop the owned saved stack before changing its mode.');
@@ -1541,7 +1569,7 @@ export async function up(statePath, smallSubnets = false, requestedMode) {
     throw new Error('--small-subnets requires a fresh demo; use plain up to resume the saved topology.');
   const state = await readState(statePath);
   const inventory = await verifyOwned(state);
-  const retained = state.mode === 'saved-spb-option';
+  const retained = savedWorkspace(state);
   if (requestedMode && !retained) throw new Error('Mode requires the matching stopped saved profile.');
   const containers = inventory.filter((item) => item.type === 'container');
   if (containers.some((item) => item.state.Running)) {
@@ -1572,7 +1600,7 @@ export async function up(statePath, smallSubnets = false, requestedMode) {
 
 export async function stop(state) {
   const before = await verifyOwned(state);
-  if (state.mode === 'saved-spb-option') {
+  if (savedWorkspace(state)) {
     const effective = await savedEffectiveMode(state, before);
     await savedStorage(state, before, Boolean(effective) && processFacts(before).every((p) => p.running));
   }
@@ -1656,6 +1684,62 @@ export async function requireCompletedBrowserProfile(state, { manualStaysRollbac
     throw refuse();
   }
   const profile = state.e2eProfile ?? 'moscow';
+  if (profile === 'compare-spb-options') {
+    const expected = {
+      schemaVersion: 1,
+      status: 'passed',
+      stackId: state.id,
+      profile,
+      cardsMatched: 2,
+      narrowViewport: 390,
+      chosenSnapshotMatched: true,
+      keysAndPlanPreserved: true,
+      keyboardSelection: true,
+      selectedTokenSent: true,
+      saves: 1,
+      browserComparisons: 1,
+      hostComparisons: 1,
+      coldControlStatus: 404,
+      coldBrowserControl: 1,
+      coldHostControl: 1,
+      coldBrowserWrites: 0,
+      coldHostComparisons: 0,
+      historyReads: 1,
+      historicalPreviews: 0,
+      historicalPackageReads: 0,
+      foreignStatus: 404,
+      allExited: true,
+      hostRecreated: true,
+      volumePreserved: true,
+      finalPlans: 1,
+      finalSnapshots: 1,
+      finalReceipts: 1,
+    };
+    const phases = receipt?.boundaries;
+    if (
+      Object.entries(expected).some(([k, v]) => receipt?.[k] !== v) ||
+      !Array.isArray(phases) ||
+      phases.length !== 7 ||
+      !phases.every(verifiedBoundary)
+    )
+      throw refuse();
+    const expectedComparisons = [0, 1, 1, 0, 1, 1, 1];
+    for (const [i, phase] of phases.entries()) {
+      const observed = phase.observer;
+      if (
+        observed.comparisons !== expectedComparisons[i] ||
+        observed.previews !== 0 ||
+        observed.saves !== (i === 2 ? 1 : 0) ||
+        observed.parses !== (i <= 2 ? 1 : 0) ||
+        phase.plans !== (i < 2 ? 0 : 1) ||
+        phase.receipts !== phase.plans
+      )
+        throw refuse();
+    }
+    if (phases[3].observer.reads !== 0 || phases[4].observer.reads !== 0 || phases[5].observer.reads !== 1)
+      throw refuse();
+    return receipt;
+  }
   if (profile === 'saved-spb-option') {
     if (
       receipt?.schemaVersion !== 1 ||
@@ -1976,7 +2060,7 @@ async function e2e(profile = 'moscow', smallSubnets = false, optionCatalogue, in
       stateDir,
       profile,
       smallSubnets,
-      profile === 'saved-spb-option' ? 'B' : optionCatalogue,
+      ['saved-spb-option', 'compare-spb-options'].includes(profile) ? 'B' : optionCatalogue,
     );
     receipt.stages.start = 'passed';
     receipt.images = JSON.parse(await readFile(path.join(stateDir, 'images.json'), 'utf8'));
@@ -2007,7 +2091,7 @@ async function e2e(profile = 'moscow', smallSubnets = false, optionCatalogue, in
           },
           secrets: config.secrets,
           timeout: profile === 'saved-spb-option' ? 1_230_000 : 900_000,
-          interruptible: profile === 'spb-option' || profile === 'saved-spb-option',
+          interruptible: ['spb-option', 'saved-spb-option', 'compare-spb-options'].includes(profile),
         },
       );
       await requireCompletedBrowserProfile(state, { manualStaysRollback });
@@ -2046,7 +2130,7 @@ async function e2e(profile = 'moscow', smallSubnets = false, optionCatalogue, in
     }
     inspection?.close();
   }
-  if ((profile === 'spb-option' || profile === 'saved-spb-option') && !inspect)
+  if (['spb-option', 'saved-spb-option', 'compare-spb-options'].includes(profile) && !inspect)
     await withOptionTermination(verify, onError, cleanup);
   else {
     try {

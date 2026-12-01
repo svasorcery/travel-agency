@@ -10,6 +10,7 @@ using Shouldly;
 using Travel.Modules.Trips.Application;
 using Travel.Modules.Trips.Application.SavedOptions;
 using Travel.Modules.Trips.Core;
+using Travel.Modules.Trips.Core.Options;
 using Travel.Modules.Trips.Infrastructure.Persistence;
 using Travel.Modules.Trips.Infrastructure.Privacy;
 using Travel.Modules.Trips.Infrastructure.Readiness;
@@ -31,6 +32,7 @@ public sealed class SavedOptionPostgres : IntegrationTestBase
             environment: "Testing",
             itinerary: true,
             optionPreview: true,
+            optionComparison: true,
             optionProfile: "spb-option",
             optionCatalogue: "B",
             saveOptions: true,
@@ -286,6 +288,78 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
         (await observer.Plans.CountAsync(x => x.OwnerSubject == Other.Subject, Ct)).ShouldBe(1);
         if (same && !rollback)
             await EditAndReplay(fixture.Client, selectionId, token!, brief);
+    }
+
+    [Fact]
+    public async Task Only_the_evening_selection_commits_and_it_replays_at_full_capacity()
+    {
+        var gate = new CommitGate(false);
+        gate.Release.SetResult();
+        var fixture = await postgres.Http(gate);
+        var client = fixture.Client;
+        var brief = new TripBriefInput(
+            "saint-petersburg",
+            "moscow",
+            new(2026, 10, 28),
+            new(2026, 10, 30),
+            2,
+            "RUB",
+            null,
+            ["architecture"],
+            "relaxed"
+        );
+        using var compare = await client.PostAsJsonAsync(
+            "/api/trips/option-comparison",
+            new { brief },
+            Ct
+        );
+        compare.EnsureSuccessStatusCode();
+        using var result = JsonDocument.Parse(await compare.Content.ReadAsByteArrayAsync(Ct));
+        var items = result.RootElement.GetProperty("items").EnumerateArray().ToArray();
+        items.Length.ShouldBe(2);
+        var sibling = items[0].GetProperty("selection").GetProperty("tripId").GetGuid();
+        var selection = items[1].GetProperty("selection");
+        var id = selection.GetProperty("tripId").GetGuid();
+        id.ShouldNotBe(sibling);
+        var token = selection.GetProperty("selectionToken").GetString()!;
+        var preview = items[1].GetProperty("preview");
+        var evening = preview.Deserialize<TripOptionPreview>(JsonSerializerOptions.Web)!;
+        evening.Option!.Flight.Outbound.ArrivesAt.Hour.ShouldBe(20);
+        var expired = fixture
+            .App.Services.GetRequiredService<ISavedOptionProtection>()
+            .Issue(Owner, brief, evening, DateTimeOffset.UtcNow.AddHours(-1))
+            .Value;
+        async Task<HttpStatusCode> SaveToken(string value)
+        {
+            using var save = await client.PostAsJsonAsync(
+                "/api/trips/saved-options",
+                new { selectionToken = value },
+                Ct
+            );
+            return save.StatusCode;
+        }
+        await using var db = Db();
+        (await SaveToken(expired.SelectionToken)).ShouldBe(HttpStatusCode.Conflict);
+        (await db.Plans.CountAsync(Ct)).ShouldBe(99);
+        (await db.SavedOptionReceipts.CountAsync(Ct)).ShouldBe(0);
+        (await SaveToken(token)).ShouldBe(HttpStatusCode.Created);
+        (await SaveToken(token)).ShouldBe(HttpStatusCode.OK);
+        (await db.Plans.CountAsync(Ct)).ShouldBe(100);
+        var row = await db.Plans.SingleAsync(p => p.ProtectedOption != null, Ct);
+        row.TripId.ShouldBe(id);
+        row.Revision.ShouldBe(1);
+        (await db.SavedOptionReceipts.Select(r => r.TripId).ToArrayAsync(Ct)).ShouldBe([id]);
+        using var history = JsonDocument.Parse(
+            await client.GetByteArrayAsync($"/api/trips/{id}/saved-option", Ct)
+        );
+        JsonElement
+            .DeepEquals(
+                history.RootElement.GetProperty("savedOption").GetProperty("preview"),
+                preview
+            )
+            .ShouldBeTrue();
+        using var missing = await client.GetAsync($"/api/trips/{sibling}", Ct);
+        missing.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 
     private static async Task EditAndReplay(HttpClient client, Guid id, string token, object brief)

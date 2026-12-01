@@ -51,6 +51,9 @@ public sealed record LocalStackState(
     [JsonIgnore]
     public string StateDir { get; private init; } = "";
 
+    [JsonIgnore]
+    internal bool IsComparisonProfile => Mode == "e2e" && E2eProfile == "compare-spb-options";
+
     public static LocalStackState ReadLocal(string stateDir, string repoRoot)
     {
         if (!Path.IsPathFullyQualified(stateDir) || !Path.IsPathFullyQualified(repoRoot))
@@ -137,12 +140,14 @@ public sealed record LocalStackState(
                     : state.E2eProfile == "saved-spb-option" || !e2e && state.E2eProfile is not null
             )
             || (
-                retained ? state.OptionCatalogue != "B"
+                retained || state.IsComparisonProfile ? state.OptionCatalogue != "B"
                 : state.E2eProfile == "spb-option" ? state.OptionCatalogue is not ("A" or "B")
                 : state.OptionCatalogue is not null
             )
             || state.RuleBasedBrief is false
-            || state.RuleBasedBrief is true && !(retained || state.E2eProfile == "spb-option")
+            || state.IsComparisonProfile && state.RuleBasedBrief != true
+            || state.RuleBasedBrief is true
+                && !(retained || state.IsComparisonProfile || state.E2eProfile == "spb-option")
             || state.SmallSubnets is false
             || state.ApplicationAsOfUtc
                 != (e2e ? E2eHostFactory.ApplicationInstant(state.E2eProfile ?? "moscow") : null)

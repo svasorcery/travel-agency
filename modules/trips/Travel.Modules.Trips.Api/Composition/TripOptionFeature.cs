@@ -12,6 +12,7 @@ namespace Travel.Modules.Trips.Api.Composition;
 public sealed record TripOptionFeature(bool Enabled)
 {
     public bool SaveEnabled { get; private init; }
+    public bool ComparisonEnabled { get; private init; }
     public bool RuleBasedBriefEnabled { get; private init; }
     internal Func<TripOptionPreview, bool> CanCreate { get; private init; } = _ => false;
 
@@ -29,16 +30,22 @@ public sealed record TripOptionFeature(bool Enabled)
             config.GetValue<bool>("Trips:Itinerary:Withdrawn")
             || config.GetValue<bool>("Trips:Itinerary:Destinations:saint-petersburg:Withdrawn");
         var saving = enabled && config.GetValue<bool>("Trips:SavedOptions:Enabled");
+        var comparison = enabled && config.GetValue<bool>("Trips:OptionComparison:Enabled");
         var parsing = enabled && config.GetValue<bool>("Trips:RuleBasedBrief:Enabled");
         builder.Services.AddSingleton(
             new TripOptionFeature(enabled)
             {
                 SaveEnabled = saving,
+                ComparisonEnabled = comparison,
                 RuleBasedBriefEnabled = parsing,
                 CanCreate = p =>
                     saving
                     && !Withdrawn()
-                    && p.CatalogueVersion == config["Trips:OptionPreview:Catalogue"]
+                    && (
+                        p.CatalogueVersion == FictionalOptionCatalogue.ComparisonVersion
+                            ? comparison && config.GetValue<bool>("Trips:OptionComparison:Enabled")
+                            : p.CatalogueVersion == config["Trips:OptionPreview:Catalogue"]
+                    )
                     && p.PolicyVersion == TripOptionPreview.Policy
                     && p.DatasetHash == Contracts.TripsItineraryProtocol.SaintPetersburgHash,
             }

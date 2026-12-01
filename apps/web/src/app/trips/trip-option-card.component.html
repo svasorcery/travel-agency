@@ -1,12 +1,10 @@
 @if (this.result(); as result) {
   <article
-    [id]="historical() ? 'trip-saved-option-card' : 'trip-option-result'"
-    aria-labelledby="trip-option-result-title"
+    [id]="comparisonId() ?? (historical() ? 'trip-saved-option-card' : 'trip-option-result')"
+    [attr.aria-labelledby]="headingId()"
   >
     @if (result.option; as option) {
-      <h3 id="trip-option-result-title">
-        Москва — Санкт-Петербург — Москва
-      </h3>
+      <h3 [id]="headingId()">{{ heading() }}</h3>
       <p>{{ labels[option.selectionReason] }}</p>
       @if (option.coveredInterests.length) {
         <p>

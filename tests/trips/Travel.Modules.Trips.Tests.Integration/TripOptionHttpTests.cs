@@ -16,6 +16,7 @@ namespace Travel.Modules.Trips.Tests.Integration;
 public sealed class TripOptionHttpTests
 {
     private const string Path = "/api/trips/option-preview";
+    private const string Comparison = "/api/trips/option-comparison";
     private const string Brief =
         """{"brief":{"destinationId":"saint-petersburg","originId":"moscow","startDate":"2026-10-28","endDate":"2026-10-30","adults":2,"currency":"RUB","totalBudget":null,"interests":["architecture"],"pace":"relaxed"}}""";
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -41,15 +42,112 @@ public sealed class TripOptionHttpTests
             environment: environment,
             optionPreview: preview,
             optionProfile: profile,
+            optionComparison: true,
             optionCatalogue: "A"
         );
         fixture.Client.DefaultRequestHeaders.Remove("X-Trips-Owner");
         using var discovery = await fixture.Client.GetAsync(Path + "/availability", Ct);
         using var post = await fixture.Client.PostAsync(Path, Body("malformed"), Ct);
+        using var compare = await fixture.Client.PostAsync(Comparison, Body("malformed"), Ct);
+        compare.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         discovery.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         post.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         fixture.Authentication.Calls.ShouldBe(0);
         fixture.App.Services.GetService<TripOptionService>().ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task Comparison_flag_is_separate_and_private_routes_require_a_single_owner()
+    {
+        await using var hidden = await TripsHttpFixture.Start(
+            itinerary: true,
+            environment: "Testing",
+            optionPreview: true,
+            optionProfile: "spb-option",
+            optionCatalogue: "B"
+        );
+        hidden.Client.DefaultRequestHeaders.Remove("X-Trips-Owner");
+        using var off = await hidden.Client.GetAsync(Comparison + "/availability", Ct);
+        off.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        off.Headers.CacheControl!.NoStore.ShouldBeTrue();
+        hidden.Authentication.Calls.ShouldBe(0);
+        await using var active = await Start("B");
+        using var metadata = JsonDocument.Parse(
+            await active.Client.GetByteArrayAsync(Comparison + "/availability", Ct)
+        );
+        metadata.RootElement.GetProperty("profileId").GetString().ShouldBe("compare-spb-options");
+        metadata.RootElement.GetProperty("catalogueVersion").GetString().ShouldBe("C");
+        metadata
+            .RootElement.GetProperty("asOfUtc")
+            .GetDateTimeOffset()
+            .ShouldBe(TripOptionScenario.HistoricalInstant);
+        foreach (var conflicting in new[] { true, false })
+        {
+            if (conflicting)
+                active.Client.DefaultRequestHeaders.Add(
+                    "X-Trips-OtherSubject",
+                    Guid.NewGuid().ToString()
+                );
+            else
+            {
+                active.Client.DefaultRequestHeaders.Remove("X-Trips-OtherSubject");
+                active.Client.DefaultRequestHeaders.Remove("X-Trips-Owner");
+            }
+            using var get = await active.Client.GetAsync(Comparison + "/availability", Ct);
+            using var post = await active.Client.PostAsync(Comparison, Body(Brief), Ct);
+            foreach (var reply in new[] { get, post })
+            {
+                reply.StatusCode.ShouldBe(
+                    conflicting ? HttpStatusCode.Forbidden : HttpStatusCode.Unauthorized
+                );
+                reply.Headers.CacheControl!.NoStore.ShouldBeTrue();
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Comparison_reads_one_walking_snapshot_only_for_an_in_scope_brief()
+    {
+        using var package = new CuratedSaintPetersburgFactsTests.Package();
+        var source = new CountingEvidence(package.Source());
+        await using var active = await Start(
+            "B",
+            configure: services =>
+                services.AddSingleton(provider => new TripOptionService(
+                    provider.GetRequiredService<TripOptionScenario>(),
+                    source,
+                    provider.GetRequiredService<ItineraryAdmissionGate>(),
+                    () => false
+                ))
+        );
+        using var unsupported = await active.Client.PostAsync(
+            Comparison,
+            Body(Brief.Replace("\"adults\":2", "\"adults\":3")),
+            Ct
+        );
+        using var outside = JsonDocument.Parse(await unsupported.Content.ReadAsByteArrayAsync(Ct));
+        outside.RootElement.GetProperty("outcome").GetString().ShouldBe("unsupported");
+        outside.RootElement.GetProperty("reasons")[0].GetString().ShouldBe("groupUnsupported");
+        outside.RootElement.GetProperty("items").GetArrayLength().ShouldBe(0);
+        source.Calls.ShouldBe(0);
+        using var response = await active.Client.PostAsync(Comparison, Body(Brief), Ct);
+        using var pair = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(Ct));
+        pair.RootElement.GetProperty("items").GetArrayLength().ShouldBe(2);
+        source.Calls.ShouldBe(1);
+    }
+
+    private sealed class CountingEvidence(IItineraryFactSource facts) : IItineraryFactSource
+    {
+        public int Calls { get; private set; }
+
+        public Task<ErrorOr<ValidatedItineraryFacts>> ReadAsync(
+            DestinationSelection destination,
+            CancellationToken ct
+        )
+        {
+            Calls++;
+            return facts.ReadAsync(destination, ct);
+        }
     }
 
     [Theory]
@@ -109,8 +207,10 @@ public sealed class TripOptionHttpTests
         fixture.Store.Rows.ShouldBeEmpty();
     }
 
-    [Fact]
-    public async Task Strict_input_unknown_length_and_private_diagnostics()
+    [Theory]
+    [InlineData(Path)]
+    [InlineData(Comparison)]
+    public async Task Strict_input_unknown_length_and_private_diagnostics(string path)
     {
         await using var fixture = await Start("A");
         foreach (
@@ -125,27 +225,27 @@ public sealed class TripOptionHttpTests
             }
         )
         {
-            using var response = await fixture.Client.PostAsync(Path, Body(invalid), Ct);
+            using var response = await fixture.Client.PostAsync(path, Body(invalid), Ct);
             response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         }
         using var forbiddenQuery = await fixture.Client.PostAsync(
-            Path + "?clock=privateQueryMarker",
+            path + "?clock=privateQueryMarker",
             Body(Brief),
             Ct
         );
         forbiddenQuery.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         using var malformedGet = await fixture.Client.GetAsync(
-            Path + "/availability?variant=B",
+            path + "/availability?variant=B",
             Ct
         );
         malformedGet.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         var boundary = Brief.PadRight(4096);
-        using var exact = await fixture.Client.PostAsync(Path, Body(boundary), Ct);
+        using var exact = await fixture.Client.PostAsync(path, Body(boundary), Ct);
         exact.StatusCode.ShouldBe(HttpStatusCode.OK);
-        using var tooLarge = await fixture.Client.PostAsync(Path, Body(boundary + " "), Ct);
+        using var tooLarge = await fixture.Client.PostAsync(path, Body(boundary + " "), Ct);
         tooLarge.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
         using var stream = UnknownLengthBody.Json(boundary + " ");
-        using var chunked = await fixture.Client.PostAsync(Path, stream, Ct);
+        using var chunked = await fixture.Client.PostAsync(path, stream, Ct);
         chunked.StatusCode.ShouldBe(HttpStatusCode.RequestEntityTooLarge);
         var logs = string.Join(" ", fixture.Logs.Values);
         logs.ShouldNotContain("privateBodyMarker");
@@ -198,19 +298,28 @@ public sealed class TripOptionHttpTests
         source.Calls.ShouldBe(0);
     }
 
-    [Fact]
-    public async Task Discovery_independent_of_withdrawn_source_and_preview_fails_closed()
+    [Theory]
+    [InlineData(Path)]
+    [InlineData(Comparison)]
+    public async Task Discovery_independent_of_withdrawn_source_and_preview_fails_closed(
+        string path
+    )
     {
         await using var fixture = await Start("A", withdrawn: true);
-        using var get = await fixture.Client.GetAsync(Path + "/availability", Ct);
+        using var get = await fixture.Client.GetAsync(path + "/availability", Ct);
         get.StatusCode.ShouldBe(HttpStatusCode.OK);
-        using var post = await fixture.Client.PostAsync(Path, Body(Brief), Ct);
+        using var post = await fixture.Client.PostAsync(path, Body(Brief), Ct);
         post.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
         fixture.Store.Rows.ShouldBeEmpty();
     }
 
-    [Fact]
-    public async Task Concurrent_requests_share_two_slots_cancellation_and_real_deadline_release_them()
+    [Theory]
+    [InlineData(Path, Comparison)]
+    [InlineData(Comparison, Path)]
+    public async Task Concurrent_requests_share_two_slots_cancellation_and_real_deadline_release_them(
+        string firstPath,
+        string secondPath
+    )
     {
         var slow = new BlockingEvidence();
         await using var fixture = await Start(
@@ -226,17 +335,17 @@ public sealed class TripOptionHttpTests
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         using var content1 = Body(Brief);
         using var content2 = Body(Brief);
-        var first = fixture.Client.PostAsync(Path, content1, cancel.Token);
-        var second = fixture.Client.PostAsync(Path, content2, Ct);
+        var first = fixture.Client.PostAsync(firstPath, content1, cancel.Token);
+        var second = fixture.Client.PostAsync(secondPath, content2, Ct);
         await slow.BothEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
         using var outside = await fixture.Client.PostAsync(
-            Path,
+            Comparison,
             Body(Brief.Replace("\"adults\":2", "\"adults\":3")),
             Ct
         );
         outside.StatusCode.ShouldBe(HttpStatusCode.OK);
         slow.Calls.ShouldBe(2);
-        using var busy = await fixture.Client.PostAsync(Path, Body(Brief), Ct);
+        using var busy = await fixture.Client.PostAsync(Comparison, Body(Brief), Ct);
         busy.StatusCode.ShouldBe(HttpStatusCode.TooManyRequests);
         await cancel.CancelAsync();
         await Should.ThrowAsync<OperationCanceledException>(async () => await first);
@@ -339,6 +448,7 @@ public sealed class TripOptionHttpTests
             itinerary: true,
             environment: "Testing",
             optionPreview: true,
+            optionComparison: true,
             optionProfile: "spb-option",
             optionCatalogue: version,
             withdrawn: withdrawn,

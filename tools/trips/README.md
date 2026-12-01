@@ -148,6 +148,18 @@ commit, cold historical reading, catalogue A and an expired historical source.
 It cleans up its own workspace on success or failure. Its receipts contain counts,
 hashes and fictional trip facts. The existing `spb-option --inspect` remains disposable.
 
+### Compare two Petersburg journeys and reopen the saved choice
+
+Run the disposable browser profile from the repository root.
+
+```sh
+node tools/trips/local-stack.mjs e2e --profile compare-spb-options --small-subnets
+```
+
+Chromium signs in to the local Keycloak, reviews the fictional brief, compares the morning and evening arrivals, and saves the evening card with the keyboard. The test checks both cards against the response captured from the single comparison POST and verifies the selected ticket at the save request. PostgreSQL must contain one plan, one encrypted snapshot and one receipt.
+
+The launcher stops the services and starts them on the same volume and keys with parsing, preview, comparison and saving disabled. A fresh browser session sends one deliberately rejected comparison POST to verify both counters, then opens the saved plan from the personal list. The launcher checks the zero additional writes and comparisons during the read, the historical facts and the second owner's 404. The sanitized receipts in `TestResults/trips-local-stack/evidence` contain counts and stage outcomes. This profile uses loopback ports 4206 and 8186 and cleans up its own stack.
+
 ## Stop, resume and restart
 
 ```sh

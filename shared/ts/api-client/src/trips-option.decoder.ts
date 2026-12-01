@@ -44,19 +44,30 @@ function instant(value: unknown, utc = false): string {
 function time(value: unknown): string {
   return typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value) ? value : fail();
 }
-export function decodeTripOptionAvailability(value: unknown) {
-  const v = tripRecord(value, ['profileId', 'asOfUtc', 'startDate', 'endDate', 'dataMode']);
+function availabilityFacts(v: Record<string, unknown>) {
   const dates = tripDates(tripDate(v['startDate']), tripDate(v['endDate']));
   if (dates.length < 2 || dates.length > 3) return fail();
   return {
-    profileId: oneOf(v['profileId'], ['spb-option'] as const),
     dataMode: oneOf(v['dataMode'], ['fictional'] as const),
     asOfUtc: instant(v['asOfUtc'], true),
     startDate: dates[0],
     endDate: dates[dates.length - 1],
   };
 }
+export function decodeTripOptionAvailability(value: unknown) {
+  const v = tripRecord(value, ['profileId', 'asOfUtc', 'startDate', 'endDate', 'dataMode']);
+  return { ...availabilityFacts(v), profileId: oneOf(v['profileId'], ['spb-option'] as const) };
+}
 export type TripOptionAvailability = ReturnType<typeof decodeTripOptionAvailability>;
+export function decodeComparisonAvailability(value: unknown) {
+  const v = tripRecord(value, ['profileId', 'catalogueVersion', 'asOfUtc', 'startDate', 'endDate', 'dataMode']);
+  return {
+    ...availabilityFacts(v),
+    profileId: oneOf(v['profileId'], ['compare-spb-options'] as const),
+    catalogueVersion: oneOf(v['catalogueVersion'], ['C'] as const),
+  };
+}
+export type TripComparisonAvailability = ReturnType<typeof decodeComparisonAvailability>;
 const unsupportedReasons = [
   'directionUnsupported',
   'dateRangeUnsupported',
@@ -70,8 +81,7 @@ const noMatchReasons = [
   'budgetExceeded',
   'noWalks',
 ] as const;
-const selectionReasons = [
-  'onlyCompatibleOption',
+const rankedReasons = [
   'moreInterests',
   'moreStops',
   'completeFlightAndStay',
@@ -141,7 +151,7 @@ function priceLine(value: unknown, format: OptionFormat) {
     currency: v['currency'] === null ? null : oneOf(v['currency'], tripCurrencies),
   };
 }
-function tripOption(value: unknown, brief: TripBrief, format: OptionFormat) {
+function tripOption(value: unknown, brief: TripBrief, format: OptionFormat, comparisonCatalogue: boolean) {
   const v = tripRecord(value, [
     'flight',
     'hotel',
@@ -197,7 +207,9 @@ function tripOption(value: unknown, brief: TripBrief, format: OptionFormat) {
     days,
     coveredInterests: interests(v['coveredInterests']),
     unmetInterests: interests(v['unmetInterests']),
-    selectionReason: oneOf(v['selectionReason'], selectionReasons),
+    selectionReason: comparisonCatalogue
+      ? oneOf(v['selectionReason'], [...rankedReasons, 'alternativeMatch', 'singleDisplayedMatch'] as const)
+      : oneOf(v['selectionReason'], [...rankedReasons, 'onlyCompatibleOption'] as const),
     arrivalTransferMinutes: number(v['arrivalTransferMinutes'], 1440),
     departureTransferMinutes: number(v['departureTransferMinutes'], 1440),
     hotelToWalkMinutes: number(v['hotelToWalkMinutes'], 1440),
@@ -239,7 +251,7 @@ function previewFacts(value: unknown, brief: TripBrief, format: OptionFormat) {
     return fail();
   const meta = {
     asOfUtc: instant(v['asOfUtc'], true),
-    catalogueVersion: oneOf(v['catalogueVersion'], ['A', 'B'] as const),
+    catalogueVersion: oneOf(v['catalogueVersion'], ['A', 'B', 'C'] as const),
     policyVersion: tripText(v['policyVersion'], 100),
     attribution: tripText(v['attribution'], 1024),
     dataUrl,
@@ -250,7 +262,12 @@ function previewFacts(value: unknown, brief: TripBrief, format: OptionFormat) {
   const outcome = oneOf(v['outcome'], ['option', 'noMatch', 'unsupported'] as const);
   if (outcome === 'option') {
     if (!Array.isArray(v['reasons']) || v['reasons'].length > 0) return fail();
-    return { ...meta, outcome, option: tripOption(v['option'], brief, format), reasons: [] };
+    return {
+      ...meta,
+      outcome,
+      option: tripOption(v['option'], brief, format, meta.catalogueVersion === 'C'),
+      reasons: [],
+    };
   }
   const reasons = list(v['reasons'], 8, (r) =>
     outcome === 'unsupported' ? oneOf(r, unsupportedReasons) : oneOf(r, noMatchReasons),
@@ -258,11 +275,16 @@ function previewFacts(value: unknown, brief: TripBrief, format: OptionFormat) {
   if (v['option'] !== null || !reasons.length) return fail();
   return { ...meta, outcome, option: null, reasons };
 }
-export function decodeTripOptionPreview(value: unknown, brief: TripBrief, discovery: TripOptionAvailability) {
+function currentPreview(
+  value: unknown,
+  brief: TripBrief,
+  discovery: TripOptionAvailability | TripComparisonAvailability,
+) {
   const preview = previewFacts(value, brief, 'preview');
   const release = tripItineraryReleases['saint-petersburg'];
   if (
-    Date.parse(preview.asOfUtc) !== Date.parse(discovery.asOfUtc) ||
+    (preview.catalogueVersion === 'C') !== (discovery.profileId === 'compare-spb-options') ||
+    historicalTicks(preview.asOfUtc) !== historicalTicks(discovery.asOfUtc) ||
     preview.datasetId !== release.datasetId ||
     preview.datasetVersion !== release.version ||
     preview.datasetHash !== release.hash ||
@@ -270,6 +292,9 @@ export function decodeTripOptionPreview(value: unknown, brief: TripBrief, discov
   )
     return fail();
   return preview;
+}
+export function decodeTripOptionPreview(value: unknown, brief: TripBrief, discovery: TripOptionAvailability) {
+  return currentPreview(value, brief, discovery);
 }
 export type TripOptionPreview = ReturnType<typeof decodeTripOptionPreview>;
 
@@ -284,9 +309,16 @@ export function decodeOptionEnvelope(raw: string, brief: TripBrief, discovery: T
     if (new TextEncoder().encode(raw).length > 32 * 1024) return fail();
     return { preview: decodeTripOptionPreview(value, brief, discovery), selection: null };
   }
+  return optionEnvelope(value, brief, discovery);
+}
+function optionEnvelope(
+  value: unknown,
+  brief: TripBrief,
+  discovery: TripOptionAvailability | TripComparisonAvailability,
+): { preview: TripOptionPreview; selection: TripOptionSelection | null } {
   const envelope = tripRecord(value, ['preview', 'selection']);
   tripBound(envelope['preview'], 32 * 1024);
-  const preview = decodeTripOptionPreview(envelope['preview'], brief, discovery);
+  const preview = currentPreview(envelope['preview'], brief, discovery);
   if (envelope['selection'] === null) return { preview, selection: null };
   const s = tripRecord(envelope['selection'], ['tripId', 'expiresAtUtc', 'selectionToken']);
   const token = s['selectionToken'];
@@ -303,6 +335,77 @@ export function decodeOptionEnvelope(raw: string, brief: TripBrief, discovery: T
     selection: { tripId: tripGuid(s['tripId']), expiresAtUtc: instant(s['expiresAtUtc'], true), selectionToken: token },
   };
 }
+export function decodeTripComparison(raw: string, brief: TripBrief, discovery: TripComparisonAvailability) {
+  const v = tripRecord(parseTripsJson(raw, 128 * 1024), ['outcome', 'reasons', 'items']);
+  const outcome = oneOf(v['outcome'], ['options', 'noMatch', 'unsupported'] as const);
+  const reasons = list(v['reasons'], 8, (r) =>
+    outcome === 'unsupported' ? oneOf(r, unsupportedReasons) : oneOf(r, noMatchReasons),
+  );
+  const items = list(v['items'], 2, (item) => optionEnvelope(item, brief, discovery));
+  if ((outcome === 'options') !== items.length > 0 || (outcome === 'options') !== (reasons.length === 0)) return fail();
+  for (const [index, item] of items.entries()) {
+    const option = item.preview.option;
+    if (
+      !option ||
+      !validHistoricalOption(option, brief) ||
+      item.preview.policyVersion !== items[0].preview.policyVersion
+    )
+      return fail();
+    if (
+      (option.selectionReason === 'singleDisplayedMatch') !== (items.length === 1) ||
+      (option.selectionReason === 'alternativeMatch') !== (index === 1)
+    )
+      return fail();
+  }
+  const [first, second] = items;
+  if (
+    first?.preview.option &&
+    second?.preview.option &&
+    visibleJourney(first.preview.option) === visibleJourney(second.preview.option)
+  )
+    return fail();
+  if (
+    second &&
+    first.preview.option?.flight.id === second.preview.option?.flight.id &&
+    first.preview.option?.hotel.id === second.preview.option?.hotel.id
+  )
+    return fail();
+  if (
+    first?.selection &&
+    second?.selection &&
+    (first.selection.tripId === second.selection.tripId ||
+      first.selection.selectionToken === second.selection.selectionToken)
+  )
+    return fail();
+  return { outcome, reasons, items };
+}
+export type TripComparison = ReturnType<typeof decodeTripComparison>;
+
+// Technical offer, stop and path IDs do not change the traveler's schedule or costs.
+function visibleJourney(option: NonNullable<TripOptionPreview['option']>): string {
+  const { flight, hotel, days, price } = option;
+  return JSON.stringify([
+    [flight.outbound, flight.inbound].map((leg) => [
+      leg.fromAirport,
+      leg.toAirport,
+      leg.departsAt.slice(0, 16),
+      leg.arrivesAt.slice(0, 16),
+    ]),
+    hotel.name,
+    hotel.checkInAt.slice(0, 16),
+    hotel.checkOutAt.slice(0, 16),
+    days.map((d) => [
+      d.date,
+      d.windowStart,
+      d.windowEnd,
+      d.programmeMinutes,
+      d.emptyReason,
+      d.stops.map((s) => [s.title, s.start, s.end, s.dwellMinutes, s.walkFromPreviousMinutes, s.accessHoursKnown]),
+    ]),
+    price.components.map((line) => JSON.stringify([line.component, line.kind, line.currency, line.amount])).sort(),
+  ]);
+}
+
 export function decodeSavedTripOption(value: unknown) {
   const wrapper = tripRecord(value, ['savedOption']);
   if (wrapper['savedOption'] === null) return null;

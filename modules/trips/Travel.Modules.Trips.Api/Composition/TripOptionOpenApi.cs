@@ -19,9 +19,13 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
         path = path?.Replace("{tripId:guid}", "{tripId}", StringComparison.OrdinalIgnoreCase);
         var save = path == "api/trips/saved-options";
         var read = path == "api/trips/{tripId}/saved-option";
+        var comparison = path == "api/trips/option-comparison";
+        var comparisonDiscovery = path == "api/trips/option-comparison/availability";
         if (
             !save
             && !read
+            && !comparison
+            && !comparisonDiscovery
             && path is not ("api/trips/option-preview" or "api/trips/option-preview/availability")
         )
             return;
@@ -31,10 +35,31 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
             save ? typeof(SavedTripLocation)
                 : read ? typeof(SavedOptionDetail)
                 : preview ? typeof(TripOptionPreview)
+                : comparison ? typeof(NegotiatedTripOption)
+                : comparisonDiscovery ? typeof(TripComparisonAvailability)
                 : typeof(TripOptionAvailability),
             cancellationToken: ct
         );
         IOpenApiSchema successSchema = output;
+        if (comparison)
+        {
+            var item = new OpenApiSchema
+            {
+                Type = JsonSchemaType.Object,
+                AdditionalPropertiesAllowed = false,
+                Properties = output.Properties,
+                Required = new HashSet<string> { "preview", "selection" },
+            };
+            successSchema = new OpenApiSchema
+            {
+                OneOf =
+                [
+                    ComparisonOutcome("options", item),
+                    ComparisonOutcome("noMatch", item),
+                    ComparisonOutcome("unsupported", item),
+                ],
+            };
+        }
         if (preview)
         {
             var negotiated = await context.GetOrCreateSchemaAsync(
@@ -61,6 +86,8 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
                 save ? "Existing private plan for the same owner and selection."
                 : read ? "Historical saved option, or null for a manual plan."
                 : preview ? "One fictional option, unsupported request, or no matching combination."
+                : comparison
+                    ? "Up to two distinct historical catalogue C options from one calculation."
                 : "Historical preview profile and example dates.",
             Content = new Dictionary<string, OpenApiMediaType>
             {
@@ -84,7 +111,7 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
                     ["application/json"] = new() { Schema = output },
                 },
             };
-        if (preview || save)
+        if (preview || comparison || save)
         {
             var body = await context.GetOrCreateSchemaAsync(
                 save ? typeof(SaveSelectionRequest) : typeof(TripOptionRequest),
@@ -110,7 +137,8 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
         foreach (
             var code in save ? new[] { "400", "401", "403", "404", "409", "413", "503" }
             : read ? new[] { "400", "401", "403", "404", "503" }
-            : preview ? new[] { "400", "401", "403", "404", "413", "429", "503", "504" }
+            : preview || comparison
+                ? new[] { "400", "401", "403", "404", "413", "429", "503", "504" }
             : ["400", "401", "403", "404"]
         )
             operation.Responses[code] = new OpenApiResponse
@@ -121,5 +149,38 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
                     ["application/problem+json"] = new() { Schema = problem },
                 },
             };
+    }
+
+    private static OpenApiSchema ComparisonOutcome(string outcome, IOpenApiSchema item)
+    {
+        var success = outcome == "options";
+        return new OpenApiSchema
+        {
+            Type = JsonSchemaType.Object,
+            AdditionalPropertiesAllowed = false,
+            Required = new HashSet<string> { "outcome", "reasons", "items" },
+            Properties = new Dictionary<string, IOpenApiSchema>
+            {
+                ["outcome"] = new OpenApiSchema
+                {
+                    Type = JsonSchemaType.String,
+                    Pattern = $"^{outcome}$",
+                },
+                ["reasons"] = new OpenApiSchema
+                {
+                    Type = JsonSchemaType.Array,
+                    Items = new OpenApiSchema { Type = JsonSchemaType.String },
+                    MinItems = success ? 0 : 1,
+                    MaxItems = success ? 0 : null,
+                },
+                ["items"] = new OpenApiSchema
+                {
+                    Type = JsonSchemaType.Array,
+                    Items = item,
+                    MinItems = success ? 1 : 0,
+                    MaxItems = success ? 2 : 0,
+                },
+            },
+        };
     }
 }

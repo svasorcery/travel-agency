@@ -30,8 +30,19 @@ public sealed class TripOptionService(
     Func<bool> withdrawn
 )
 {
-    public async Task<ErrorOr<TripOptionPreview>> PreviewAsync(
+    public Task<ErrorOr<TripOptionPreview>> PreviewAsync(
         TripBriefInput input,
+        CancellationToken ct
+    ) => GenerateAsync(input, false, ct).Then(result => result.First);
+
+    public Task<ErrorOr<RankedTripOptions>> CompareAsync(
+        TripBriefInput input,
+        CancellationToken ct
+    ) => GenerateAsync(input, true, ct);
+
+    private async Task<ErrorOr<RankedTripOptions>> GenerateAsync(
+        TripBriefInput input,
+        bool comparing,
         CancellationToken ct
     )
     {
@@ -41,8 +52,11 @@ public sealed class TripOptionService(
             return TripErrors.InvalidInput;
         ct.ThrowIfCancellationRequested();
         var asOf = scenario.GetUtcNow();
-        if (OptionPlanner.Unsupported(brief.Value, asOf, scenario.CatalogueVersion) is { } outside)
-            return outside;
+        var version = comparing
+            ? FictionalOptionCatalogue.ComparisonVersion
+            : scenario.CatalogueVersion;
+        if (OptionPlanner.Unsupported(brief.Value, asOf, version) is { } outside)
+            return new RankedTripOptions(outside);
         if (!admission.TryEnter())
             return Error.Failure("Trips.ItineraryBusy", "Itinerary generation is busy.");
         try
@@ -67,11 +81,12 @@ public sealed class TripOptionService(
                     || asOf >= facts.Value.ModelSource.ValidUntil
                 )
                     return Unavailable();
-                var result = OptionPlanner.Preview(
+                var result = OptionPlanner.Rank(
                     brief.Value,
                     facts.Value,
                     asOf,
-                    FictionalOptionCatalogue.For(scenario.CatalogueVersion, brief.Value.Adults),
+                    FictionalOptionCatalogue.For(version, brief.Value.Adults),
+                    comparing,
                     token
                 );
                 token.ThrowIfCancellationRequested();

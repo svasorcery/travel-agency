@@ -1,0 +1,133 @@
+using System.Text.Json;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Travel.Modules.Trips.Api.Composition;
+using Travel.Modules.Trips.Api.Contracts;
+using Travel.Modules.Trips.Api.Middleware;
+using Travel.Modules.Trips.Application;
+using Travel.Modules.Trips.Application.Options;
+using Travel.Modules.Trips.Application.SavedOptions;
+using Travel.Modules.Trips.Core;
+using Travel.Modules.Trips.Core.Options;
+using Wolverine.Attributes;
+using Wolverine.Http;
+
+namespace Travel.Modules.Trips.Api.Endpoints;
+
+public sealed record TripComparisonAvailability(
+    string ProfileId,
+    DateTimeOffset AsOfUtc,
+    DateOnly StartDate,
+    DateOnly EndDate,
+    string DataMode,
+    string CatalogueVersion
+);
+
+public sealed record TripComparisonResponse(
+    string Outcome,
+    IReadOnlyList<string> Reasons,
+    IReadOnlyList<NegotiatedTripOption> Items
+);
+
+public sealed class TripOptionComparisonEndpoint
+{
+    [WolverineGet(TripOptionRoutes.ComparisonAvailability)]
+    [Authorize]
+    public static IResult Get(HttpContext context, [FromServices] TripOptionScenario scenario)
+    {
+        var owner = TripsEndpoint.Owner(context);
+        return owner.IsError
+            ? TripsEndpoint.Failure(owner.FirstError)
+            : Results.Json(
+                new TripComparisonAvailability(
+                    "compare-spb-options",
+                    scenario.GetUtcNow(),
+                    new(2026, 10, 28),
+                    new(2026, 10, 30),
+                    "fictional",
+                    FictionalOptionCatalogue.ComparisonVersion
+                )
+            );
+    }
+
+    [WolverinePost(TripOptionRoutes.Comparison)]
+    [Authorize]
+    [NonTransactional]
+    public static async Task<IResult> Post(
+        TripOptionRequest body,
+        HttpContext context,
+        [FromServices] TripOptionService service,
+        CancellationToken ct
+    )
+    {
+        var owner = TripsEndpoint.Owner(context);
+        if (owner.IsError)
+            return TripsEndpoint.Failure(owner.FirstError);
+        var result = await service.CompareAsync(body.Brief, ct);
+        if (result.IsError)
+            return TripsProblems.Error(result.FirstError);
+        return await RespondAsync(
+            result.Value,
+            body.Brief,
+            owner.Value,
+            context.RequestServices,
+            ct
+        );
+    }
+
+    private static async Task<IResult> RespondAsync(
+        RankedTripOptions ranked,
+        TripBriefInput brief,
+        OwnerIdentity owner,
+        IServiceProvider services,
+        CancellationToken ct
+    )
+    {
+        if (ranked.First.Option is null)
+            return Results.Json(
+                new TripComparisonResponse(ranked.First.Outcome, ranked.First.Reasons, [])
+            );
+        NegotiatedTripOption[] items = ranked.Alternative is { } alternative
+            ? [new(ranked.First, null), new(alternative, null)]
+            : [new(ranked.First, null)];
+        var json = services
+            .GetRequiredService<IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>()
+            .Value.SerializerOptions;
+        if (
+            items.Any(item =>
+                JsonSerializer.SerializeToUtf8Bytes(item.Preview, json).Length
+                > TripOptionPreview.MaximumBytes
+            )
+        )
+            return TripsProblems.Error(TripErrors.Unavailable);
+        var response = new TripComparisonResponse("options", [], items);
+        var readable = JsonSerializer.SerializeToUtf8Bytes(response, json);
+        if (readable.Length > TripPlanService.MaximumBodyBytes)
+            return TripsProblems.Error(TripErrors.Unavailable);
+        var feature = services.GetRequiredService<TripOptionFeature>();
+        if (
+            feature.SaveEnabled
+            && await services.GetRequiredService<SavedOptionPreviewReadiness>().IsReadyAsync(ct)
+        )
+        {
+            var protect = services.GetRequiredService<ISavedOptionProtection>();
+            var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+            for (var i = 0; i < items.Length; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!feature.CanCreate(items[i].Preview))
+                    continue;
+                var issued = protect.Issue(owner, brief, items[i].Preview, now);
+                if (!issued.IsError)
+                    items[i] = items[i] with { Selection = issued.Value };
+            }
+            var withSelections = JsonSerializer.SerializeToUtf8Bytes(response, json);
+            if (withSelections.Length <= TripPlanService.MaximumBodyBytes)
+                return Results.Bytes(withSelections, "application/json");
+        }
+        return Results.Bytes(readable, "application/json");
+    }
+}

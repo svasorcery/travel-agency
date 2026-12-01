@@ -17,9 +17,67 @@
     >
       Подобрать вариант
     </button>
+    @if (comparisonAvailability()) {
+      <button
+        type="button"
+        id="trip-option-compare"
+        [disabled]="!allowed() || view()?.busy || editor.optionSave.phase() !== null"
+        aria-describedby="trip-option-example"
+        (click)="select(true)"
+      >
+        Сравнить варианты
+      </button>
+    }
     <p class="status" role="status" aria-live="polite">{{ view()?.message }}</p>
     @if (view(); as current) {
-      @if (current.result; as result) {
+      @if (current.comparison; as comparison) {
+        @if (comparison.items.length) {
+          @if (savingDifference(); as difference) {
+            <p class="difference">
+              {{ names()[difference.cheaper] }} · перелёт и проживание дешевле на {{ difference.amount }}.
+            </p>
+          }
+          <fieldset class="choices" [disabled]="editor.optionSave.phase() !== null">
+            <legend>Выберите поездку</legend>
+            <div class="cards">
+              @for (item of comparison.items; track $index; let i = $index) {
+                <section class="choice" [class.chosen]="current.choice === i">
+                  <label>
+                    <input
+                      type="radio"
+                      name="trip-comparison-choice"
+                      [attr.aria-labelledby]="'trip-compared-' + i + '-title'"
+                      [checked]="current.choice === i"
+                      (change)="choose(i)"
+                    />
+                    Выбрать вариант {{ i + 1 }}
+                  </label>
+                  <app-trip-option-card
+                    [comparisonId]="'trip-compared-' + i"
+                    [heading]="names()[i]"
+                    [result]="item.preview"
+                    [brief]="current.draft"
+                  />
+                  @if (!item.selection) {
+                    <p>Сохранение этого варианта недоступно.</p>
+                  }
+                </section>
+              }
+            </div>
+          </fieldset>
+          @if (!editor.optionSave.phase()) {
+            <button type="button" id="trip-option-save" [disabled]="!current.selection" (click)="save()">
+              Сохранить поездку
+            </button>
+          }
+        } @else {
+          <ul>
+            @for (reason of comparison.reasons; track reason) {
+              <li>{{ labels[reason] }}</li>
+            }
+          </ul>
+        }
+      } @else if (current.result; as result) {
         <app-trip-option-card [result]="result" [brief]="current.draft" />
         @if (current.selection && !editor.optionSave.phase()) {
           <button type="button" id="trip-option-save" (click)="save()">Сохранить поездку</button>

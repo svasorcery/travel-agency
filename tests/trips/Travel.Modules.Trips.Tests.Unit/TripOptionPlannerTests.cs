@@ -51,6 +51,140 @@ public sealed class TripOptionPlannerTests
     ) => new(component, kind, PlanningMoney.Create(amount, currency).Value);
 
     [Theory]
+    [InlineData(2, "30000.00", "24000.00")]
+    [InlineData(1, "21000.00", "18000.00")]
+    public void Comparison_uses_one_catalogue_for_both_full_stays(
+        int adults,
+        string earlyPrice,
+        string latePrice
+    )
+    {
+        var catalogue = FictionalOptionCatalogue.For("C", adults);
+        var input = Input with { Adults = adults };
+        var result = Compare(catalogue, input);
+        var early = result.First.Option.ShouldNotBeNull();
+        var late = result.Alternative!.Option.ShouldNotBeNull();
+        early.Flight.Outbound.ArrivesAt.ShouldBe(Local(28, 9, 0));
+        late.Flight.Outbound.ArrivesAt.ShouldBe(Local(28, 20, 0));
+        early.Hotel.CheckInAt.ShouldBe(Local(28, 14, 0));
+        late.Hotel.CheckInAt.ShouldBe(Local(28, 21, 30));
+        early.Price.KnownSubtotal.ShouldBe(earlyPrice);
+        late.Price.KnownSubtotal.ShouldBe(latePrice);
+        early.Days[0].Stops.ShouldNotBeEmpty();
+        late.Days[0].Stops.ShouldBeEmpty();
+        late.Days[1].Stops.ShouldNotBeEmpty();
+        early.Hotel.Nights.ShouldBe(2);
+        late.Hotel.Nights.ShouldBe(2);
+        late.SelectionReason.ShouldBe("alternativeMatch");
+        var overnight = Compare(catalogue, input with { EndDate = Start.AddDays(1) });
+        overnight.First.Option!.Hotel.Nights.ShouldBe(1);
+        overnight.Alternative.ShouldBeNull();
+    }
+
+    [Fact]
+    public void Comparison_skips_ID_and_line_order_duplicates_before_explaining_and_ranking()
+    {
+        var catalogue = FictionalOptionCatalogue.For("C", 2);
+        var a = catalogue.Flights[0];
+        var b = catalogue.Flights[1];
+        var room = catalogue.Hotels[0] with
+        {
+            Charges =
+            [
+                Charge("hotelBase", "12000"),
+                Charge("localFee", "30"),
+                Charge("localFee", "10"),
+            ],
+        };
+        var duplicate = room with { Id = "H2", Charges = room.Charges.Reverse().ToArray() };
+        var one = Compare(new("C", [a], [duplicate, room]), Input);
+        one.First.Option!.SelectionReason.ShouldBe("singleDisplayedMatch");
+        one.Alternative.ShouldBeNull();
+        var several = new OptionCatalogue("C", [a, b], [room, duplicate]);
+        var result = Compare(several, Input);
+        result.First.Option!.SelectionReason.ShouldBe("moreStops");
+        result.Alternative!.Option!.Flight.Id.ShouldBe(b.Id);
+        var reversed = Compare(new("C", [b, a], [duplicate, room]), Input);
+        JsonSerializer.Serialize(reversed).ShouldBe(JsonSerializer.Serialize(result));
+        var extra = room with
+        {
+            Id = "H3",
+            Name = "Другой отель",
+            Charges = [Charge("hotelBase", "15000")],
+        };
+        var more = Compare(several with { Hotels = [extra, duplicate, room] }, Input);
+        more.First.Option!.Hotel.Id.ShouldBe("H1");
+        more.Alternative!.Option!.Hotel.Id.ShouldBe("H3");
+    }
+
+    [Fact]
+    public void Comparison_filters_budget_and_declared_scope()
+    {
+        var catalogue = FictionalOptionCatalogue.For("C", 2);
+        var one = Compare(catalogue, Input with { TotalBudget = "25000" });
+        one.First.Option!.Price.KnownSubtotal.ShouldBe("24000.00");
+        one.First.Option.SelectionReason.ShouldBe("singleDisplayedMatch");
+        one.Alternative.ShouldBeNull();
+        var none = Compare(catalogue, Input with { TotalBudget = "23000" });
+        none.First.Outcome.ShouldBe("noMatch");
+        none.First.Reasons.ShouldBe(["budgetExceeded"]);
+        none.Alternative.ShouldBeNull();
+        Compare(catalogue, Input with { Adults = 3 }).First.Outcome.ShouldBe("unsupported");
+    }
+
+    private static RankedTripOptions Compare(OptionCatalogue catalogue, TripBriefInput input) =>
+        OptionPlanner
+            .Rank(
+                TripBrief.Create(input).Value,
+                Facts,
+                AsOf,
+                catalogue,
+                true,
+                TestContext.Current.CancellationToken
+            )
+            .Value;
+
+    [Fact]
+    public void Comparison_is_unavailable_when_independent_validation_of_the_second_card_fails()
+    {
+        var source = FictionalOptionCatalogue.For("C", 2);
+        var evening = source.Flights[1] with
+        {
+            Charges = new ChangedCharge(
+                Charge("flightBase", "12000"),
+                Charge("flightBase", "18000")
+            ),
+        };
+        var result = OptionPlanner.Rank(
+            TripBrief.Create(Input).Value,
+            Facts,
+            AsOf,
+            new("C", [source.Flights[0], evening], [source.Hotels[0]]),
+            true,
+            TestContext.Current.CancellationToken
+        );
+        result.FirstError.Code.ShouldBe("Trips.OptionUnavailable");
+    }
+
+    // The source changes between generation and independent replay of the evening offer.
+    private sealed class ChangedCharge(OptionCharge original, OptionCharge changed)
+        : IReadOnlyList<OptionCharge>
+    {
+        private int enumerations;
+        public int Count => 1;
+        public OptionCharge this[int index] =>
+            index == 0 ? original : throw new ArgumentOutOfRangeException(nameof(index));
+
+        public IEnumerator<OptionCharge> GetEnumerator()
+        {
+            yield return ++enumerations == 1 ? original : changed;
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() =>
+            GetEnumerator();
+    }
+
+    [Theory]
     [InlineData(1)]
     [InlineData(2)]
     public void Authored_catalogue_changes_only_the_outbound_times_of_RT1(int adults)

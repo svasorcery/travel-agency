@@ -1,10 +1,14 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using ErrorOr;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Travel.Modules.Trips.Application;
 using Travel.Modules.Trips.Application.SavedOptions;
+using Travel.Modules.Trips.Core;
+using Travel.Modules.Trips.Core.Options;
 using Travel.Modules.Trips.Infrastructure.Privacy;
 using Xunit;
 
@@ -143,11 +147,24 @@ public sealed class SavedOptionPreviewReadinessTests
             itinerary: true,
             environment: "Testing",
             optionPreview: true,
+            optionComparison: true,
             optionProfile: "spb-option",
             optionCatalogue: "B",
             saveOptions: true,
             configure: services =>
             {
+                if (probe.OversizedPreview)
+                    services.ConfigureHttpJsonOptions(options =>
+                    {
+                        var resolver = new DefaultJsonTypeInfoResolver();
+                        resolver.Modifiers.Add(type =>
+                        {
+                            if (type.Type == typeof(TripOptionPreview))
+                                type.Properties.Single(p => p.Name == "attribution").Get =
+                                    _ => new string('x', 32768);
+                        });
+                        options.SerializerOptions.TypeInfoResolverChain.Insert(0, resolver);
+                    });
                 services.AddScoped<ITripsReadiness>(_ => new ScopedReadiness(probe));
                 services.AddSingleton<ISavedOptionProtection>(_ =>
                 {
@@ -156,6 +173,11 @@ public sealed class SavedOptionPreviewReadinessTests
                         (method, args) =>
                         {
                             Interlocked.Increment(ref probe.Issues);
+                            if (
+                                probe.IssueOverride?.Invoke((TripOptionPreview)args![2]!) is
+                                { } overridden
+                            )
+                                return overridden;
                             return method.Invoke(protection, args);
                         }
                     );
@@ -191,6 +213,11 @@ public sealed class SavedOptionPreviewReadinessTests
 
     private sealed class Probe(ManualResetEventSlim? callbackGate = null)
     {
+        internal bool OversizedPreview { get; init; }
+        internal Func<
+            TripOptionPreview,
+            ErrorOr<SavedOptionSelection>?
+        >? IssueOverride { get; init; }
         internal readonly ManualResetEventSlim? CallbackGate = callbackGate;
         internal readonly TripOptionEffectsProbe Effects = new();
         internal readonly TaskCompletionSource Entered = new(
@@ -208,6 +235,77 @@ public sealed class SavedOptionPreviewReadinessTests
         internal int Checks;
         internal int Issues;
         internal int StoreCalls;
+    }
+
+    [Theory]
+    [InlineData("ready", 1, 2, 2)]
+    [InlineData("partial", 1, 2, 1)]
+    [InlineData("timeout", 1, 0, 0)]
+    [InlineData("large-tokens", 1, 2, 0)]
+    [InlineData("large-preview", 0, 0, 0)]
+    public async Task Comparison_checks_readiness_once_and_bounds_both_cards(
+        string mode,
+        int checks,
+        int issues,
+        int savable
+    )
+    {
+        using var keys = new TripsTestRing();
+        var probe = new Probe
+        {
+            OversizedPreview = mode == "large-preview",
+            IssueOverride = card =>
+            {
+                if (mode == "partial" && card.Option!.SelectionReason == "alternativeMatch")
+                    return (ErrorOr<SavedOptionSelection>)TripErrors.Unavailable;
+                if (mode == "large-tokens")
+                    return (ErrorOr<SavedOptionSelection>)
+                        new SavedOptionSelection(
+                            Guid.NewGuid(),
+                            DateTimeOffset.UtcNow.AddMinutes(15),
+                            new string('A', 65536)
+                        );
+                return null;
+            },
+        };
+        if (mode != "timeout")
+            probe.Release.SetResult(true);
+        await using var fixture = await Start(probe, keys);
+        try
+        {
+            using var response = await fixture.Client.PostAsync(
+                "/api/trips/option-comparison",
+                new StringContent(Brief, Encoding.UTF8, "application/json"),
+                Ct
+            );
+            response.StatusCode.ShouldBe(
+                mode == "large-preview" ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK
+            );
+            var bytes = await response.Content.ReadAsByteArrayAsync(Ct);
+            bytes.Length.ShouldBeLessThanOrEqualTo(128 * 1024);
+            if (response.IsSuccessStatusCode)
+            {
+                using var json = JsonDocument.Parse(bytes);
+                var items = json.RootElement.GetProperty("items").EnumerateArray().ToArray();
+                items.Length.ShouldBe(2);
+                var ids = items
+                    .Select(i => i.GetProperty("selection"))
+                    .Where(s => s.ValueKind != JsonValueKind.Null)
+                    .Select(s => s.GetProperty("tripId").GetGuid())
+                    .Distinct()
+                    .ToArray();
+                ids.Length.ShouldBe(savable);
+                if (mode == "partial")
+                    items[1].GetProperty("selection").ValueKind.ShouldBe(JsonValueKind.Null);
+            }
+            probe.Checks.ShouldBe(checks);
+            probe.Issues.ShouldBe(issues);
+            probe.StoreCalls.ShouldBe(0);
+        }
+        finally
+        {
+            probe.Release.TrySetResult(true);
+        }
     }
 
     private sealed class ScopedReadiness(Probe probe) : ITripsReadiness, IDisposable
