@@ -221,9 +221,9 @@ export function expectedRegistryMinimatchLock(proof) {
   requireMinimatchProof(proof);
   return {
     node: 'node_modules/glob/node_modules/minimatch',
-    version: '11.0.3',
-    resolved: 'https://registry.npmjs.org/minimatch/-/minimatch-11.0.3.tgz',
-    integrity: 'sha512-iny/40PEGkNJQ5/Pv6z3nm6FbRAby32GeZRjCUJk2WnNDbgPSTcdI+DDvLqsgBdD4cD5sMtMheqPPnehCCa8Nw==',
+    version: '11.0.7',
+    resolved: 'https://registry.npmjs.org/minimatch/-/minimatch-11.0.7.tgz',
+    integrity: 'sha512-Tnk+M9mPjqKDZlUd77eMSjPjhnlBIa1mABOwetMryIshUwi1YmOBdGFfQnHgn4Z8A66eLT8ENzJrxwYmKfqrZg==',
   };
 }
 export function verifyMinimatchLock(lock, proof) {

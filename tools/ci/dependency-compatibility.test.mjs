@@ -235,7 +235,10 @@ test('Storybook resolves patched middleware and its retained Webpack API serves 
   const require = createRequire(import.meta.url);
   const storybook = createRequire(require.resolve('@storybook/builder-webpack5'));
   const middlewareFactory = storybook('webpack-dev-middleware');
-  assert.equal(storybook('webpack-dev-middleware/package.json').version, '7.4.5');
+  for (const consumer of ['@angular-devkit/build-angular', '@storybook/builder-webpack5', 'webpack-dev-server']) {
+    const importer = createRequire(require.resolve(consumer + '/package.json'));
+    assert.equal(importer('webpack-dev-middleware/package.json').version, '7.4.6', consumer);
+  }
   const webpack = require('webpack');
   const express = require('express');
   await mkdir(resolve('TestResults'), { recursive: true });

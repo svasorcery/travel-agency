@@ -10,6 +10,9 @@
     "braces": "file:../vendor/braces-3.0.3-travel.1.tgz"
   },
   "overrides": {
+    "@fission-ai/openspec": {
+      "cross-spawn": "7.1.0"
+    },
     "braces": "$braces"
   }
 }

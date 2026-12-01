@@ -507,6 +507,23 @@ test('pinned effective OpenSpec inventory validates without installed dependenci
   await enableOpenSpecFixture(root);
   assert.deepEqual(await validateHarness(root), []);
 });
+test('OpenSpec inventory rejects drift in the cross-spawn override or lock', async (t) => {
+  const root = await createValidFixture(t);
+  await enableOpenSpecFixture(root);
+  const pkgPath = 'tools/openspec/package.json';
+  const original = JSON.parse(await readFile(join(root, pkgPath), 'utf8'));
+  const manifest = structuredClone(original);
+  manifest.overrides['@fission-ai/openspec']['cross-spawn'] = '7.0.6';
+  await put(root, pkgPath, JSON.stringify(manifest));
+  assert.ok(codes(await validateHarness(root)).has('openspec/pin'));
+
+  await put(root, pkgPath, JSON.stringify(original));
+  const lockPath = 'tools/openspec/package-lock.json';
+  const lock = JSON.parse(await readFile(join(root, lockPath), 'utf8'));
+  lock.packages['node_modules/cross-spawn'].version = '7.0.6';
+  await put(root, lockPath, JSON.stringify(lock));
+  assert.ok(codes(await validateHarness(root)).has('openspec/pin'));
+});
 test('OpenSpec marker cannot silently disable integration or switch shared target', async (t) => {
   const root = await createValidFixture(t);
   await enableOpenSpecFixture(root);
