@@ -1,0 +1,319 @@
+import { type BrowserContext, expect, type Locator, type Page } from '@playwright/test';
+import type { TripOptionPreview } from '@travel/api-client';
+import { observeOptionComparisonResponse } from './candidate-response';
+import { observeResponse } from './response-observation';
+import { checkedBoundaries, parsePath, privateBrowser, reviewFull, watchRuleRequests } from './rule-based-brief';
+import type { Stage } from './safe-reporter';
+
+type Session = { page: Page; context: BrowserContext; token: string | null };
+type Open = (owner?: number, beforeLogin?: (page: Page) => void) => Promise<Session>;
+type Owned = { mode: string; e2eProfile?: string; id: string; webPort: number; stateDir: string };
+type Item = { preview: TripOptionPreview; selection: { tripId: string; selectionToken: string } };
+const comparison = '/api/trips/option-comparison';
+const save = '/api/trips/saved-options';
+const history = (id: string) => '/api/trips/' + id + '/saved-option';
+const morning = 'Утренний прилёт, 09:00';
+const evening = 'Вечерний прилёт, 20:00';
+
+function watchTripWrites(page: Page, port: number, posts: string[]) {
+  page.context().on('request', (request) => {
+    const url = new URL(request.url());
+    if (
+      url.origin === 'http://127.0.0.1:' + port &&
+      url.pathname.startsWith('/api/trips') &&
+      ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method())
+    ) {
+      posts.push(request.method() + ' ' + url.pathname);
+    }
+  });
+}
+
+async function rendered(card: Locator, preview: TripOptionPreview) {
+  const option = preview.option;
+  expect(preview.catalogueVersion).toBe('C');
+  if (!option) throw new Error('Compared option is absent.');
+  await expect(card).toBeVisible();
+  await expect(card.locator('[data-option-flight]')).toContainText(option.flight.id);
+  const times = [option.hotel.checkInAt, option.hotel.checkOutAt];
+  for (const leg of [option.flight.outbound, option.flight.inbound]) {
+    const row = card.locator('dd').filter({ has: card.page().locator(`time[datetime="${leg.departsAt}"]`) });
+    await expect(row).toContainText(leg.fromAirport);
+    await expect(row).toContainText(leg.toAirport);
+    times.push(leg.departsAt, leg.arrivesAt);
+  }
+  for (const instant of times)
+    await expect(card.locator(`time[datetime="${instant}"]`).first()).toContainText(instant.slice(11, 16));
+  const hotel = card.locator('[data-option-hotel]');
+  await expect(hotel).toContainText(option.hotel.name);
+  await expect(hotel).toContainText(option.hotel.id);
+  await expect(hotel).toContainText(option.hotel.nights + ' ночи');
+  await expect(card.locator('[data-option-day]')).toHaveCount(option.days.length);
+  for (const day of option.days) {
+    const block = card.locator(`[data-option-day="${day.date}"]`);
+    await expect(block).toBeVisible();
+    if (day.windowStart && day.windowEnd) {
+      await expect(block.locator('[data-option-window]')).toContainText(day.windowStart);
+      await expect(block.locator('[data-option-window]')).toContainText(day.windowEnd);
+    }
+    if (day.emptyReason) await expect(block.locator(`[data-empty-reason="${day.emptyReason}"]`)).toBeVisible();
+    const stops = block.locator('[data-option-stop]');
+    await expect(stops).toHaveCount(day.stops.length);
+    for (const [i, stop] of day.stops.entries()) {
+      await expect(stops.nth(i)).toHaveAttribute('data-option-stop', stop.id);
+      await expect(stops.nth(i)).toContainText(stop.title);
+      await expect(stops.nth(i)).toContainText(stop.start);
+      await expect(stops.nth(i)).toContainText(stop.end);
+    }
+  }
+  const rub = (amount: string) => new Intl.NumberFormat('ru-RU').format(Number(amount)) + ' ₽';
+  await expect(card.locator('[data-option-subtotal] [data-currency="RUB"]')).toContainText(
+    rub(option.price.knownSubtotal),
+  );
+  for (const line of option.price.components) {
+    const renderedLine = card.locator(`[data-price-component="${line.component}"]`);
+    await expect(renderedLine).toBeVisible();
+    if (line.currency === 'RUB' && line.amount !== null) await expect(renderedLine).toContainText(rub(line.amount));
+  }
+  await expect(card).toContainText(/питани/i);
+  await expect(card).toContainText(/трансфер/i);
+}
+
+export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) => void, open: Open) {
+  // eslint-disable-next-line @nx/enforce-module-boundaries -- Only the launcher has the owned container identities.
+  const stack = await import('../../../tools/trips/local-stack.mjs');
+  const { savedOptionFixture, switchSavedVerification, ruleBoundaryFacts, ruleFixtureText, captureDatabaseSnapshot } =
+    stack;
+  const texts = ruleFixtureText(state.id);
+  const privateValues: string[] = [];
+  const tripFacts: string[] = [];
+  const boundary = async () => checkedBoundaries(await ruleBoundaryFacts(state, [...privateValues, ...tripFacts]));
+  const checkPrivateStorage = async (session: Session) => {
+    const storage =
+      JSON.stringify(await session.context.storageState({ indexedDB: true })) +
+      (await session.page.evaluate(() => JSON.stringify(sessionStorage)));
+    expect([...privateValues, ...tripFacts, ...texts.needles].some((value) => storage.includes(value))).toBe(false);
+  };
+  let database = await savedOptionFixture(state);
+  const counts = async (id?: string) => database.command('saved-facts', id);
+  const auth = (s: Session) => ({ Authorization: 'Bearer ' + s.token });
+  const activePosts: string[] = [];
+  const owner = await open(0, (p) => watchTripWrites(p, state.webPort, activePosts));
+  const page = owner.page;
+  const requests = watchRuleRequests(page, texts);
+  await reviewFull(page, texts, requests, true);
+  const before = await boundary();
+  expect(before.observer).toMatchObject({ parses: 1, comparisons: 0, previews: 0, saves: 0 });
+  expect(activePosts).toEqual(['POST ' + parsePath]);
+  mark('compare-cards');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const narrowViewport = page.viewportSize()?.width;
+  const captured = await observeOptionComparisonResponse<{ outcome: string; reasons: string[]; items: Item[] }>(
+    page,
+    () => page.getByRole('button', { name: 'Сравнить варианты', exact: true }).click(),
+  );
+  expect(captured.response.headers()['cache-control']).toContain('no-store');
+  const brief = captured.response.request().postDataJSON().brief;
+  expect(captured.body.outcome).toBe('options');
+  expect(captured.body.reasons).toEqual([]);
+  expect(captured.body.items).toHaveLength(2);
+  const [early, late] = captured.body.items;
+  expect(early.preview.option?.flight.outbound.arrivesAt.slice(11, 16)).toBe('09:00');
+  expect(late.preview.option?.flight.outbound.arrivesAt.slice(11, 16)).toBe('20:00');
+  expect(early.preview.option?.price.knownSubtotal).toBe('30000.00');
+  expect(late.preview.option?.price.knownSubtotal).toBe('24000.00');
+  expect(early.preview.option?.days[0].stops.length).toBeGreaterThan(0);
+  expect(late.preview.option?.days[0].stops).toHaveLength(0);
+  expect(late.preview.option?.days[1].stops.length).toBeGreaterThan(0);
+  for (const item of [early, late]) {
+    expect(typeof item.selection?.selectionToken === 'string' && item.selection.selectionToken.length > 0).toBe(true);
+    privateValues.push(item.selection.selectionToken);
+    const option = item.preview.option;
+    if (!option) throw new Error('Compared option is absent.');
+    tripFacts.push(
+      option.flight.outbound.arrivesAt,
+      option.hotel.name,
+      ...option.days.flatMap((day) => day.stops.map((stop) => stop.title)),
+    );
+  }
+  expect(early.selection.tripId !== late.selection.tripId).toBe(true);
+  expect(early.selection.selectionToken !== late.selection.selectionToken).toBe(true);
+  await rendered(page.getByRole('article', { name: morning, exact: true }), early.preview);
+  await rendered(page.getByRole('article', { name: evening, exact: true }), late.preview);
+  await expect(page.getByText(/6\s?000\s*₽/)).toBeVisible();
+  mark('compare-keyboard-save');
+  const earlyControl = page.getByRole('radio', { name: morning, exact: true });
+  const lateControl = page.getByRole('radio', { name: evening, exact: true });
+  for (const [label, control] of [
+    [morning, earlyControl],
+    [evening, lateControl],
+  ] as const) {
+    const card = page.getByRole('article', { name: label, exact: true });
+    const headingId = await card.getByRole('heading', { name: label, exact: true }).getAttribute('id');
+    if (!headingId) throw new Error('Compared card has no named heading.');
+    await expect(control).toHaveAttribute('aria-labelledby', headingId);
+    await expect(card).toHaveAttribute('aria-labelledby', headingId);
+    expect(
+      await card.evaluate(
+        (el) =>
+          el.getBoundingClientRect().right <= document.documentElement.clientWidth &&
+          el.getBoundingClientRect().left >= 0 &&
+          el.scrollWidth <= el.clientWidth + 1,
+      ),
+    ).toBe(true);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(
+    true,
+  );
+  const saveButton = page.getByRole('button', { name: 'Сохранить поездку', exact: true });
+  await expect(saveButton).toHaveCount(1);
+  await expect(saveButton).toBeDisabled();
+  await earlyControl.focus();
+  await earlyControl.press('Space');
+  await expect(earlyControl).toBeChecked();
+  await earlyControl.press('ArrowDown');
+  await expect(lateControl).toBeFocused();
+  await expect(lateControl).toBeChecked();
+  await expect(earlyControl).not.toBeChecked();
+  expect(activePosts).toEqual(['POST ' + parsePath, 'POST ' + comparison]);
+  const compared = await boundary();
+  expect(compared.observer).toMatchObject({
+    comparisons: before.observer.comparisons + 1,
+    parses: 1,
+    previews: 0,
+    saves: 0,
+  });
+  expect(await counts()).toMatchObject({ plans: 0, snapshots: 0, receipts: 0 });
+  const hidden = { ...texts, needles: [...texts.needles, ...privateValues] };
+  await privateBrowser(page, hidden, true);
+  await checkPrivateStorage(owner);
+  const id = late.selection.tripId;
+  const saved = await observeResponse(
+    page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === save),
+    () => saveButton.press('Enter'),
+  );
+  expect(saved.status()).toBe(201);
+  expect((await saved.json()).tripId === id).toBe(true);
+  expect(saved.headers()['location'] === '/api/trips/' + id).toBe(true);
+  const body = saved.request().postDataJSON();
+  expect(body.selectionToken === late.selection.selectionToken).toBe(true);
+  expect(Object.keys(body).every((k) => k === 'selectionToken' || k === 'title')).toBe(true);
+  await expect(page.locator('#trip-saved-option')).toBeVisible();
+  expect(activePosts).toEqual(['POST ' + parsePath, 'POST ' + comparison, 'POST ' + save]);
+  expect(requests.leaks).toBe(0);
+  await checkPrivateStorage(owner);
+  const stored = await counts(id);
+  expect(stored).toMatchObject({
+    plans: 1,
+    snapshots: 1,
+    receipts: 1,
+    matchingPlans: 1,
+    matchingSnapshots: 1,
+    matchingReceipts: 1,
+    revision: 1,
+  });
+  expect(await counts(early.selection.tripId)).toMatchObject({
+    matchingPlans: 0,
+    matchingSnapshots: 0,
+    matchingReceipts: 0,
+  });
+  const originalPlan = await captureDatabaseSnapshot(state, id);
+  const afterSave = await boundary();
+  expect(afterSave.observer).toMatchObject({ comparisons: 1, parses: 1, previews: 0, saves: 1 });
+  await owner.context.close();
+  mark('complete-service-restart');
+  const restart = await switchSavedVerification(state, 'history');
+  expect(restart).toMatchObject({ allExited: true, hostRecreated: true, volumePreserved: true, effective: 'history' });
+  database = await savedOptionFixture(state);
+  expect(database.mode).toBe('history');
+  const coldPosts: string[] = [];
+  mark('compare-cold-control');
+  const cold = await open(0, (p) => watchTripWrites(p, state.webPort, coldPosts));
+  const initial = await boundary();
+  expect(initial.observer).toMatchObject({ comparisons: 0, parses: 0, previews: 0, saves: 0, reads: 0 });
+  expect(coldPosts).toEqual([]);
+  for (const path of [comparison, '/api/trips/option-preview', '/api/trips/rule-based-brief'])
+    expect((await cold.context.request.get(path + '/availability', { headers: auth(cold) })).status()).toBe(404);
+  // A deliberately rejected request proves both cold counters work before measuring the read.
+  const control = await cold.page.evaluate(
+    async (endpoint) => (await fetch(endpoint, { method: 'POST' })).status,
+    comparison,
+  );
+  expect(control).toBe(404);
+  const startRead = await boundary();
+  expect(startRead.observer.comparisons).toBe(initial.observer.comparisons + 1);
+  expect(coldPosts).toEqual(['POST ' + comparison]);
+  const browserBaseline = coldPosts.length;
+  mark('compare-cold-reopen');
+  const listEntry = cold.page.locator(`aside a[href="/trips/${id}"]`);
+  const read = await observeResponse(
+    cold.page.waitForResponse((r) => r.request().method() === 'GET' && new URL(r.url()).pathname === history(id)),
+    () => listEntry.click(),
+  );
+  expect(read.status()).toBe(200);
+  expect(read.headers()['cache-control']).toContain('no-store');
+  const { savedOption } = await read.json();
+  expect(savedOption).toMatchObject({ version: 1, brief });
+  expect(savedOption.preview).toEqual(late.preview);
+  await rendered(cold.page.locator('#trip-saved-option'), late.preview);
+  const endRead = await boundary();
+  expect(endRead.observer).toMatchObject({
+    comparisons: startRead.observer.comparisons,
+    parses: 0,
+    previews: 0,
+    saves: 0,
+    reads: startRead.observer.reads + 1,
+  });
+  expect(coldPosts.length - browserBaseline).toBe(0);
+  const historicalRequests = (await database.observations()).filter((request) => request.kind === 'historical');
+  expect(historicalRequests).toEqual([{ kind: 'historical', status: 200, http: 0, previews: 0, packages: 0 }]);
+  expect(await captureDatabaseSnapshot(state, id)).toEqual(originalPlan);
+  expect(await counts(id)).toEqual(stored);
+  await privateBrowser(cold.page, hidden, true);
+  await checkPrivateStorage(cold);
+  mark('foreign-owner-refusals');
+  const foreign = await open(1);
+  const rejected = await foreign.context.request.get(history(id), { headers: auth(foreign) });
+  expect(rejected.status()).toBe(404);
+  const final = await boundary();
+  expect(final.observer).toMatchObject({
+    comparisons: startRead.observer.comparisons,
+    previews: 0,
+    saves: 0,
+    parses: 0,
+  });
+  const result = {
+    schemaVersion: 1,
+    profile: state.e2eProfile,
+    stackId: state.id,
+    status: 'passed',
+    cardsMatched: captured.body.items.length,
+    narrowViewport,
+    chosenSnapshotMatched: true,
+    keysAndPlanPreserved: true,
+    keyboardSelection: true,
+    selectedTokenSent: true,
+    saves: afterSave.observer.saves,
+    browserComparisons: activePosts.filter((p) => p === 'POST ' + comparison).length,
+    hostComparisons: compared.observer.comparisons - before.observer.comparisons,
+    coldControlStatus: control,
+    coldBrowserControl: browserBaseline,
+    coldHostControl: startRead.observer.comparisons - initial.observer.comparisons,
+    coldBrowserWrites: coldPosts.length - browserBaseline,
+    coldHostComparisons: endRead.observer.comparisons - startRead.observer.comparisons,
+    historyReads: endRead.observer.reads - startRead.observer.reads,
+    historicalPreviews: historicalRequests[0].previews,
+    historicalPackageReads: historicalRequests[0].packages,
+    foreignStatus: rejected.status(),
+    allExited: restart.allExited,
+    hostRecreated: restart.hostRecreated,
+    volumePreserved: restart.volumePreserved,
+    finalPlans: final.plans,
+    finalSnapshots: stored.snapshots,
+    finalReceipts: final.receipts,
+    boundaries: [before, compared, afterSave, initial, startRead, endRead, final],
+  };
+  expect(
+    [...hidden.needles, ...tripFacts, early.selection.tripId, id].some((n) => JSON.stringify(result).includes(n)),
+  ).toBe(false);
+  return result;
+}

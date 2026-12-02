@@ -53,7 +53,7 @@ public sealed class E2eHostFactory(
         builder.ConfigureServices(services =>
         {
             ConfigureClocks(services, profile);
-            if (profile is "hotel-links" or "spb-option" or "saved-spb-option")
+            if (profile is "hotel-links" || IsOptionProfile(profile))
                 services.Configure<JwtBearerOptions>(
                     JwtBearerDefaults.AuthenticationScheme,
                     options =>
@@ -70,7 +70,7 @@ public sealed class E2eHostFactory(
                 );
             if (profile == "hotel-links")
                 HotelLinksSeed.Configure(services);
-            if (profile is "spb-option" or "saved-spb-option")
+            if (IsOptionProfile(profile))
                 services.AddSingleton<IStartupFilter, OptionHttpObservation>();
             if (observation is not null)
                 services.AddSingleton<IStartupFilter>(observation);
@@ -95,7 +95,7 @@ public sealed class E2eHostFactory(
 
     public static void ConfigureClocks(IServiceCollection services, string profile = "moscow")
     {
-        if (profile is not ("spb-option" or "saved-spb-option"))
+        if (!IsOptionProfile(profile))
         {
             services.RemoveAll<TimeProvider>();
             services.AddSingleton<TimeProvider>(new FixedE2eTimeProvider(profile));
@@ -105,15 +105,14 @@ public sealed class E2eHostFactory(
         );
     }
 
+    private static bool IsOptionProfile(string? profile) =>
+        profile is "spb-option" or "saved-spb-option" or "compare-spb-options";
+
     private static string EnvironmentFor(string? profile) =>
-        profile is "hotel-links" or "spb-option" or "saved-spb-option"
-            ? "Testing"
-            : Environments.Development;
+        profile == "hotel-links" || IsOptionProfile(profile) ? "Testing" : Environments.Development;
 
     public static string? ApplicationInstant(string profile) =>
-        profile is "spb-option" or "saved-spb-option"
-            ? null
-            : FixedE2eTimeProvider.ProfileInstant(profile);
+        IsOptionProfile(profile) ? null : FixedE2eTimeProvider.ProfileInstant(profile);
 
     public static void ValidateMode(string mode, string environment, string? profile = null)
     {
@@ -169,7 +168,8 @@ public sealed class E2eHostFactory(
             throw new LocalStackRefusal("E2E state clock does not match the declared profile.");
         var barrier = state.E2eProfile == "saved-spb-option" ? new SavedOptionBarrier() : null;
         using var observation =
-            state.RuleBasedBrief == true && state.E2eProfile is not null
+            state.IsComparisonProfile
+            || state.RuleBasedBrief == true && state.E2eProfile is not null
                 ? new RuleBoundaryObservation(state)
                 : null;
         await using var factory = new E2eHostFactory(profile, barrier, observation);

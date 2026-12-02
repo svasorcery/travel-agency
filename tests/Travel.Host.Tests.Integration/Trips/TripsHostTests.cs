@@ -138,6 +138,11 @@ public sealed class TripsHostTests
         );
         rules.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         rules.Headers.CacheControl!.NoStore.ShouldBeTrue();
+        using var hiddenComparison = await fixture.Client.GetAsync(
+            "/api/trips/option-comparison/availability",
+            Ct
+        );
+        hiddenComparison.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         fixture.Client.DefaultRequestHeaders.Add(
             "X-Trips-Owner",
             TripsHostFixture.Owner.ToString()
@@ -173,6 +178,52 @@ public sealed class TripsHostTests
         formats.Length.ShouldBe(2);
         formats[0].GetProperty("properties").TryGetProperty("option", out _).ShouldBeTrue();
         formats[1].GetProperty("properties").TryGetProperty("selection", out _).ShouldBeTrue();
+        var comparison = paths.GetProperty("/api/trips/option-comparison").GetProperty("post");
+        Resolve(comparison.GetProperty("requestBody"))
+            .GetProperty("properties")
+            .EnumerateObject()
+            .Select(p => p.Name)
+            .ShouldBe(["brief"]);
+        var variants = Resolve(comparison.GetProperty("responses").GetProperty("200"))
+            .GetProperty("oneOf")
+            .EnumerateArray()
+            .ToArray();
+        variants
+            .Select(v =>
+                v.GetProperty("properties")
+                    .GetProperty("outcome")
+                    .GetProperty("pattern")
+                    .GetString()
+            )
+            .ShouldBe(["^options$", "^noMatch$", "^unsupported$"]);
+        foreach (var variant in variants)
+        {
+            variant.GetProperty("additionalProperties").GetBoolean().ShouldBeFalse();
+            var items = variant.GetProperty("properties").GetProperty("items");
+            var card = items.GetProperty("items");
+            card.GetProperty("required")
+                .EnumerateArray()
+                .Select(p => p.GetString())
+                .Order()
+                .ShouldBe(["preview", "selection"]);
+            card.GetProperty("properties").TryGetProperty("preview", out _).ShouldBeTrue();
+            card.GetProperty("properties").TryGetProperty("selection", out _).ShouldBeTrue();
+            var success =
+                variant
+                    .GetProperty("properties")
+                    .GetProperty("outcome")
+                    .GetProperty("pattern")
+                    .GetString() == "^options$";
+            items.GetProperty("maxItems").GetInt32().ShouldBe(success ? 2 : 0);
+            items.GetProperty("minItems").GetInt32().ShouldBe(success ? 1 : 0);
+        }
+        var availability = paths
+            .GetProperty("/api/trips/option-comparison/availability")
+            .GetProperty("get");
+        Resolve(availability.GetProperty("responses").GetProperty("200"))
+            .GetProperty("properties")
+            .TryGetProperty("catalogueVersion", out _)
+            .ShouldBeTrue();
         var save = paths.GetProperty("/api/trips/saved-options").GetProperty("post");
         Resolve(save.GetProperty("requestBody"))
             .GetProperty("properties")

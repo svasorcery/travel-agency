@@ -13,6 +13,7 @@ import {
 import type { ReplaceTrip, TripInterest, TripItineraryComputed, TripPlan } from '@travel/api-client';
 import { decodeTripItineraryCandidateV2 } from '@travel/api-client/trips-itinerary-decoder';
 import { observeCandidateResponse } from './candidate-response';
+import { verifyComparedOptions } from './compared-options';
 import { verifyOptionCard } from './option-preview';
 import { observeResponse } from './response-observation';
 import {
@@ -128,7 +129,8 @@ async function freshSession(browser: Browser, state: OwnedState): Promise<Sessio
     serviceWorkers: 'block',
   });
   const page = await context.newPage();
-  if (state.e2eProfile === 'spb-option' || state.e2eProfile === 'saved-spb-option') watchRuleDiscovery(page);
+  if (['spb-option', 'saved-spb-option', 'compare-spb-options'].includes(state.e2eProfile ?? ''))
+    watchRuleDiscovery(page);
   // Date only: native timers and the real Keycloak/JWT service clocks keep running.
   if (state.applicationAsOfUtc !== null) await page.clock.setFixedTime(new Date(state.applicationAsOfUtc));
   const session: Session = {
@@ -156,6 +158,7 @@ async function freshSession(browser: Browser, state: OwnedState): Promise<Sessio
         ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method()) &&
         !url.pathname.endsWith('/itinerary-candidate') &&
         url.pathname !== '/api/trips/option-preview' &&
+        url.pathname !== '/api/trips/option-comparison' &&
         url.pathname !== parsePath
       )
         session.writeMethods.push(request.method());
@@ -1212,60 +1215,69 @@ test('preview the historical Petersburg option from an unsaved form against the 
   }
 });
 
-test('a saved option survives a cold historical reopen and both uncertain outcomes', async ({ browser }, info) => {
-  test.skip(process.env['TRIPS_STACK_PROFILE'] !== 'saved-spb-option', 'Requires the owned saved profile');
-  // This profile proves four separate cold/read-only/evidence transitions on one owned database.
-  test.setTimeout(1_200_000);
-  // eslint-disable-next-line @nx/enforce-module-boundaries
-  const { readState, ruleFixtureText } = await import('../../../tools/trips/local-stack.mjs');
-  const state = await readState(process.env['TRIPS_STACK_STATE']);
-  const directory = resolve(state.stateDir, 'evidence');
-  expect(await realpath(directory)).toBe(process.env['TRIPS_STACK_EVIDENCE']);
-  expect(state.mode).toBe('saved-spb-option');
-  expect(state.e2eProfile).toBe(state.mode);
-  const credentials = await readCredentials(state);
-  const sessions: Session[] = [];
-  let stage: Stage = 'owner-login';
-  const mark = (value: Stage) => {
-    stage = value;
-    info.annotations.push({ type: 'trips-safe-stage', description: value });
-  };
-  try {
-    const receipt = await verifySavedOptions(state, directory, mark, async (owner = 0) => {
-      const s = await freshSession(browser, state);
-      sessions.push(s);
-      await login(s, state, credentials[owner]);
-      return s;
-    });
-    for (const s of sessions) expect(s.externalRequests).toBe(0);
-    const receiptText = JSON.stringify(receipt);
-    expect(ruleFixtureText(state.id).needles.some((n) => receiptText.includes(n))).toBe(false);
-    await writeFile(resolve(directory, 'browser-receipt.json'), receiptText);
-  } catch (error) {
-    const line = error instanceof Error ? /saved-options\.ts:(\d+):\d+/.exec(error.stack ?? '') : null;
-    await writeFile(
-      resolve(directory, 'browser-receipt.json'),
-      JSON.stringify({
-        stackId: state.id,
-        status: 'failed',
-        stage,
-        diagnostics: sessions.length ? await safeRuleDiagnostic(sessions[sessions.length - 1].page) : null,
-        line: line ? Number(line[1]) : null,
-        ...safeFailure(error),
-      }),
-    );
-    throw new Error('Saved option acceptance failed. See the bounded stage receipt.');
-  } finally {
-    for (const s of sessions) await s.context.close();
-  }
-});
+for (const [profile, title] of [
+  ['saved-spb-option', 'a saved option survives a cold historical reopen and both uncertain outcomes'],
+  ['compare-spb-options', 'one comparison saves the explicitly chosen evening journey and reopens it after restart'],
+] as const)
+  test(title, async ({ browser }, info) => {
+    test.skip(process.env['TRIPS_STACK_PROFILE'] !== profile, 'Requires the matching disposable option profile');
+    // This profile proves four separate cold/read-only/evidence transitions on one owned database.
+    test.setTimeout(1_200_000);
+    // eslint-disable-next-line @nx/enforce-module-boundaries
+    const { readState, ruleFixtureText } = await import('../../../tools/trips/local-stack.mjs');
+    const state = await readState(process.env['TRIPS_STACK_STATE']);
+    const directory = resolve(state.stateDir, 'evidence');
+    expect(await realpath(directory)).toBe(process.env['TRIPS_STACK_EVIDENCE']);
+    expect(state.mode).toBe(profile === 'saved-spb-option' ? profile : 'e2e');
+    expect(state.e2eProfile).toBe(profile);
+    const credentials = await readCredentials(state);
+    const sessions: Session[] = [];
+    let stage: Stage = 'owner-login';
+    const mark = (value: Stage) => {
+      stage = value;
+      info.annotations.push({ type: 'trips-safe-stage', description: value });
+    };
+    try {
+      const open = async (owner = 0, beforeLogin?: (page: Page) => void) => {
+        const s = await freshSession(browser, state);
+        sessions.push(s);
+        beforeLogin?.(s.page);
+        await login(s, state, credentials[owner]);
+        return s;
+      };
+      const receipt =
+        profile === 'saved-spb-option'
+          ? await verifySavedOptions(state, directory, mark, open)
+          : await verifyComparedOptions(state, mark, open);
+      for (const s of sessions) expect(s.externalRequests).toBe(0);
+      const receiptText = JSON.stringify(receipt);
+      expect(ruleFixtureText(state.id).needles.some((n) => receiptText.includes(n))).toBe(false);
+      await writeFile(resolve(directory, 'browser-receipt.json'), receiptText);
+    } catch (error) {
+      const line = error instanceof Error ? /(?:saved|compared)-options\.ts:(\d+):\d+/.exec(error.stack ?? '') : null;
+      await writeFile(
+        resolve(directory, 'browser-receipt.json'),
+        JSON.stringify({
+          stackId: state.id,
+          status: 'failed',
+          stage,
+          diagnostics: sessions.length ? await safeRuleDiagnostic(sessions[sessions.length - 1].page) : null,
+          line: line ? Number(line[1]) : null,
+          ...safeFailure(error),
+        }),
+      );
+      throw new Error('Saved option acceptance failed. See the bounded stage receipt.');
+    } finally {
+      for (const s of sessions) await s.context.close();
+    }
+  });
 
 test('real Trips PKCE, explicit save, full restart, private ownership and stale revision', async ({
   browser,
   playwright,
 }, info) => {
   test.skip(
-    ['flight-links', 'hotel-links', 'spb-option', 'saved-spb-option'].includes(
+    ['flight-links', 'hotel-links', 'spb-option', 'saved-spb-option', 'compare-spb-options'].includes(
       process.env['TRIPS_STACK_PROFILE'] ?? '',
     ),
     'Dedicated profile journey',

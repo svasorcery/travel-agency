@@ -2,6 +2,11 @@ using Travel.Modules.Trips.Core.Itineraries;
 
 namespace Travel.Modules.Trips.Core.Options;
 
+public sealed record RankedTripOptions(
+    TripOptionPreview First,
+    TripOptionPreview? Alternative = null
+);
+
 public sealed record TripOptionPreview(
     string Outcome,
     IReadOnlyList<string> Reasons,
@@ -17,6 +22,7 @@ public sealed record TripOptionPreview(
 )
 {
     public const string Policy = "spb-option-v1";
+    public const int MaximumBytes = 32 * 1024;
     internal const string Credits = "© OpenStreetMap contributors · ODbL 1.0 · Wikidata (CC0)";
 
     internal static TripOptionPreview ForDeclaredScope(

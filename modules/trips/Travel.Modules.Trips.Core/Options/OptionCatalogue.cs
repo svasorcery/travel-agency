@@ -42,9 +42,11 @@ public sealed record OptionCharge(string Component, OptionChargeKind Kind, Plann
 /// <summary>Authored historical demo inventory. All timestamps are airport-local and offset-qualified.</summary>
 public static class FictionalOptionCatalogue
 {
+    public const string ComparisonVersion = "C";
+
     public static OptionCatalogue For(string version, int adults)
     {
-        if (version is not ("A" or "B"))
+        if (version is not ("A" or "B" or ComparisonVersion))
             throw new ArgumentOutOfRangeException(nameof(version));
         if (adults is not (1 or 2))
             return new(version, [], []);
@@ -100,6 +102,16 @@ public static class FictionalOptionCatalogue
             Nights = [first],
             Charges = [new("hotelBase", OptionChargeKind.SupplierNet, Rub("5000"))],
         };
+        if (version == ComparisonVersion)
+        {
+            var evening = firstFlight with
+            {
+                Id = "RT2",
+                Outbound = Out(first, 18),
+                Charges = [Fare(adults == 2 ? "12000" : "6000")],
+            };
+            return new(version, [firstFlight, evening, shortFlight], [hotel, shortStay]);
+        }
         return new(
             version,
             [firstFlight, secondFlight, shortFlight, flightWithoutRoom],

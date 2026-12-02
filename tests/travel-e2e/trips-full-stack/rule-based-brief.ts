@@ -22,6 +22,8 @@ const measuredPaths: Record<string, string> = {
   '/api/trips/rule-based-brief/availability': 'rulesAvailability',
   '/api/trips/rule-based-brief/candidate': 'parse',
   '/api/trips/option-preview': 'preview',
+  '/api/trips/option-comparison/availability': 'comparisonAvailability',
+  '/api/trips/option-comparison': 'comparison',
 };
 
 export function watchRuleDiscovery(page: Page) {
@@ -262,6 +264,7 @@ type Boundary = {
     outboundHttp: number;
     parses: number;
     previews: number;
+    comparisons: number;
     saves: number;
     reads: number;
   };

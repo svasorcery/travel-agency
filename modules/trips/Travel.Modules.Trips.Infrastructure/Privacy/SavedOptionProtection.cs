@@ -11,7 +11,7 @@ namespace Travel.Modules.Trips.Infrastructure.Privacy;
 
 public sealed class SavedOptionProtection(TripsProtectionProvider keys) : ISavedOptionProtection
 {
-    public const int MaximumPreviewBytes = 32 * 1024;
+    public const int MaximumPreviewBytes = TripOptionPreview.MaximumBytes;
     public const int MaximumPlaintextBytes = 40 * 1024;
     public const int MaximumEnvelopeLength = 64 * 1024;
     public static readonly TimeSpan SelectionLifetime = TimeSpan.FromMinutes(15);

@@ -1,7 +1,11 @@
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { expect, type Page, test } from '@playwright/test';
-import { observeCandidateResponse, observeOptionPreviewResponse } from './candidate-response';
+import {
+  observeCandidateResponse,
+  observeOptionComparisonResponse,
+  observeOptionPreviewResponse,
+} from './candidate-response';
 
 const candidatePath = '/api/trips/11111111-1111-4111-8111-111111111111/itinerary-candidate';
 
@@ -52,10 +56,10 @@ async function fixture(
     held?: boolean;
     redirect?: boolean;
     chunked?: boolean;
-    optionPreview?: boolean;
+    optionRoute?: 'option-preview' | 'option-comparison';
   } = {},
 ) {
-  const targetPath = options.optionPreview ? '/api/trips/option-preview' : candidatePath;
+  const targetPath = options.optionRoute ? '/api/trips/' + options.optionRoute : candidatePath;
   const text = options.body ?? '{\n  "marker": "FICTIONAL Москва 🚶", "nonce": 1\n}\n';
   let posts = 0;
   let released = false;
@@ -138,7 +142,7 @@ test('negotiated preview forwards original bytes exactly once and releases its o
   for (let opened = 0; opened < 2; opened++) {
     const context = await browser.newContext();
     const page = await context.newPage();
-    const server = await fixture(page, { optionPreview: true });
+    const server = await fixture(page, { optionRoute: 'option-preview' });
     const listeners = () =>
       ['request', 'response', 'close'].map((event) =>
         (page as unknown as { listenerCount: (name: string) => number }).listenerCount(event),
@@ -156,6 +160,26 @@ test('negotiated preview forwards original bytes exactly once and releases its o
       await context.close();
       await server.close();
     }
+  }
+});
+
+test('captures both comparison selections from the original response with exactly one POST', async ({ page }) => {
+  const body = JSON.stringify({
+    outcome: 'options',
+    reasons: [],
+    items: [
+      { preview: { marker: 'early' }, selection: 'first' },
+      { preview: { marker: 'late' }, selection: 'second' },
+    ],
+  });
+  const server = await fixture(page, { optionRoute: 'option-comparison', body });
+  try {
+    const original = await observeOptionComparisonResponse(page, () => page.locator('#go').click());
+    expect(original.body).toEqual(JSON.parse(body));
+    expect((await server.observed()).raw).toBe(body);
+    expect(server.posts()).toBe(1);
+  } finally {
+    await server.close();
   }
 });
 

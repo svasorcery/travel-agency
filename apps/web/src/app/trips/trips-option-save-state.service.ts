@@ -21,6 +21,11 @@ interface SaveOperation {
   brief: TripBrief;
   preview: TripOptionPreview;
 }
+type SaveResult =
+  | { kind: 'saved'; tripId: string }
+  | { kind: 'selectionUnavailable'; responseTime: number }
+  | { kind: 'savingUnavailable' }
+  | null;
 @Injectable({ providedIn: 'root' })
 export class TripsOptionSaveState {
   private readonly auth = inject(TripsAuthService);
@@ -71,13 +76,13 @@ export class TripsOptionSaveState {
     this.operation.set(op);
     return this.perform(op, 'save');
   }
-  recover(check: boolean) {
+  async recover(check: boolean) {
     const op = this.operation();
-    return this.current(op) && this.phase() === 'uncertain'
-      ? this.perform(op, check ? 'check' : 'retry')
-      : Promise.resolve(null);
+    if (!this.current(op) || this.phase() !== 'uncertain') return null;
+    const result = await this.perform(op, check ? 'check' : 'retry');
+    return result?.kind === 'saved' ? result.tripId : null;
   }
-  private async perform(op: SaveOperation, action: 'save' | 'retry' | 'check'): Promise<string | null> {
+  private async perform(op: SaveOperation, action: 'save' | 'retry' | 'check'): Promise<SaveResult> {
     this.pending.set(action === 'check' ? 'checking' : 'saving');
     this.message.set(action === 'check' ? 'Проверяем сохранение…' : 'Сохраняем поездку…');
     try {
@@ -101,7 +106,7 @@ export class TripsOptionSaveState {
         if (!this.current(op)) return null;
       }
       this.clear();
-      return id;
+      return { kind: 'saved', tripId: id };
     } catch (error) {
       if (!this.current(op)) return null;
       const status = error instanceof HttpErrorResponse ? error.status : 0;
@@ -110,6 +115,17 @@ export class TripsOptionSaveState {
         this.auth.deny(op.epoch);
       } else if (action === 'save' && [400, 404, 409, 410, 413, 422, 429].includes(status)) {
         this.clear();
+        if (status === 404) {
+          this.message.set('Сохранение поездок сейчас недоступно.');
+          return { kind: 'savingUnavailable' };
+        }
+        if (status === 409 && tripsProblemCode(error) === 'Trips.SelectionUnavailable') {
+          this.message.set('Этот выбор больше недоступен для сохранения.');
+          const date = error instanceof HttpErrorResponse ? Date.parse(error.headers.get('Date') ?? '') : NaN;
+          // HTTP Date has whole-second precision. An already rejected selection cannot
+          // confirm the remaining fraction of that second for another ticket.
+          return { kind: 'selectionUnavailable', responseTime: Number.isFinite(date) ? date + 999 : Date.now() };
+        }
         this.message.set(
           tripsProblemCode(error) === 'Trips.CapacityExceeded'
             ? 'Достигнут предел сохранённых планов. Освободите место и подберите вариант снова.'

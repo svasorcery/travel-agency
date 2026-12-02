@@ -25,6 +25,7 @@ public sealed class RuleBoundaryObservation : IStartupFilter, IDisposable
         http,
         parses,
         previews,
+        comparisons,
         saves,
         reads;
     private static readonly ActivitySource ControlTrace = new("Travel.Trips.LocalStack.Control");
@@ -105,6 +106,8 @@ public sealed class RuleBoundaryObservation : IStartupFilter, IDisposable
                             Interlocked.Increment(ref parses);
                         if (path == "/api/trips/option-preview")
                             Interlocked.Increment(ref previews);
+                        if (path.Value == "/api/trips/option-comparison")
+                            Interlocked.Increment(ref comparisons);
                         if (path == "/api/trips/saved-options")
                             Interlocked.Increment(ref saves);
                     }
@@ -162,6 +165,7 @@ public sealed class RuleBoundaryObservation : IStartupFilter, IDisposable
                         outboundHttp = Interlocked.Read(ref http),
                         parses = Interlocked.Read(ref parses),
                         previews = Interlocked.Read(ref previews),
+                        comparisons = Interlocked.Read(ref comparisons),
                         saves = Interlocked.Read(ref saves),
                         reads = Interlocked.Read(ref reads),
                     }
@@ -191,8 +195,11 @@ public sealed class RuleBoundaryObservation : IStartupFilter, IDisposable
     internal static async Task<object> FactsAsync(LocalStackState state, CancellationToken ct)
     {
         if (
-            state.RuleBasedBrief != true
-            || state.E2eProfile is not ("spb-option" or "saved-spb-option")
+            !state.IsComparisonProfile
+            && (
+                state.RuleBasedBrief != true
+                || state.E2eProfile is not ("spb-option" or "saved-spb-option")
+            )
         )
             throw new LocalStackRefusal("Requires a disposable rules profile.");
         await using var nc = Connect();

@@ -1,7 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
-import { type TripBrief, type TripCurrency, type TripOptionPreview, tripDecimal, tripMinor } from '@travel/api-client';
+import type { TripBrief, TripOptionPreview } from '@travel/api-client';
+import { displayAmount, optionCosts } from './trip-option-comparison';
 
-const labels = {
+export const optionLabels = {
+  singleDisplayedMatch: 'По этим условиям показываем один вариант.',
+  alternativeMatch: 'Также подходит под ваши условия.',
   directionUnsupported: 'Пример доступен для поездки из Москвы в Санкт-Петербург и обратно.',
   dateRangeUnsupported: 'Для примера выберите два или три календарных дня с одной или двумя ночами.',
   groupUnsupported: 'В одной комнате примера могут разместиться один или два взрослых.',
@@ -42,30 +45,15 @@ export class TripOptionCardComponent {
   readonly result = input.required<TripOptionPreview>();
   readonly brief = input.required<TripBrief>();
   readonly historical = input(false);
-  readonly labels = labels;
+  readonly comparisonId = input<string | null>(null);
+  readonly heading = input('Москва — Санкт-Петербург — Москва');
+  readonly headingId = computed(() =>
+    this.comparisonId() ? this.comparisonId() + '-title' : 'trip-option-result-title',
+  );
+  readonly labels = optionLabels;
   readonly costs = computed(() => {
-    const price = this.result().option?.price;
-    if (!price) return null;
-    const amounts = new Map<TripCurrency, bigint>();
-    const knownComponents = new Set<string>();
-    let unknownMandatory = false;
-    for (const line of price.components) {
-      if (line.kind === 'unknownMandatory') unknownMandatory = true;
-      if (line.kind !== 'travelerMandatory') continue;
-      if (line.currency === null || line.amount === null) {
-        unknownMandatory = true;
-        continue;
-      }
-      knownComponents.add(line.component);
-      amounts.set(line.currency, (amounts.get(line.currency) ?? 0n) + tripMinor(line.amount));
-    }
-    return {
-      totals: Array.from(amounts, ([currency, minor]) => ({ currency, amount: tripDecimal(minor) })),
-      foreignCurrency: Array.from(amounts).some(([currency, minor]) => currency !== price.currency && minor !== 0n),
-      knownComponents,
-      incomplete: unknownMandatory || !knownComponents.has('flightBase') || !knownComponents.has('hotelBase'),
-      budget: this.brief().totalBudget,
-    };
+    const option = this.result().option;
+    return option ? { ...optionCosts(option), budget: this.brief().totalBudget } : null;
   });
   localTime(iso: string): string {
     const local = `${iso.slice(0, 10)} ${iso.slice(11, 16)}`;
@@ -73,11 +61,5 @@ export class TripOptionCardComponent {
     const offset = iso.endsWith('Z') ? '' : iso.slice(-6);
     return `${local} UTC${offset}`;
   }
-  amount(amount: string, currency: string): string {
-    return new Intl.NumberFormat('ru-RU', {
-      style: 'currency',
-      currency,
-      minimumFractionDigits: Number.isInteger(Number(amount)) ? 0 : 2,
-    }).format(Number(amount));
-  }
+  readonly amount = displayAmount;
 }

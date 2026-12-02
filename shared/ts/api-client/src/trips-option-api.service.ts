@@ -4,9 +4,12 @@ import { map, timeout } from 'rxjs';
 import { parseTripsJson, TripsContractError, tripBound, tripGuid, tripRecord } from './trips.decoder';
 import type { TripBrief } from './trips.types';
 import {
+  decodeComparisonAvailability,
   decodeOptionEnvelope,
   decodeSavedTripOption,
+  decodeTripComparison,
   decodeTripOptionAvailability,
+  type TripComparisonAvailability,
   type TripOptionAvailability,
 } from './trips-option.decoder';
 
@@ -25,6 +28,25 @@ function options(token: string | null) {
 export class TripsOptionApiService {
   private readonly http = inject(HttpClient);
   private readonly url = '/api/trips/option-preview';
+  private readonly comparisons = '/api/trips/option-comparison';
+  comparisonAvailability(token: string | null) {
+    return this.http.get(this.comparisons + '/availability', options(token)).pipe(
+      timeout(5500),
+      map((r) => {
+        if (r.status !== 200 || r.body === null) throw new TripsContractError();
+        return decodeComparisonAvailability(parseTripsJson(r.body, 2048));
+      }),
+    );
+  }
+  compare(brief: TripBrief, discovery: TripComparisonAvailability, token: string | null) {
+    return this.http.post(this.comparisons, { brief }, options(token)).pipe(
+      timeout(5500),
+      map((r) => {
+        if (r.status !== 200 || r.body === null) throw new TripsContractError();
+        return decodeTripComparison(r.body, brief, discovery);
+      }),
+    );
+  }
   availability(token: string | null) {
     return this.http.get(this.url + '/availability', options(token)).pipe(
       timeout(5500),

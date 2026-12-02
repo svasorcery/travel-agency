@@ -26,7 +26,7 @@ internal static class HistoricalOptionV1
             || !SafeId(preview.PolicyVersion)
             || preview.DatasetHash is not { Length: 64 }
             || !preview.DatasetHash.All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f')
-            || preview.CatalogueVersion is not ("A" or "B")
+            || preview.CatalogueVersion is not ("A" or "B" or "C")
             || !SafeText(preview.Attribution, 1024)
             || preview.DatasetId != "saint-petersburg-outdoor"
             || preview.DataUrl
@@ -51,7 +51,7 @@ internal static class HistoricalOptionV1
             || stay.Nights != brief.EndDate.DayNumber - brief.StartDate.DayNumber
             || option.CoveredInterests is null
             || option.UnmetInterests is null
-            || !Interests(brief, option)
+            || !Interests(brief, option, preview.CatalogueVersion)
             || !TimesMatchBrief(brief, flight, stay)
             || price.Currency != brief.Currency
             || price.Components is not { Count: > 0 and <= 32 }
@@ -121,20 +121,26 @@ internal static class HistoricalOptionV1
             && DateOnly.FromDateTime(hotel.CheckOutAt.DateTime) == brief.EndDate;
     }
 
-    private static bool Interests(TripBriefInput brief, TripOption option)
+    private static bool Interests(TripBriefInput brief, TripOption option, string catalogue)
     {
         var displayed = option.CoveredInterests.Concat(option.UnmetInterests).ToArray();
         return displayed.Length == brief.Interests.Count
             && new HashSet<string>(displayed, StringComparer.Ordinal).SetEquals(brief.Interests)
-            && option.SelectionReason
-                is (
-                    "onlyCompatibleOption"
-                    or "moreInterests"
-                    or "moreStops"
-                    or "completeFlightAndStay"
-                    or "lowerComparablePrice"
-                    or "equalByStableIds"
+            && (
+                option.SelectionReason
+                    is (
+                        "moreInterests"
+                        or "moreStops"
+                        or "completeFlightAndStay"
+                        or "lowerComparablePrice"
+                        or "equalByStableIds"
+                    )
+                || (
+                    catalogue == "C"
+                        ? option.SelectionReason is "alternativeMatch" or "singleDisplayedMatch"
+                        : option.SelectionReason == "onlyCompatibleOption"
                 )
+            )
             && option.ArrivalTransferMinutes is >= 0 and <= 1440
             && option.DepartureTransferMinutes is >= 0 and <= 1440
             && option.HotelToWalkMinutes is >= 0 and <= 1440

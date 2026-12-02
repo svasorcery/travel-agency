@@ -215,6 +215,7 @@ internal sealed class TripsHostFixture(
                 (facts is not null || rulesPreview).ToString()
             );
             builder.UseSetting("Trips:OptionPreview:Enabled", rulesPreview.ToString());
+            builder.UseSetting("Trips:OptionComparison:Enabled", rulesPreview.ToString());
             builder.UseSetting("Trips:OptionPreview:Profile", "spb-option");
             builder.UseSetting("Trips:OptionPreview:Catalogue", "B");
             builder.UseSetting("Trips:SavedOptions:Enabled", rulesPreview.ToString());
@@ -261,6 +262,7 @@ internal sealed class TripsHostFixture(
                                 facts is not null || rulesPreview
                             ).ToString(),
                             ["Trips:OptionPreview:Enabled"] = rulesPreview.ToString(),
+                            ["Trips:OptionComparison:Enabled"] = rulesPreview.ToString(),
                             ["Trips:OptionPreview:Profile"] = "spb-option",
                             ["Trips:OptionPreview:Catalogue"] = "B",
                             ["Trips:SavedOptions:Enabled"] = rulesPreview.ToString(),

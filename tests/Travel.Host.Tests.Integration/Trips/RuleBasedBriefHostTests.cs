@@ -88,6 +88,56 @@ public sealed class RuleBasedBriefHostTests
             .ToDictionary(p => p.Name, p => (object?)p.Value.GetProperty("value"));
         brief.Add("currency", "RUB");
         brief.Add("totalBudget", null);
+        using (
+            var ordinary = await fixture.Client.PostAsJsonAsync(
+                "/api/trips/option-preview",
+                new { brief },
+                Ct
+            )
+        )
+        using (var legacy = JsonDocument.Parse(await ordinary.Content.ReadAsByteArrayAsync(Ct)))
+        {
+            ordinary.EnsureSuccessStatusCode();
+            legacy.RootElement.GetProperty("catalogueVersion").GetString().ShouldBe("B");
+            legacy.RootElement.TryGetProperty("selection", out _).ShouldBeFalse();
+        }
+        foreach (
+            var (budget, count) in new (string?, int)[] { (null, 2), ("25000", 1), ("23000", 0) }
+        )
+        {
+            brief["totalBudget"] = budget;
+            using var compared = await fixture.Client.PostAsJsonAsync(
+                "/api/trips/option-comparison",
+                new { brief },
+                Ct
+            );
+            compared.EnsureSuccessStatusCode();
+            compared.Headers.CacheControl!.NoStore.ShouldBeTrue();
+            using var answer = JsonDocument.Parse(await compared.Content.ReadAsByteArrayAsync(Ct));
+            answer
+                .RootElement.EnumerateObject()
+                .Select(p => p.Name)
+                .ShouldBe(["outcome", "reasons", "items"]);
+            answer
+                .RootElement.GetProperty("outcome")
+                .GetString()
+                .ShouldBe(count == 0 ? "noMatch" : "options");
+            var items = answer.RootElement.GetProperty("items").EnumerateArray().ToArray();
+            items.Length.ShouldBe(count);
+            foreach (var item in items)
+            {
+                item.EnumerateObject().Select(p => p.Name).ShouldBe(["preview", "selection"]);
+                item.GetProperty("preview")
+                    .GetProperty("catalogueVersion")
+                    .GetString()
+                    .ShouldBe("C");
+                item.GetProperty("selection")
+                    .GetProperty("tripId")
+                    .GetGuid()
+                    .ShouldNotBe(Guid.Empty);
+            }
+        }
+        brief["totalBudget"] = null;
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/trips/option-preview")
         {
             Content = JsonContent.Create(new { brief }),

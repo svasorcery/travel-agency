@@ -182,6 +182,106 @@ test('spb-option keeps the Host on wall clock and enables only its server-select
   }
 });
 
+test('comparison uses its own disposable volume and disables generation when reopening history', async (t) => {
+  const owned = {
+    ...(await completionWorkspace(t, 'compare-spb-options')),
+    optionCatalogue: 'B',
+    ruleBasedBrief: true,
+  };
+  await implementation.writeStackConfiguration(owned, owned.repoRoot);
+  const configuration = async (name) => JSON.parse(await readFile(path.join(owned.stateDir, name), 'utf8'));
+  const active = (await configuration('compose.json')).services.host.environment;
+  const cold = (await configuration('compose.saved-history.json')).services.host.environment;
+  for (const flag of ['Itinerary', 'OptionPreview', 'RuleBasedBrief', 'OptionComparison', 'SavedOptions']) {
+    assert.equal(active['Trips__' + flag + '__Enabled'], 'true');
+    assert.equal(cold['Trips__' + flag + '__Enabled'], 'false');
+  }
+  assert.equal(active.Trips__OptionPreview__Catalogue, 'B');
+  assert.equal(active.ASPNETCORE_ENVIRONMENT, 'Testing');
+  assert.equal(owned.webPort, 4206);
+  assert.equal(owned.oidcPort, 8186);
+  for (const patch of [
+    { optionCatalogue: 'C' },
+    { ruleBasedBrief: false },
+    { mode: 'saved-spb-option' },
+    { webPort: 4207 },
+  ])
+    assert.throws(() => implementation.validateStateObject({ ...owned, ...patch }, owned.repoRoot));
+});
+
+test('comparison receipt requires a measured original POST, a working cold control and a read-only reopen', async (t) => {
+  const profile = 'compare-spb-options';
+  const owned = { ...(await completionWorkspace(t, profile)), optionCatalogue: 'B', ruleBasedBrief: true };
+  const file = path.join(owned.stateDir, 'evidence', 'browser-receipt.json');
+  const observer = {
+    busControl: true,
+    controlTrace: true,
+    controlHttp: 1,
+    modelBus: 0,
+    outboundHttp: 0,
+    queueLeaks: 0,
+    traceLeaks: 0,
+    previews: 0,
+  };
+  const boundaries = [0, 1, 1, 0, 1, 1, 1].map((comparisons, i) => ({
+    observer: { ...observer, comparisons, saves: i === 2 ? 1 : 0, parses: i < 3 ? 1 : 0, reads: i >= 5 ? 1 : 0 },
+    ledgerWrites: 0,
+    commercialRecords: 0,
+    logLeaks: 0,
+    plans: i < 2 ? 0 : 1,
+    receipts: i < 2 ? 0 : 1,
+  }));
+  const receipt = {
+    schemaVersion: 1,
+    status: 'passed',
+    stackId: id,
+    profile,
+    cardsMatched: 2,
+    narrowViewport: 390,
+    chosenSnapshotMatched: true,
+    keysAndPlanPreserved: true,
+    keyboardSelection: true,
+    selectedTokenSent: true,
+    saves: 1,
+    browserComparisons: 1,
+    hostComparisons: 1,
+    coldControlStatus: 404,
+    coldBrowserControl: 1,
+    coldHostControl: 1,
+    coldBrowserWrites: 0,
+    coldHostComparisons: 0,
+    historyReads: 1,
+    historicalPreviews: 0,
+    historicalPackageReads: 0,
+    foreignStatus: 404,
+    allExited: true,
+    hostRecreated: true,
+    volumePreserved: true,
+    finalPlans: 1,
+    finalSnapshots: 1,
+    finalReceipts: 1,
+    boundaries,
+  };
+  await writeFile(file, JSON.stringify(receipt));
+  await implementation.requireCompletedBrowserProfile(owned);
+  for (const patch of [
+    { coldBrowserWrites: 1 },
+    { coldHostComparisons: undefined },
+    { coldHostControl: 0 },
+    { browserComparisons: 2 },
+    { selectedTokenSent: false },
+    { foreignStatus: 200 },
+    ...[0, 1, 3, 4, 5].map((i) => ({
+      boundaries: boundaries.map((phase, j) =>
+        i === j ? { ...phase, observer: { ...phase.observer, comparisons: undefined } } : phase,
+      ),
+    })),
+  ]) {
+    await writeFile(file, JSON.stringify({ ...receipt, ...patch }));
+    await assert.rejects(() => implementation.requireCompletedBrowserProfile(owned), /completion receipt/);
+  }
+});
+
 test('completion gate requires the full receipt for its exact city and stack', async (t) => {
   for (const profile of ['moscow', 'saint-petersburg']) {
     const owned = await completionWorkspace(t, profile);

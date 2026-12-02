@@ -39,13 +39,24 @@ public static class OptionPlanner
         DateTimeOffset asOfUtc,
         OptionCatalogue catalogue,
         CancellationToken cancellationToken = default
+    ) =>
+        Rank(brief, facts, asOfUtc, catalogue, false, cancellationToken)
+            .Then(result => result.First);
+
+    public static ErrorOr<RankedTripOptions> Rank(
+        TripBrief brief,
+        ValidatedItineraryFacts facts,
+        DateTimeOffset asOfUtc,
+        OptionCatalogue catalogue,
+        bool comparing,
+        CancellationToken cancellationToken
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (brief.OriginId is null)
             return TripErrors.InvalidInput;
         if (Unsupported(brief, asOfUtc, catalogue.Version) is { } outside)
-            return outside;
+            return new RankedTripOptions(outside);
         if (
             !Available(facts, asOfUtc)
             || catalogue.Flights.Count > 4
@@ -62,7 +73,7 @@ public static class OptionPlanner
         if (hotels.Length == 0)
             reasons.Add("hotelUnavailable");
         if (reasons.Count > 0)
-            return Response("noMatch", reasons);
+            return new RankedTripOptions(Response("noMatch", reasons));
 
         var walks = new OptionWalks(brief, facts, asOfUtc);
         var poiById = facts.Pois.ToDictionary(poi => poi.Id);
@@ -126,7 +137,7 @@ public static class OptionPlanner
                 reasons.Add("budgetExceeded");
             if (missingWalks)
                 reasons.Add("noWalks");
-            return Response("noMatch", reasons);
+            return new RankedTripOptions(Response("noMatch", reasons));
         }
         var ranked = candidates
             .OrderByDescending(c => c.Option.CoveredInterests.Count)
@@ -137,23 +148,33 @@ public static class OptionPlanner
             .ThenBy(c => c.Hotel.Id, StringComparer.Ordinal)
             .ToArray();
         var winner = ranked[0];
-        var chosen = winner.Option with
+        var next = comparing
+            ? ranked.Skip(1).FirstOrDefault(c => !VisiblyEqual(winner.Option, c.Option))
+            : ranked.ElementAtOrDefault(1);
+        var why = comparing && next is null ? "singleDisplayedMatch" : Explain(winner, next);
+        var chosen = Checked(winner, why);
+        if (chosen is null)
+            return Unavailable;
+        if (!comparing || next is null)
+            return new RankedTripOptions(chosen);
+        var alternative = Checked(next, "alternativeMatch");
+        return alternative is null ? Unavailable : new RankedTripOptions(chosen, alternative);
+
+        TripOptionPreview? Checked(Candidate candidate, string reason)
         {
-            SelectionReason = Explain(winner, ranked.ElementAtOrDefault(1)),
-        };
-        if (
-            !OptionValidator.IsValid(
+            var option = candidate.Option with { SelectionReason = reason };
+            return OptionValidator.IsValid(
                 brief,
                 facts,
                 asOfUtc,
-                winner.Flight,
-                winner.Hotel,
-                chosen,
+                candidate.Flight,
+                candidate.Hotel,
+                option,
                 cancellationToken
             )
-        )
-            return Unavailable;
-        return Response("option", [], chosen);
+                ? Response("option", [], option)
+                : null;
+        }
 
         TripOptionPreview Response(
             string outcome,
@@ -182,6 +203,25 @@ public static class OptionPlanner
         && asOf < facts.ModelSource.ValidUntil
         && facts.Destination.DestinationId == "saint-petersburg"
         && facts.Destination.TimeZone == "Europe/Moscow";
+
+    private static bool VisiblyEqual(TripOption a, TripOption b)
+    {
+        // The brief, facts and walking algorithm are shared. Identical stay times give identical
+        // walking windows and the same cached day programme for this comparison.
+        return a.Flight.Outbound == b.Flight.Outbound
+            && a.Flight.Inbound == b.Flight.Inbound
+            && a.Hotel.Name == b.Hotel.Name
+            && a.Hotel.CheckInAt == b.Hotel.CheckInAt
+            && a.Hotel.CheckOutAt == b.Hotel.CheckOutAt
+            && Prices(a.Price).SequenceEqual(Prices(b.Price));
+
+        static IEnumerable<OptionPriceLine> Prices(OptionPrice price) =>
+            price
+                .Components.OrderBy(l => l.Component, StringComparer.Ordinal)
+                .ThenBy(l => l.Kind, StringComparer.Ordinal)
+                .ThenBy(l => l.Currency, StringComparer.Ordinal)
+                .ThenBy(l => l.Amount, StringComparer.Ordinal);
+    }
 
     private static string Explain(Candidate best, Candidate? other) =>
         other is null ? "onlyCompatibleOption"

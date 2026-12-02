@@ -1,0 +1,164 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { expect, it } from 'vitest';
+import { TripsContractError } from './trips.decoder';
+import { tripItineraryReleases } from './trips-itinerary.releases';
+import {
+  decodeComparisonAvailability,
+  decodeSavedTripOption,
+  decodeTripComparison,
+  decodeTripOptionPreview,
+} from './trips-option.decoder';
+
+const historical = JSON.parse(
+  readFileSync(resolve(import.meta.dirname, '../../../../tests/fixtures/trips-saved-option-v1.json'), 'utf8'),
+).history;
+const brief = historical.brief;
+const release = tripItineraryReleases['saint-petersburg'];
+const discovery = decodeComparisonAvailability({
+  profileId: 'compare-spb-options',
+  catalogueVersion: 'C',
+  asOfUtc: historical.preview.asOfUtc,
+  startDate: brief.startDate,
+  endDate: brief.endDate,
+  dataMode: 'fictional',
+});
+function sample() {
+  const first = {
+    ...structuredClone(historical.preview),
+    datasetVersion: release.version,
+    datasetHash: release.hash,
+    dataUrl: release.offer,
+    catalogueVersion: 'C',
+  };
+  first.option.selectionReason = 'lowerComparablePrice';
+  const second = structuredClone(first);
+  second.option.hotel.id = 'H2';
+  second.option.hotel.name = 'Вторая гостиница';
+  second.option.selectionReason = 'alternativeMatch';
+  const selection = {
+    tripId: '80000000-0000-4000-8000-000000000001',
+    expiresAtUtc: '2026-12-01T12:15:00Z',
+    selectionToken: 'first',
+  };
+  return {
+    outcome: 'options',
+    reasons: [],
+    items: [
+      { preview: first, selection },
+      {
+        preview: second,
+        selection: { ...selection, tripId: '80000000-0000-4000-8000-000000000002', selectionToken: 'second' },
+      },
+    ],
+  };
+}
+const decode = (body: unknown) => decodeTripComparison(JSON.stringify(body), brief, discovery);
+it('keeps the selection and historical option tied to the correct comparison item', () => {
+  const body = sample();
+  const response = decode(body);
+  expect(response.items.map((i) => i.selection?.tripId)).toEqual(body.items.map((i) => i.selection.tripId));
+  const saved = { ...historical, preview: body.items[1].preview };
+  const invalidHistory = structuredClone(saved);
+  invalidHistory.preview.option.selectionReason = 'onlyCompatibleOption';
+  expect(() => decodeSavedTripOption({ savedOption: invalidHistory })).toThrow(TripsContractError);
+  expect(decodeSavedTripOption({ savedOption: saved })?.preview.option?.hotel.id).toBe('H2');
+  expect(() => decodeTripOptionPreview(saved.preview, brief, { ...discovery, profileId: 'spb-option' })).toThrow(
+    TripsContractError,
+  );
+  expect(() =>
+    decodeSavedTripOption({ savedOption: { ...saved, preview: { ...saved.preview, catalogueVersion: 'A' } } }),
+  ).toThrow(TripsContractError);
+});
+it('accepts one distinct option without saving and explicit empty outcomes', () => {
+  const first = sample().items[0].preview;
+  first.option.selectionReason = 'singleDisplayedMatch';
+  expect(
+    decode({ outcome: 'options', reasons: [], items: [{ preview: first, selection: null }] }).items[0].selection,
+  ).toBeNull();
+  for (const [outcome, reason] of [
+    ['noMatch', 'budgetExceeded'],
+    ['unsupported', 'groupUnsupported'],
+  ]) {
+    expect(decode({ outcome, reasons: [reason], items: [] }).reasons).toEqual([reason]);
+  }
+});
+it.each([
+  'duplicate ID',
+  'same token',
+  'wrong catalogue',
+  'wrong time',
+  'different tick',
+  'invisible duplicate',
+  'wrong package',
+  'wrong reason',
+  'empty',
+  'three',
+  'large preview',
+  'large response',
+  'different policy',
+  'same pair',
+  'reasons on success',
+  'missing reasons',
+])('rejects %s', (invalid) => {
+  const body = sample(),
+    [a, b] = body.items;
+  switch (invalid) {
+    case 'duplicate ID':
+      b.selection.tripId = a.selection.tripId;
+      break;
+    case 'same token':
+      b.selection.selectionToken = a.selection.selectionToken;
+      break;
+    case 'wrong catalogue':
+      b.preview.catalogueVersion = 'A';
+      break;
+    case 'wrong time':
+      b.preview.asOfUtc = '2026-10-28T12:00:00Z';
+      break;
+    case 'different tick':
+      b.preview.asOfUtc = '2026-10-27T12:00:00.0000001Z';
+      break;
+    case 'invisible duplicate':
+      b.preview.option.hotel.name = a.preview.option.hotel.name;
+      b.preview.option.hotel.checkInAt = a.preview.option.hotel.checkInAt.replace('+03:00', '.000+03:00');
+      b.preview.option.flight.inbound.departsAt = a.preview.option.flight.inbound.departsAt.replace(
+        '+03:00',
+        '.000+03:00',
+      );
+      b.preview.option.price.components.reverse();
+      break;
+    case 'wrong package':
+      b.preview.datasetHash = 'f'.repeat(64);
+      break;
+    case 'wrong reason':
+      b.preview.option.selectionReason = 'moreStops';
+      break;
+    case 'empty':
+      body.items = [];
+      break;
+    case 'three':
+      body.items.push(b);
+      break;
+    case 'large preview':
+      b.preview.attribution = 'ж'.repeat(17000);
+      break;
+    case 'large response':
+      a.selection.selectionToken = 'a'.repeat(65000);
+      b.selection.selectionToken = 'b'.repeat(65000);
+      break;
+    case 'different policy':
+      b.preview.policyVersion = 'other';
+      break;
+    case 'same pair':
+      b.preview.option.hotel.id = a.preview.option.hotel.id;
+      break;
+    case 'reasons on success':
+      return expect(() => decode({ ...body, reasons: ['budgetExceeded'] })).toThrow(TripsContractError);
+    case 'missing reasons':
+      body.outcome = 'noMatch';
+      body.items = [];
+      break;
+  }
+  expect(() => decode(body)).toThrow(TripsContractError);
+});

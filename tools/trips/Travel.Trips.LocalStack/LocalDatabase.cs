@@ -105,7 +105,10 @@ public static class LocalDatabase
         CancellationToken ct
     )
     {
-        if (state.E2eProfile != "saved-spb-option" || state.Mode != "saved-spb-option")
+        if (
+            !state.IsComparisonProfile
+            && !(state.E2eProfile == "saved-spb-option" && state.Mode == "saved-spb-option")
+        )
             throw new LocalStackRefusal("Requires the disposable saved profile.");
         await using var connection = await OpenOwnedAsync(state, ct);
         await using var cmd = new NpgsqlCommand(
