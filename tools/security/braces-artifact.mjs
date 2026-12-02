@@ -36,7 +36,7 @@ function freeze(value) {
 
 // Accept only this package's small regular-file npm archive format. Never extract
 // paths or invoke install scripts while checking the pre-install artifact gate.
-export function readPackageArchive(compressed) {
+export function readPackageArchive(compressed, allowedFiles = PATCH_FILES) {
   if (compressed.length > 256 * 1024) throw new Error('Backport archive exceeds size bound');
   const tar = gunzipSync(compressed, { maxOutputLength: 2 * 1024 * 1024 });
   const files = new Map();
@@ -64,7 +64,7 @@ export function readPackageArchive(compressed) {
     if (!path.startsWith('package/') || text(345, 155) || ![0, 48].includes(header[156]) || text(157, 100))
       throw new Error('Unapproved archive entry type/path');
     const name = path.slice(8);
-    if (!PATCH_FILES.includes(name) || files.has(name)) throw new Error('Unexpected or duplicate archive entry');
+    if (!allowedFiles.includes(name) || files.has(name)) throw new Error('Unexpected or duplicate archive entry');
     const size = octal(124, 12);
     if (offset + 512 + size > tar.length) throw new Error('Truncated archive');
     files.set(name, tar.subarray(offset + 512, offset + 512 + size));

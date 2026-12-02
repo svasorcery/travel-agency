@@ -90,6 +90,7 @@
     "ng-packagr": "~21.2.7",
     "nx": "23.2.1",
     "postcss": "^8.5.26",
+    "tar": "file:tools/vendor/tar-stream-compat-8.0.5.tgz",
     "prettier": "~3.6.2",
     "storybook": "10.6.3",
     "tailwindcss": "~4.2",
@@ -133,6 +134,7 @@
     "http-proxy-middleware@^2": "2.0.12",
     "http-proxy-middleware@^3": "3.0.11",
     "terser": "5.51.3",
+    "tar": "$tar",
     "websocket-driver": "0.8.1",
     "ws": "8.23.0",
     "sockjs": {
