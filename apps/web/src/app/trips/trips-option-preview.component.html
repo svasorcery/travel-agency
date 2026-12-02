@@ -39,6 +39,18 @@
           }
           <fieldset class="choices" [disabled]="editor.optionSave.phase() !== null">
             <legend>Выберите поездку</legend>
+            @if (comparison.items.length > 1) {
+              <div class="mobile-comparison-summaries">
+                @for (item of comparison.items; track $index; let i = $index) {
+                  @if (item.preview.option; as option) {
+                    <div>
+                      <h4>{{ names()[i] }}</h4>
+                      <app-trip-option-comparison-summary [option]="option" />
+                    </div>
+                  }
+                }
+              </div>
+            }
             <div class="cards">
               @for (item of comparison.items; track $index; let i = $index) {
                 <section class="choice" [class.chosen]="current.choice === i">

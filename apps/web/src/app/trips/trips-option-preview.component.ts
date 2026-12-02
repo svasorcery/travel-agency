@@ -26,6 +26,7 @@ import {
 import { EMPTY, from, type Subscription, switchMap, TimeoutError } from 'rxjs';
 import { optionLabels, TripOptionCardComponent } from './trip-option-card.component';
 import { comparisonNames, savings } from './trip-option-comparison';
+import { TripOptionComparisonSummaryComponent } from './trip-option-comparison-summary.component';
 import { TripsStateService } from './trips-state.service';
 
 type PreviewState = {
@@ -41,7 +42,7 @@ type PreviewState = {
 @Component({
   selector: 'app-trips-option-preview',
   standalone: true,
-  imports: [TripOptionCardComponent],
+  imports: [TripOptionCardComponent, TripOptionComparisonSummaryComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './trips-option-preview.component.html',
   styleUrl: './trips-option-preview.component.scss',

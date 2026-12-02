@@ -278,6 +278,32 @@ async function requestComparison(s: Scene) {
   return s.http.expectOne(comparisonUrl);
 }
 describe('Trip option in the unsaved creation form', () => {
+  it('puts both compact summaries before the detailed cards and names the first stop time', async () => {
+    const s = await setup();
+    await s.enable(false, true);
+    await s.fill();
+    (await requestComparison(s)).flush(JSON.stringify(comparisonExample()));
+    await s.render();
+
+    const compact = s.root.querySelector('.mobile-comparison-summaries');
+    expect(compact?.nextElementSibling?.classList.contains('cards')).toBe(true);
+    expect(Array.from(compact?.querySelectorAll('h4') ?? [], (heading) => heading.textContent?.trim())).toEqual([
+      'Утренний прилёт, 09:00',
+      'Вечерний прилёт, 20:00',
+    ]);
+
+    const values = (selector: string) =>
+      Array.from(s.root.querySelectorAll(selector), (summary) =>
+        Array.from(summary.querySelectorAll('dd'), (entry) => entry.textContent?.trim().replace(/\s+/g, ' ')),
+      );
+    const expected = [
+      ['30 000 ₽ за всю группу', 'Первая точка в 14:20'],
+      ['24 000 ₽ за всю группу', 'Прогулки в плане нет'],
+    ];
+    expect(values('.mobile-comparison-summaries dl')).toEqual(expected);
+    expect(values('.cards article > h3 + .card-comparison-summary dl')).toEqual(expected);
+  });
+
   it('chooses the labelled evening card explicitly and only submits its original selection', async () => {
     const s = await setup();
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
@@ -354,6 +380,8 @@ describe('Trip option in the unsaved creation form', () => {
     item.preview.option.selectionReason = 'singleDisplayedMatch';
     (await requestComparison(s)).flush(JSON.stringify({ outcome: 'options', reasons: [], items: [item] }));
     await s.render();
+    expect(s.root.querySelector('.mobile-comparison-summaries')).toBeNull();
+    expect(s.root.querySelector('#trip-compared-0 .card-comparison-summary')).not.toBeNull();
     const radio = s.root.querySelector<HTMLInputElement>('input[name="trip-comparison-choice"]')!;
     expect(radio.checked).toBe(false);
     expect(button(s, 'trip-option-save').disabled).toBe(true);
@@ -450,10 +478,20 @@ describe('Trip option in the unsaved creation form', () => {
       (await requestComparison(s)).flush(JSON.stringify(sample));
       await s.render();
       expect(s.root.querySelectorAll('input[name="trip-comparison-choice"]').length).toBe(2);
+      const cardPrice = s.root
+        .querySelector('#trip-compared-0 .card-comparison-summary dd')
+        ?.textContent?.trim()
+        .replace(/\s+/g, ' ');
       if (scenario === 'EUR budget') {
+        expect(cardPrice).toBe('30 000 ₽ за всю группу');
         expect(s.root.querySelector('.difference')?.textContent?.replace(/\s/g, '')).toContain('6000');
         expect(s.root.querySelector('[data-option-budget]')?.textContent).toContain('без пересчёта валют нельзя');
-      } else expect(s.root.querySelector('.difference')).toBeNull();
+      } else {
+        expect(cardPrice).toBe(
+          scenario === 'mixed currency' ? '18 000 ₽ + 12 000 € за всю группу' : 'Полная цена неизвестна',
+        );
+        expect(s.root.querySelector('.difference')).toBeNull();
+      }
     },
   );
   it('keeps only the currently reviewed comparison and explains zero matches', async () => {
