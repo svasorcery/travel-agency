@@ -1,12 +1,142 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { appendFile, cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { basename, join, resolve, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
+import { verifyInstalledTarStream, verifyTarStreamArtifact } from '../security/tar-stream-artifact.mjs';
+
+test('pacote and node-gyp consume ordinary tar archives through the tar 8 stream adapter', async () => {
+  const require = createRequire(import.meta.url);
+  const pacote = require('pacote');
+  const pacoteRequire = createRequire(require.resolve('pacote/package.json'));
+  const nodeGypRequire = createRequire(require.resolve('node-gyp/package.json'));
+  for (const resolveFor of [pacoteRequire, nodeGypRequire]) {
+    assert.equal(resolveFor('tar/package.json').version, '8.0.5');
+  }
+  const packageTar = pacoteRequire('tar');
+  const nodeGypTar = nodeGypRequire('tar');
+  await mkdir(resolve('TestResults'), { recursive: true });
+  const base = await realpath(resolve('TestResults'));
+  const directory = await mkdtemp(join(base, 'tar-compat-'));
+  try {
+    const source = join(directory, 'package');
+    const unpacked = join(directory, 'unpacked');
+    const headers = join(directory, 'headers');
+    const streamedHeaders = join(directory, 'streamed-headers');
+    const archive = join(directory, 'fixture.tgz');
+    await mkdir(source);
+    await mkdir(headers);
+    await mkdir(streamedHeaders);
+    const manifest = { name: 'fictional-tar-package', version: '1.0.0' };
+    await writeFile(join(source, 'package.json'), JSON.stringify(manifest));
+    await writeFile(join(source, 'fixture.h'), '/* fictional header */');
+    await writeFile(join(source, '.gitignore'), 'node_modules\n');
+    await packageTar.c({ file: archive, gzip: true, cwd: directory }, ['package']);
+
+    await pacote.extract(archive, unpacked, { cache: join(directory, 'cache') });
+    assert.equal(await readFile(join(unpacked, 'fixture.h'), 'utf8'), '/* fictional header */');
+    assert.equal(await readFile(join(unpacked, '.npmignore'), 'utf8'), 'node_modules\n');
+
+    const packed = await pacote.tarball(source, {
+      tree: { path: source, package: manifest, isProjectRoot: true, edgesOut: new Map() },
+      cache: join(directory, 'cache'),
+      ignoreScripts: true,
+    });
+    const packedFile = join(directory, 'pacote-packed.tgz');
+    const packedHeaders = join(directory, 'pacote-packed');
+    await writeFile(packedFile, packed);
+    await mkdir(packedHeaders);
+    await nodeGypTar.extract({ file: packedFile, cwd: packedHeaders, strip: 1 });
+    assert.equal(await readFile(join(packedHeaders, 'fixture.h'), 'utf8'), '/* fictional header */');
+
+    await nodeGypTar.extract({
+      file: archive,
+      cwd: headers,
+      strip: 1,
+      filter: (path) => path.endsWith('.h'),
+    });
+    assert.equal(await readFile(join(headers, 'fixture.h'), 'utf8'), '/* fictional header */');
+    await assert.rejects(readFile(join(headers, 'package.json')), { code: 'ENOENT' });
+    await pipeline(
+      createReadStream(archive),
+      nodeGypTar.extract({ cwd: streamedHeaders, strip: 1, filter: (path) => path.endsWith('.h') }),
+    );
+    assert.equal(await readFile(join(streamedHeaders, 'fixture.h'), 'utf8'), '/* fictional header */');
+    await assert.rejects(readFile(join(streamedHeaders, 'package.json')), { code: 'ENOENT' });
+
+    const sink = nodeGypTar.extract({ cwd: streamedHeaders, strip: 1 });
+    const rejected = assert.rejects(once(sink, 'finish'), /fictional archive source failure/);
+    new Readable({
+      read() {
+        this.destroy(new Error('fictional archive source failure'));
+      },
+    }).pipe(sink);
+    await rejected;
+
+    const closedSink = nodeGypTar.extract({ cwd: streamedHeaders, strip: 1 });
+    const incomplete = assert.rejects(
+      once(closedSink, 'finish', { signal: AbortSignal.timeout(2_000) }),
+      /Tar input closed before end/,
+    );
+    try {
+      new Readable({
+        read() {
+          this.destroy();
+        },
+      }).pipe(closedSink);
+      await incomplete;
+    } finally {
+      closedSink.destroy();
+    }
+  } finally {
+    const actual = await realpath(directory);
+    assert.ok(actual.startsWith(base + sep) && basename(actual).startsWith('tar-compat-'));
+    await rm(actual, { recursive: true, force: true });
+  }
+});
+
+test('tar integrity verification rejects installed upstream bundle drift', async () => {
+  await mkdir(resolve('TestResults'), { recursive: true });
+  const base = await realpath(resolve('TestResults'));
+  const directory = await mkdtemp(join(base, 'tar-proof-'));
+  const entry = 'node_modules/tar-upstream/dist/commonjs/server/index.min.js';
+  try {
+    for (const path of [
+      'tools/vendor/tar-stream-compat',
+      'tools/vendor/tar-stream-compat-8.0.5.tgz',
+      'node_modules/tar',
+      'node_modules/tar-upstream/package.json',
+      'node_modules/tar-upstream/dist/commonjs/package.json',
+      'node_modules/pacote/lib/fetcher.js',
+      'node_modules/pacote/lib/dir.js',
+      'node_modules/node-gyp/lib/install.js',
+      entry,
+    ]) {
+      const target = join(directory, path);
+      await mkdir(dirname(target), { recursive: true });
+      await cp(resolve(path), target, { recursive: true });
+    }
+    const proof = await verifyTarStreamArtifact(directory);
+    await verifyInstalledTarStream(proof);
+    const shadow = join(directory, dirname(entry), 'package.json');
+    await writeFile(shadow, '{"type":"module"}');
+    await assert.rejects(verifyInstalledTarStream(proof), /Unexpected upstream tar bundle package scope/);
+    await rm(shadow);
+    await appendFile(join(directory, entry), '\n');
+    await assert.rejects(verifyInstalledTarStream(proof), /Installed upstream tar drift/);
+  } finally {
+    const actual = await realpath(directory);
+    assert.ok(actual.startsWith(base + sep) && basename(actual).startsWith('tar-proof-'));
+    await rm(actual, { recursive: true, force: true });
+  }
+});
 
 test('Angular and webpack-dev-server resolve fixed proxy middleware on their existing major versions', () => {
   const require = createRequire(import.meta.url);

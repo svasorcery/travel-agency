@@ -27,6 +27,12 @@ import {
   verifyMinimatchLock,
   verifyMinimatchManifest,
 } from '../security/minimatch-artifact.mjs';
+import {
+  verifyInstalledTarStream,
+  verifyTarStreamArtifact,
+  verifyTarStreamLock,
+  verifyTarStreamManifest,
+} from '../security/tar-stream-artifact.mjs';
 
 const MINIMATCH = 'https://github.com/advisories/GHSA-g3hv-75wg-m249';
 const MINIMATCH_ESCAPE = 'https://github.com/advisories/GHSA-c859-jr93-m5j4';
@@ -40,7 +46,14 @@ function viaSignature(via) {
     throw new Error('Invalid advisory report schema');
   return `advisory:${via.name}:${via.url}:${via.range}:${via.severity}`;
 }
-export function validateLockProvenance(lock, proof, scope = 'root', deepmergeProof = null, minimatchProof = null) {
+export function validateLockProvenance(
+  lock,
+  proof,
+  scope = 'root',
+  deepmergeProof = null,
+  minimatchProof = null,
+  tarProof = null,
+) {
   if (!object(lock) || lock.lockfileVersion !== 3 || !object(lock.packages))
     throw new Error('Invalid lock provenance schema');
   for (const [name, entry] of Object.entries(lock.packages)) {
@@ -69,6 +82,11 @@ export function validateLockProvenance(lock, proof, scope = 'root', deepmergePro
     if (name === 'node_modules/minimatch' && entry.resolved?.startsWith('file:')) {
       if (scope !== 'root') throw new Error('Backport scope drift');
       verifyMinimatchLock(lock, minimatchProof);
+      continue;
+    }
+    if (name === 'node_modules/tar' && entry.resolved?.startsWith('file:')) {
+      if (scope !== 'root') throw new Error('Tar stream adapter scope drift');
+      verifyTarStreamLock(lock, tarProof);
       continue;
     }
     if (!entry.resolved && entry.inBundle === true) {
@@ -147,10 +165,11 @@ export function validateAuditReport(
   scope = 'root',
   deepmergeProof = null,
   minimatchProof = null,
+  tarProof = null,
 ) {
   requireBracesProof(proof);
   verifyBracesLock(lock, proof, scope);
-  validateLockProvenance(lock, proof, scope, deepmergeProof, minimatchProof);
+  validateLockProvenance(lock, proof, scope, deepmergeProof, minimatchProof, tarProof);
   if (deepmergeProof && scope === 'root') verifyDeepmergeLock(lock, deepmergeProof);
   if (minimatchProof && scope === 'root') verifyMinimatchLock(lock, minimatchProof);
   if (
@@ -318,6 +337,7 @@ async function main() {
   const proof = await verifyBracesArtifact(root);
   const deepmergeProof = await verifyDeepmergeArtifact(root);
   const minimatchProof = await verifyMinimatchArtifact(root);
+  const tarProof = await verifyTarStreamArtifact(root);
   const policy = JSON.parse(await readFile(join(root, 'tools/ci/dependency-remediations.json'), 'utf8'));
   const output = join(root, 'TestResults/dependency-audit');
   await mkdir(output, { recursive: true });
@@ -329,21 +349,24 @@ async function main() {
     try {
       const lock = JSON.parse(await readFile(join(cwd, 'package-lock.json'), 'utf8'));
       verifyBracesLock(lock, proof, name);
-      validateLockProvenance(lock, proof, name, deepmergeProof, minimatchProof);
+      validateLockProvenance(lock, proof, name, deepmergeProof, minimatchProof, tarProof);
       if (name === 'root') {
         verifyDeepmergeLock(lock, deepmergeProof);
         verifyMinimatchLock(lock, minimatchProof);
+        verifyTarStreamLock(lock, tarProof);
       }
       const manifest = JSON.parse(await readFile(join(cwd, 'package.json'), 'utf8'));
       verifyBracesManifest(manifest, proof, name);
       if (name === 'root') {
         verifyDeepmergeManifest(manifest, deepmergeProof);
         verifyMinimatchManifest(manifest, minimatchProof);
+        verifyTarStreamManifest(manifest);
       }
       const installed = artifactsOnly ? null : await verifyInstalledBraces(proof, name, lock);
       const installedDeepmerge =
         name === 'root' && !artifactsOnly ? await verifyInstalledDeepmerge(deepmergeProof, lock) : null;
       if (name === 'root' && !artifactsOnly) await verifyInstalledMinimatch(minimatchProof, lock);
+      if (name === 'root' && !artifactsOnly) await verifyInstalledTarStream(tarProof);
       const report = await audit(cwd, npmCli);
       await writeFile(join(output, `${name}.json`), `${JSON.stringify(report, null, 2)}\n`);
       const result = validateAuditReport(
@@ -354,6 +377,7 @@ async function main() {
         name,
         deepmergeProof,
         minimatchProof,
+        tarProof,
       );
       console.log(
         `${name}: ${artifactsOnly ? 'LOCK/ARTIFACT ONLY; installed runtime NOT verified' : `${installed.copies} braces and ${installedDeepmerge?.copies ?? 0} deepmerge installed copies verified`}; ` +

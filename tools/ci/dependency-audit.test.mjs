@@ -9,11 +9,28 @@ import {
   expectedRegistryMinimatchLock,
   verifyMinimatchArtifact,
 } from '../security/minimatch-artifact.mjs';
+import { verifyTarStreamArtifact, verifyTarStreamLock } from '../security/tar-stream-artifact.mjs';
 import { validateAuditReport, validateLockProvenance } from './dependency-audit.mjs';
 
 const url = 'https://github.com/advisories/GHSA-vfj7-8cjw-p6xm';
 const proof = await verifyBracesArtifact(fileURLToPath(new URL('../..', import.meta.url)));
 const canonical = expectedBracesLock(proof, 'root');
+test('the tar stream adapter lock requires the verified local archive and exact upstream tar', async () => {
+  const root = fileURLToPath(new URL('../..', import.meta.url));
+  const tarProof = await verifyTarStreamArtifact(root);
+  const lock = JSON.parse(readFileSync(new URL('../../package-lock.json', import.meta.url)));
+  verifyTarStreamLock(lock, tarProof);
+  assert.throws(() => verifyTarStreamLock(lock, {}), /proof required/);
+
+  const altered = structuredClone(lock);
+  altered.packages['node_modules/tar-upstream'].version = '8.0.2';
+  assert.throws(() => verifyTarStreamLock(altered, tarProof), /lock drift/);
+
+  const shadow = structuredClone(lock);
+  shadow.packages['node_modules/pacote/node_modules/tar'] = shadow.packages['node_modules/tar'];
+  assert.throws(() => verifyTarStreamLock(shadow, tarProof), /lock drift/);
+});
+
 const leaf = { name: 'braces', url, severity: 'high', range: '<=3.0.3' };
 function fixture() {
   const report = {

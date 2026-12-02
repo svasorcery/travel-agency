@@ -1,0 +1,16 @@
+{
+  "name": "tar",
+  "version": "8.0.5",
+  "private": true,
+  "description": "Node stream compatibility for the repository's tar consumers",
+  "main": "./index.cjs",
+  "files": [
+    "index.cjs"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "tar-upstream": "npm:tar@8.0.5"
+  }
+}
