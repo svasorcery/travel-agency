@@ -31,6 +31,9 @@ dt {
 dd {
   margin: 0;
 }
+.card-comparison-summary {
+  display: var(--trip-comparison-card-summary-display, block);
+}
 .option-day {
   border-inline-start: 2px solid oklch(0.72 0.025 165);
   padding-inline-start: 1rem;

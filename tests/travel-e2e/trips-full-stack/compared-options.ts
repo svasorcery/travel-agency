@@ -140,6 +140,22 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   await rendered(page.getByRole('article', { name: morning, exact: true }), early.preview);
   await rendered(page.getByRole('article', { name: evening, exact: true }), late.preview);
   await expect(page.getByText(/6\s?000\s*₽/)).toBeVisible();
+  const compactSummaries = page.locator('.mobile-comparison-summaries');
+  const cardSummaries = page.locator('.cards .card-comparison-summary');
+  await expect(compactSummaries).toBeVisible();
+  await expect(compactSummaries.getByRole('heading')).toHaveText([morning, evening]);
+  await expect(compactSummaries.locator('dl')).toContainText([
+    /30\s000\s₽.*Первая точка в 14:20/s,
+    /24\s000\s₽.*Прогулки в плане нет/s,
+  ]);
+  expect(
+    await compactSummaries.evaluate(
+      (element) =>
+        element.getBoundingClientRect().bottom <= (element.nextElementSibling?.getBoundingClientRect().top ?? -1),
+    ),
+  ).toBe(true);
+  await expect(cardSummaries.first()).toBeHidden();
+  await expect(cardSummaries.last()).toBeHidden();
   mark('compare-keyboard-save');
   const earlyControl = page.getByRole('radio', { name: morning, exact: true });
   const lateControl = page.getByRole('radio', { name: evening, exact: true });
@@ -164,6 +180,11 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(
     true,
   );
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await expect(compactSummaries).toBeHidden();
+  await expect(cardSummaries.first()).toBeVisible();
+  await expect(cardSummaries.last()).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
   const saveButton = page.getByRole('button', { name: 'Сохранить поездку', exact: true });
   await expect(saveButton).toHaveCount(1);
   await expect(saveButton).toBeDisabled();

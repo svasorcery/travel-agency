@@ -25,10 +25,17 @@ button:disabled {
 .status:empty {
   margin: 0;
 }
-.choices { border: 0; padding: 0; margin: 1rem 0; min-width: 0; }
+.choices { border: 0; padding: 0; margin: 1rem 0; min-width: 0; container: trip-comparison / inline-size; }
 .choices legend, .difference { font-weight: 600; }
+.mobile-comparison-summaries { display: none; }
+.mobile-comparison-summaries h4 { margin: 0; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 22rem),1fr)); gap: 1rem; }
 .choice { min-width: 0; border: 1px solid oklch(0.79 0.02 165); padding: 0.8rem; border-radius: 6px; }
 .choice.chosen { outline: 2px solid oklch(0.5 0.07 175); }
 .choice label { display: flex; align-items: center; gap: .5rem; min-height: 44px; cursor: pointer; }
 #trip-option-compare { margin-inline-start: .5rem; }
+/* Two 22rem cards and the 1rem gap fit at 45rem. */
+@container trip-comparison (width < 45rem) {
+  .mobile-comparison-summaries { display: block; margin-block: .75rem; }
+  .mobile-comparison-summaries + .cards { --trip-comparison-card-summary-display: none; }
+}

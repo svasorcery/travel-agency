@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import type { TripBrief, TripOptionPreview } from '@travel/api-client';
 import { displayAmount, optionCosts } from './trip-option-comparison';
+import { TripOptionComparisonSummaryComponent } from './trip-option-comparison-summary.component';
 
 export const optionLabels = {
   singleDisplayedMatch: 'По этим условиям показываем один вариант.',
@@ -37,6 +38,7 @@ export const optionLabels = {
 @Component({
   selector: 'app-trip-option-card',
   standalone: true,
+  imports: [TripOptionComparisonSummaryComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './trip-option-card.component.html',
   styleUrl: './trip-option-card.component.scss',

@@ -5,6 +5,9 @@
   >
     @if (result.option; as option) {
       <h3 [id]="headingId()">{{ heading() }}</h3>
+      @if (comparisonId()) {
+        <app-trip-option-comparison-summary class="card-comparison-summary" [option]="option" />
+      }
       <p>{{ labels[option.selectionReason] }}</p>
       @if (option.coveredInterests.length) {
         <p>
