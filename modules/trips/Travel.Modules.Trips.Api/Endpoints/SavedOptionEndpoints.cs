@@ -9,7 +9,11 @@ using Wolverine.Http;
 
 namespace Travel.Modules.Trips.Api.Endpoints;
 
-public sealed record SaveSelectionRequest(string SelectionToken, string? Title = null)
+public sealed record SaveSelectionRequest(
+    string SelectionToken,
+    string? Title = null,
+    SavedOptionExpenseEstimates? ExpenseEstimates = null
+)
 {
     public override string ToString() => nameof(SaveSelectionRequest);
 }
@@ -36,6 +40,7 @@ public sealed class SavedOptionEndpoints
             owner.Value,
             body.SelectionToken,
             body.Title,
+            body.ExpenseEstimates,
             feature.CanCreate,
             ct
         );

@@ -122,7 +122,7 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
             {
                 Required = true,
                 Description = save
-                    ? "Owner-bound selection and optional title; maximum 128 KiB."
+                    ? "Owner-bound selection, optional title and optional whole-trip meal and transfer estimates; maximum 128 KiB."
                     : "Current unsaved structured brief; maximum 4096 UTF-8 bytes.",
                 Content = new Dictionary<string, OpenApiMediaType>
                 {

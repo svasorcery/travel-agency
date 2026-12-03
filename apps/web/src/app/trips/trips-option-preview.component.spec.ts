@@ -381,7 +381,7 @@ describe('Trip option in the unsaved creation form', () => {
     expect(calculator.querySelector('[data-expense-difference]')).toBeNull();
   });
 
-  it('chooses the labelled evening card explicitly and only submits its original selection', async () => {
+  it('saves and replays the original evening selection with only its normalized expense estimates', async () => {
     const s = await setup();
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     await s.enable(false, true);
@@ -392,9 +392,14 @@ describe('Trip option in the unsaved creation form', () => {
       evening = sample.items[1].selection;
     req.flush(JSON.stringify(sample));
     await s.render();
-    const meals = s.root.querySelectorAll<HTMLInputElement>('[data-expense="meals"]')[1];
-    meals.value = '4500';
+    const [earlyMeals, meals] = s.root.querySelectorAll<HTMLInputElement>('[data-expense="meals"]');
+    const transfers = s.root.querySelectorAll<HTMLInputElement>('[data-expense="transfers"]')[1];
+    earlyMeals.value = '5000';
+    earlyMeals.dispatchEvent(new Event('input', { bubbles: true }));
+    meals.value = '4 500,2';
     meals.dispatchEvent(new Event('input', { bubbles: true }));
+    transfers.value = '-1';
+    transfers.dispatchEvent(new Event('input', { bubbles: true }));
     await s.render();
     const radios = Array.from(s.root.querySelectorAll<HTMLInputElement>('input[name="trip-comparison-choice"]'));
     expect(
@@ -411,13 +416,21 @@ describe('Trip option in the unsaved creation form', () => {
     await s.render();
     expect(radios[1].checked).toBe(true);
     expect(radios[0].checked).toBe(false);
-    expect(meals.value).toBe('4500');
+    expect(meals.value).toBe('4 500,2');
+    expect(button(s, 'trip-option-save').disabled).toBe(true);
+    transfers.value = '0';
+    transfers.dispatchEvent(new Event('input', { bubbles: true }));
+    await s.render();
+    expect(button(s, 'trip-option-save').disabled).toBe(false);
     expect(s.root.textContent?.replace(/[\s\u00a0\u202f]/g, '')).toContain('6000');
     s.http.expectNone(createUrl);
     s.root.querySelector<HTMLButtonElement>('#trip-option-save')!.click();
     await s.render();
     const write = s.http.expectOne(createUrl);
-    expect(write.request.body).toEqual({ selectionToken: evening.selectionToken });
+    expect(write.request.body).toEqual({
+      selectionToken: evening.selectionToken,
+      expenseEstimates: { meals: '4500.20', transfers: '0.00' },
+    });
     write.error(new ProgressEvent('error'));
     await s.render();
     s.root.querySelector<HTMLButtonElement>('#trip-option-retry')!.click();

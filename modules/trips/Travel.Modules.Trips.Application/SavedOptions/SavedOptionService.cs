@@ -15,6 +15,7 @@ public sealed class SavedOptionService(
         OwnerIdentity owner,
         string token,
         string? title,
+        SavedOptionExpenseEstimates? expenseEstimates,
         Func<TripOptionPreview, bool> admissible,
         CancellationToken ct
     )
@@ -30,12 +31,20 @@ public sealed class SavedOptionService(
         {
             if (!admissible(selected.Preview))
                 return TripErrors.SelectionUnavailable;
+            var expenseBlocks = InitialExpenseBlocks(
+                selected.Preview,
+                selected.Brief.Currency,
+                expenseEstimates
+            );
+            if (expenseBlocks.IsError)
+                return expenseBlocks.Errors;
             var name = string.IsNullOrWhiteSpace(title) ? DefaultTitle(selected.Brief) : title;
             var row = await plans.PrepareNewAsync(
                 selected.TripId,
                 owner,
                 name,
                 selected.Brief,
+                expenseBlocks.Value,
                 cancellation
             );
             if (row.IsError)
@@ -47,6 +56,33 @@ public sealed class SavedOptionService(
             );
             return history.IsError ? history.Errors : new NewSavedOption(row.Value, history.Value);
         }
+    }
+
+    private static ErrorOr<TripBlockInput[]> InitialExpenseBlocks(
+        TripOptionPreview preview,
+        string currency,
+        SavedOptionExpenseEstimates? estimates
+    )
+    {
+        if (estimates is null)
+            return Array.Empty<TripBlockInput>();
+        var unpriced = preview.Option?.Price.UnpricedExpenses ?? [];
+        var blocks = new List<TripBlockInput>(2);
+        foreach (
+            var (category, title, amount) in new[]
+            {
+                ("meals", "Питание за всю поездку", estimates.Meals),
+                ("transfers", "Трансфер за всю поездку", estimates.Transfers),
+            }
+        )
+        {
+            if (amount is null)
+                continue;
+            if (!unpriced.Contains(category, StringComparer.Ordinal))
+                return TripErrors.InvalidInput;
+            blocks.Add(new(Guid.NewGuid(), title, Estimate: new(amount, currency)));
+        }
+        return blocks.ToArray();
     }
 
     public async Task<ErrorOr<SavedOptionDetail>> ReadAsync(

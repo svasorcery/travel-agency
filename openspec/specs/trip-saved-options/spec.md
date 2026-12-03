@@ -100,7 +100,7 @@ The additive saved-option schema SHALL be installed and verified before a new Ho
 
 ### Requirement: Save the explicitly selected comparison card
 
-Each savable card SHALL carry its own owner-bound selection and future plan ID. Choosing a card SHALL be local. A separate save SHALL send only its original selection and optional title. The resulting private plan SHALL contain only that card's historical facts. The comparison and switching choices before saving SHALL create zero plans, historical snapshots or receipts.
+Each savable card SHALL carry its own owner-bound selection and future plan ID. Choosing a card SHALL be local. A separate save SHALL send its original selection, optional title and any entered estimates for that card. The resulting private plan SHALL contain only that card's historical facts. The comparison and switching choices before saving SHALL create zero plans, historical snapshots or receipts.
 
 #### Scenario: Change selection and save the evening arrival
 
@@ -136,3 +136,14 @@ The system SHALL preserve the exact dated offer, v2 package identity, programme 
 
 - **WHEN** the owner selects and saves one of the December trips and reopens it after Host, Keycloak and PostgreSQL restart with comparison disabled
 - **THEN** the system returns the original saved option and a foreign owner cannot read it
+
+### Requirement: Keep the selected option's editable expense estimates
+
+The optional expense estimates SHALL accept only entered meal and transfer amounts for categories marked unpriced in the protected selection. The server SHALL use the selected brief's currency and ordinary planning-money validation. The first save SHALL store each supplied amount, including zero, as one editable whole-trip expense block on the first plan day in revision 1. The original offer facts SHALL remain in the protected historical snapshot. Empty estimates SHALL remain absent. A replay SHALL leave the committed entries and revision intact.
+
+#### Scenario: Edit the budget after a cold reopen
+
+- **WHEN** the owner saves the evening option with meal and transfer estimates, stops Host, Keycloak and PostgreSQL, restarts them with the same storage and keys, and opens the saved plan
+- **THEN** both expense amounts appear in the existing editable plan and its user estimate subtotal.
+- **WHEN** the owner edits and saves both amounts, then opens the plan again
+- **THEN** the ordinary revision-checked update preserves the changed amounts and subtotal and the historical offer still matches the originally selected card.

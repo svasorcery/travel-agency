@@ -42,10 +42,11 @@ public sealed class TripPlanService(
         OwnerIdentity owner,
         string title,
         TripBriefInput brief,
+        IReadOnlyList<TripBlockInput> firstDayBlocks,
         CancellationToken ct
     )
     {
-        var plan = TripPlan.Create(id, owner, title, brief, WriteNow());
+        var plan = TripPlan.Create(id, owner, title, brief, WriteNow(), firstDayBlocks);
         return plan.IsError ? plan.Errors : await PrepareAsync(plan.Value, ct);
     }
 

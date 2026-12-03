@@ -159,8 +159,19 @@ internal static class TripOptionRoutes
                         || p.Value.ValueKind == JsonValueKind.String
                     )
                 )
+                || (p.NameEquals("expenseEstimates") && ValidExpenseEstimates(p.Value))
             );
     }
+
+    private static bool ValidExpenseEstimates(JsonElement value) =>
+        value.ValueKind == JsonValueKind.Object
+        && value
+            .EnumerateObject()
+            .All(p =>
+                (p.NameEquals("meals") || p.NameEquals("transfers"))
+                && p.Value.ValueKind == JsonValueKind.String
+                && p.Value.GetString() is { Length: > 0 and <= 12 }
+            );
 
     private static Task Invalid(HttpContext context) =>
         TripsProblems.Problem("Trips.InvalidInput", 400).ExecuteAsync(context);

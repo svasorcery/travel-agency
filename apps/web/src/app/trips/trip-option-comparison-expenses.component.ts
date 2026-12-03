@@ -14,7 +14,7 @@ import {
     @if (hasFields()) {
       <details data-comparison-expenses>
         <summary>Учесть питание и трансфер</summary>
-        <p>Оценки на всю группу за поездку. Если расхода нет, введите 0. Оценки действуют в этом сравнении.</p>
+        <p>Оценки на всю группу за поездку. Если расхода нет, введите 0. Оценки выбранного варианта попадут в бюджет поездки.</p>
         <div class="expense-options">
           @for (row of rows(); track $index; let i = $index) {
             <fieldset data-expense-option>
@@ -33,7 +33,7 @@ import {
                       [value]="field.value"
                       [attr.aria-invalid]="field.invalid ? 'true' : null"
                       [attr.aria-describedby]="field.invalid ? 'trip-expense-error-' + i + '-' + field.kind : null"
-                      (input)="edit(i, field.kind, estimate.value)"
+                      (input)="estimateChange.emit({ index: i, kind: field.kind, value: estimate.value })"
                       (keydown.enter)="$event.preventDefault()"
                     />
                   </label>
@@ -143,7 +143,7 @@ export class TripOptionComparisonExpensesComponent {
   readonly options = input.required<NonNullable<TripOptionPreview['option']>[]>();
   readonly names = input.required<string[]>();
   readonly estimates = input.required<TripExpenseEstimates[]>();
-  readonly estimatesChange = output<TripExpenseEstimates[]>();
+  readonly estimateChange = output<{ index: number; kind: keyof TripExpenseEstimates; value: string }>();
   readonly rows = computed(() =>
     this.options().map((option, i) => optionExpenseEstimate(option, this.estimates()[i] ?? {})),
   );
@@ -152,11 +152,4 @@ export class TripOptionComparisonExpensesComponent {
     this.rows().some((row) => row.hasEstimate) ? estimatedDifference(this.rows()) : null,
   );
   readonly amount = displayAmount;
-
-  edit(index: number, kind: keyof TripExpenseEstimates, value: string): void {
-    const estimates = this.estimates();
-    this.estimatesChange.emit(
-      this.options().map((_, i) => (i === index ? { ...estimates[i], [kind]: value } : (estimates[i] ?? {}))),
-    );
-  }
 }

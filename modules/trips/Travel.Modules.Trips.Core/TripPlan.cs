@@ -134,7 +134,8 @@ public sealed class TripPlan
         OwnerIdentity owner,
         string title,
         TripBriefInput brief,
-        DateTimeOffset now
+        DateTimeOffset now,
+        IReadOnlyList<TripBlockInput>? firstDayBlocks = null
     )
     {
         var parsed = TripBrief.Create(brief);
@@ -144,7 +145,7 @@ public sealed class TripPlan
             .Range(0, parsed.Value.EndDate.DayNumber - parsed.Value.StartDate.DayNumber + 1)
             .Select(offset => new TripDayInput(
                 parsed.Value.StartDate.AddDays(offset),
-                Array.Empty<TripBlockInput>()
+                offset == 0 ? firstDayBlocks ?? [] : []
             ))
             .ToArray();
         var restored = Restore(

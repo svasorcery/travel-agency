@@ -1,4 +1,11 @@
-import { type TripCurrency, type TripOptionPreview, tripDecimal, tripMinor, tripMoney } from '@travel/api-client';
+import {
+  type TripCurrency,
+  type TripOptionPreview,
+  type TripSavedExpenseEstimates,
+  tripDecimal,
+  tripMinor,
+  tripMoney,
+} from '@travel/api-client';
 
 type Option = NonNullable<TripOptionPreview['option']>;
 type Expense = Option['price']['unpricedExpenses'][number];
@@ -66,6 +73,21 @@ function estimateMinor(value: string): bigint | null {
   } catch {
     return null;
   }
+}
+
+export function selectedExpenseEstimates(
+  option: Option,
+  estimates: TripExpenseEstimates,
+): TripSavedExpenseEstimates | null {
+  const amounts: TripExpenseEstimates = {};
+  for (const kind of option.price.unpricedExpenses) {
+    const value = estimates[kind]?.trim();
+    if (!value) continue;
+    const minor = estimateMinor(value);
+    if (minor === null) return null;
+    amounts[kind] = tripDecimal(minor);
+  }
+  return amounts;
 }
 
 export function optionExpenseEstimate(option: Option, estimates: TripExpenseEstimates) {

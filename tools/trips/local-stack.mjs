@@ -1796,7 +1796,8 @@ export async function requireCompletedBrowserProfile(state, { manualStaysRollbac
           receipt.mapVersion !== '2' ||
           json(receipt.travelDates) !== json(['2026-12-15', '2026-12-17']) ||
           json(receipt.subtotals) !== json(['32532.00', '33732.00']) ||
-          receipt.chosenArrival !== '21:35')) ||
+          receipt.chosenArrival !== '21:35' ||
+          receipt.expensesRestoredAndEdited !== true)) ||
       !Array.isArray(phases) ||
       phases.length !== 7 ||
       !phases.every(verifiedBoundary)
