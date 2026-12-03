@@ -10,9 +10,20 @@ import {
   type Response,
   test,
 } from '@playwright/test';
-import type { ReplaceTrip, TripInterest, TripItineraryComputed, TripPlan } from '@travel/api-client';
+import type {
+  ReplaceTrip,
+  TripFlightLinks,
+  TripInterest,
+  TripItineraryComputed,
+  TripPlan,
+  TripWorkspacePlan,
+} from '@travel/api-client';
 import { decodeTripItineraryCandidateV2 } from '@travel/api-client/trips-itinerary-decoder';
-import { observeCandidateResponse } from './candidate-response';
+import {
+  observeCandidateResponse,
+  observeFlightLinksUpdateResponse,
+  observeTripWorkspaceUpdateResponse,
+} from './candidate-response';
 import { verifyComparedOptions } from './compared-options';
 import { verifyOptionCard } from './option-preview';
 import { observeResponse } from './response-observation';
@@ -497,13 +508,13 @@ async function verifyFlightLinks(browser: Browser, annotate: (stage: Stage) => v
     await stay.getByRole('button', { name: 'Применить проживание' }).click();
     await expect(stay).toContainText('2 ночи');
     expect(a.writeMethods).toEqual(['POST', 'PUT', 'PATCH']);
-    const savedStay = await observeResponse(apiResponse(a.page, 'PUT', path + '/workspace-v2'), () =>
+    const savedStay = await observeTripWorkspaceUpdateResponse<TripWorkspacePlan>(a.page, id, () =>
       a.page.getByRole('button', { name: 'Сохранить', exact: true }).click(),
     );
-    expect(savedStay.status()).toBe(200);
-    const stayRevision = savedStay.headers()['etag'];
+    expect(savedStay.response.status()).toBe(200);
+    const stayRevision = savedStay.response.headers()['etag'];
     expect(stayRevision).toBe('"3"');
-    expect((await savedStay.json()).manualStay).toEqual(manualStay);
+    expect(savedStay.body.manualStay).toEqual(manualStay);
     await checkFlightCalendar(a.page, orderPath);
     mark('owner-login');
     const b = await open(1);
@@ -646,13 +657,13 @@ async function verifyFlightLinks(browser: Browser, annotate: (stage: Stage) => v
     expect(refreshed).toEqual(changed);
     expect(resumed.writeMethods).toEqual([]);
     mark('unlink-flight-order');
-    const unlink = await observeResponse(apiResponse(resumed.page, 'PATCH', '/api/trips/' + id + '/flight-links'), () =>
+    const unlink = await observeFlightLinksUpdateResponse<TripFlightLinks>(resumed.page, id, () =>
       card.getByRole('button', { name: 'Убрать из поездки' }).click(),
     );
-    expect(unlink.status()).toBe(200);
-    expect(unlink.headers()['etag']).toBe('"fl-2"');
-    expect(unlink.request().postDataJSON()).toEqual({ op: 'remove', orderId: orderPath.split('/').at(-1) });
-    expect((await unlink.json()).links).toEqual([]);
+    expect(unlink.response.status()).toBe(200);
+    expect(unlink.response.headers()['etag']).toBe('"fl-2"');
+    expect(unlink.response.request().postDataJSON()).toEqual({ op: 'remove', orderId: orderPath.split('/').at(-1) });
+    expect(unlink.body.links).toEqual([]);
     await expect(card).toHaveCount(0);
     await expect(resumed.page.locator('.calendar').getByRole('article')).toHaveCount(0);
     await expect(stayRegion(resumed.page)).toContainText('2 ночи');

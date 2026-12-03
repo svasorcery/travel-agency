@@ -1,6 +1,17 @@
 import type { Page, Request, Response } from '@playwright/test';
 
-const maximumBytes = 128 * 1024;
+const tripPath = (operation: string) =>
+  new RegExp(`^/api/trips/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/${operation}$`, 'i');
+
+const scopes = {
+  candidate: { method: 'POST', path: tripPath('itinerary-candidate') },
+  preview: { method: 'POST', path: /^\/api\/trips\/option-preview$/ },
+  comparison: { method: 'POST', path: /^\/api\/trips\/option-comparison$/ },
+  rules: { method: 'POST', path: /^\/api\/trips\/rule-based-brief\/candidate$/ },
+  'saved-option': { method: 'GET', path: tripPath('saved-option') },
+  'workspace-update': { method: 'PUT', path: tripPath('workspace-v2') },
+  'flight-links-update': { method: 'PATCH', path: tripPath('flight-links') },
+} as const;
 
 /** Read the single original response before Chromium can release its inspector resource. */
 export async function observeCandidateResponse<T>(
@@ -49,6 +60,28 @@ export function observeSavedOptionResponse<T>(page: Page, tripId: string, action
   );
 }
 
+export function observeTripWorkspaceUpdateResponse<T>(page: Page, tripId: string, action: () => Promise<unknown>) {
+  return observeOriginal<T>(
+    page,
+    new URL(`/api/trips/${tripId}/workspace-v2`, page.url()).href,
+    action,
+    30_000,
+    undefined,
+    'workspace-update',
+  );
+}
+
+export function observeFlightLinksUpdateResponse<T>(page: Page, tripId: string, action: () => Promise<unknown>) {
+  return observeOriginal<T>(
+    page,
+    new URL(`/api/trips/${tripId}/flight-links`, page.url()).href,
+    action,
+    30_000,
+    undefined,
+    'flight-links-update',
+  );
+}
+
 /** Capture only the first-party rules response. Raw private input stays in the tab. */
 export function observeRulesResponse<T>(page: Page, action: () => Promise<unknown>) {
   return observeOriginal<T>(
@@ -67,10 +100,11 @@ async function observeOriginal<T>(
   action: () => Promise<unknown>,
   timeoutMs: number,
   decode: ((bytes: Uint8Array) => T) | undefined,
-  route: 'candidate' | 'preview' | 'comparison' | 'rules' | 'saved-option',
+  route: keyof typeof scopes,
 ): Promise<{ response: Response; body: T }> {
   const target = new URL(url);
-  const method = route === 'saved-option' ? 'GET' : 'POST';
+  const { method, path } = scopes[route];
+  const maximumBytes = route === 'flight-links-update' ? 16 * 1024 : 128 * 1024;
   if (
     target.protocol !== 'http:' ||
     target.hostname !== '127.0.0.1' ||
@@ -78,17 +112,7 @@ async function observeOriginal<T>(
     target.password ||
     target.search ||
     target.hash ||
-    (route === 'preview'
-      ? target.pathname !== '/api/trips/option-preview'
-      : route === 'comparison'
-        ? target.pathname !== '/api/trips/option-comparison'
-        : route === 'rules'
-          ? target.pathname !== '/api/trips/rule-based-brief/candidate'
-          : route === 'saved-option'
-            ? !/^\/api\/trips\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/saved-option$/i.test(target.pathname)
-            : !/^\/api\/trips\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/itinerary-candidate$/i.test(
-                target.pathname,
-              )) ||
+    !path.test(target.pathname) ||
     !Number.isFinite(timeoutMs) ||
     timeoutMs <= 0 ||
     timeoutMs > 30_000

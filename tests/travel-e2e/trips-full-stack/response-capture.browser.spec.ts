@@ -3,23 +3,34 @@ import type { AddressInfo } from 'node:net';
 import { expect, type Page, test } from '@playwright/test';
 import {
   observeCandidateResponse,
+  observeFlightLinksUpdateResponse,
   observeOptionComparisonResponse,
   observeOptionPreviewResponse,
   observeSavedOptionResponse,
+  observeTripWorkspaceUpdateResponse,
 } from './candidate-response';
 
 const tripId = '11111111-1111-4111-8111-111111111111';
 const candidatePath = `/api/trips/${tripId}/itinerary-candidate`;
 
-for (const method of ['POST', 'GET'] as const) {
+for (const [method, targetPath] of [
+  ['POST', candidatePath],
+  ['GET', `/api/trips/${tripId}/saved-option`],
+  ['PUT', `/api/trips/${tripId}/workspace-v2`],
+  ['PATCH', `/api/trips/${tripId}/flight-links`],
+] as const) {
   test(`retains the original ${method} body when the renderer releases its inspector resource`, async ({ page }) => {
-    const candidate = { marker: 'FICTIONAL', nonce: 1, data: 'x'.repeat(50_000) };
-    const targetPath = method === 'POST' ? candidatePath : `/api/trips/${tripId}/saved-option`;
+    const dataLength = method === 'PATCH' ? 12_000 : 50_000;
+    const candidate = { marker: 'FICTIONAL', nonce: 1, data: 'x'.repeat(dataLength) };
     const requests: string[] = [];
     const server = createServer((request, response) => {
       if (request.url === targetPath) {
         requests.push(request.method ?? '');
-        response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        response.writeHead(200, {
+          'content-type': 'application/json',
+          'cache-control': 'no-store',
+          etag: '"fictional-response"',
+        });
         response.end(JSON.stringify(candidate));
         return;
       }
@@ -27,9 +38,9 @@ for (const method of ['POST', 'GET'] as const) {
       response.end(`<button id="go">Generate</button><script>
       go.onclick = async () => {
         const value = await (await fetch('${targetPath}', {
-          method: '${method}'${method === 'POST' ? ", body: '{}'" : ''}
+          method: '${method}'${method !== 'GET' ? ", body: '{}'" : ''}
         })).json();
-        if (value.marker === 'FICTIONAL' && value.nonce === 1 && value.data.length === 50000)
+        if (value.marker === 'FICTIONAL' && value.nonce === 1 && value.data.length === ${dataLength})
           location.href = 'about:blank#original-consumed';
       };
     </script>`);
@@ -43,13 +54,17 @@ for (const method of ['POST', 'GET'] as const) {
         if (response.url() === origin + targetPath) Atomics.wait(delayedObserver, 0, 0, 100);
       });
       const action = () => page.locator('#go').click();
-      const observed =
-        method === 'POST'
-          ? await observeCandidateResponse(page, origin + targetPath, action)
-          : await observeSavedOptionResponse(page, tripId, action);
+      const read = {
+        POST: () => observeCandidateResponse(page, origin + targetPath, action),
+        GET: () => observeSavedOptionResponse(page, tripId, action),
+        PUT: () => observeTripWorkspaceUpdateResponse(page, tripId, action),
+        PATCH: () => observeFlightLinksUpdateResponse(page, tripId, action),
+      };
+      const observed = await read[method]();
       await expect(page).toHaveURL('about:blank#original-consumed');
       expect(observed.body).toEqual(candidate);
       expect(observed.response.status()).toBe(200);
+      expect(observed.response.headers()['etag']).toBe('"fictional-response"');
       expect(requests).toEqual([method]);
     } finally {
       server.closeAllConnections();
