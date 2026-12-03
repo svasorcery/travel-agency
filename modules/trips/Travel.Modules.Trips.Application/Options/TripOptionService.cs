@@ -5,7 +5,7 @@ using Travel.Modules.Trips.Core.Options;
 
 namespace Travel.Modules.Trips.Application.Options;
 
-/// <summary>The snapshot instant belongs only to the fictional catalogue and walking evidence.</summary>
+/// <summary>The snapshot instant belongs only to the offer catalogue and walking evidence.</summary>
 public sealed class TripOptionScenario(string catalogueVersion, DateTimeOffset asOfUtc)
     : TimeProvider
 {
@@ -19,6 +19,16 @@ public sealed class TripOptionScenario(string catalogueVersion, DateTimeOffset a
         TimeSpan.Zero
     );
     public string CatalogueVersion { get; } = catalogueVersion;
+    public bool IsDecemberTesting => CatalogueVersion == DecemberTestingCatalogue.Version;
+    public string ComparisonVersion =>
+        IsDecemberTesting
+            ? DecemberTestingCatalogue.Version
+            : FictionalOptionCatalogue.ComparisonVersion;
+    public DateOnly ExampleStart =>
+        IsDecemberTesting ? DecemberTestingCatalogue.StartDate : new(2026, 10, 28);
+    public DateOnly ExampleEnd =>
+        IsDecemberTesting ? DecemberTestingCatalogue.EndDate : new(2026, 10, 30);
+    public string DataMode => IsDecemberTesting ? "captured" : "fictional";
 
     public override DateTimeOffset GetUtcNow() => asOfUtc;
 }
@@ -52,9 +62,7 @@ public sealed class TripOptionService(
             return TripErrors.InvalidInput;
         ct.ThrowIfCancellationRequested();
         var asOf = scenario.GetUtcNow();
-        var version = comparing
-            ? FictionalOptionCatalogue.ComparisonVersion
-            : scenario.CatalogueVersion;
+        var version = comparing ? scenario.ComparisonVersion : scenario.CatalogueVersion;
         if (OptionPlanner.Unsupported(brief.Value, asOf, version) is { } outside)
             return new RankedTripOptions(outside);
         if (!admission.TryEnter())
@@ -85,8 +93,10 @@ public sealed class TripOptionService(
                     brief.Value,
                     facts.Value,
                     asOf,
-                    FictionalOptionCatalogue.For(version, brief.Value.Adults),
-                    comparing,
+                    scenario.IsDecemberTesting
+                        ? DecemberTestingCatalogue.For(brief.Value.Adults)
+                        : FictionalOptionCatalogue.For(version, brief.Value.Adults),
+                    comparing || scenario.IsDecemberTesting,
                     token
                 );
                 token.ThrowIfCancellationRequested();

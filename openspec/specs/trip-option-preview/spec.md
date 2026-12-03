@@ -28,7 +28,7 @@ The system SHALL offer an explicit private preview from the current unsaved crea
 
 ### Requirement: One compatible round trip and hotel stay
 
-The system SHALL select at most one intact fictional round-trip offer and one fictional whole-stay offer. A pair SHALL match cities, local dates, party, occupancy, all nights, and modelled arrival/check-in and departure/check-out constraints. A returned option SHALL include both flight legs, hotel, stay dates, nights, calendar days and a reason for the selection. Its offers SHALL be labelled fictional.
+For a single preview, the system SHALL select at most one intact round-trip offer and one whole-stay offer. A pair SHALL match cities, local dates, party, occupancy, all nights, and modelled arrival/check-in and departure/check-out constraints. A returned option SHALL include both flight legs, hotel, stay dates, nights, calendar days and a reason for the selection. The October profile SHALL label its offers fictional. The December profile SHALL label its quotes as dated observations.
 
 #### Scenario: Two nights for two adults
 - **WHEN** one room covers two adults on the nights of the 28th and 29th and another offer covers only the first night
@@ -245,3 +245,17 @@ Each card SHALL show both flight legs, arrival and check-in times, walks by date
 - **THEN** the traveler can still compare all returned facts. Only a card with a current selection can enable the save action.
 - **WHEN** comparison finishes within its shared two-second computation budget but the optional save-readiness check times out after one additional second
 - **THEN** both cards are readable with no actionable selections. Exhausting the computation budget itself yields a timeout instead of a partial comparison.
+
+### Requirement: Compare the dated December offers in Testing
+
+The system SHALL offer a separate, explicitly enabled Testing profile for comparing the observed Moscow–Saint Petersburg round trips and one stay for two adults on 15–17 December 2026. The profile SHALL bind the observed offers and the exact validated Petersburg v2 package. It SHALL identify prices as a dated observation and keep meals and transfers unpriced.
+
+#### Scenario: Compare morning and evening arrivals
+
+- **WHEN** an authenticated owner compares the matching brief in the December profile
+- **THEN** the system returns the morning trip at 32,532 RUB and the evening trip at 33,732 RUB, with a first stop at 14:20 on arrival day for the morning trip and no arrival-day walking window for the evening trip
+
+#### Scenario: Identify a separate test profile
+
+- **WHEN** the October Testing profile is selected or the app runs outside Testing
+- **THEN** the December offers are unavailable and the existing profile and its package retain their ordinary behavior

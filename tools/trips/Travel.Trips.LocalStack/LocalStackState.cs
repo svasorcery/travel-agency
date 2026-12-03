@@ -52,7 +52,10 @@ public sealed record LocalStackState(
     public string StateDir { get; private init; } = "";
 
     [JsonIgnore]
-    internal bool IsComparisonProfile => Mode == "e2e" && E2eProfile == "compare-spb-options";
+    internal bool IsDecemberComparison =>
+        Mode == "e2e" && E2eProfile == "compare-spb-december-2026";
+    internal bool IsComparisonProfile =>
+        IsDecemberComparison || Mode == "e2e" && E2eProfile == "compare-spb-options";
 
     public static LocalStackState ReadLocal(string stateDir, string repoRoot)
     {
@@ -140,7 +143,8 @@ public sealed record LocalStackState(
                     : state.E2eProfile == "saved-spb-option" || !e2e && state.E2eProfile is not null
             )
             || (
-                retained || state.IsComparisonProfile ? state.OptionCatalogue != "B"
+                state.IsDecemberComparison ? state.OptionCatalogue != "D"
+                : retained || state.IsComparisonProfile ? state.OptionCatalogue != "B"
                 : state.E2eProfile == "spb-option" ? state.OptionCatalogue is not ("A" or "B")
                 : state.OptionCatalogue is not null
             )

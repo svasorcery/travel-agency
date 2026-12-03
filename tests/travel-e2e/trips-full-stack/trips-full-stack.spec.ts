@@ -129,7 +129,11 @@ async function freshSession(browser: Browser, state: OwnedState): Promise<Sessio
     serviceWorkers: 'block',
   });
   const page = await context.newPage();
-  if (['spb-option', 'saved-spb-option', 'compare-spb-options'].includes(state.e2eProfile ?? ''))
+  if (
+    ['spb-option', 'saved-spb-option', 'compare-spb-options', 'compare-spb-december-2026'].includes(
+      state.e2eProfile ?? '',
+    )
+  )
     watchRuleDiscovery(page);
   // Date only: native timers and the real Keycloak/JWT service clocks keep running.
   if (state.applicationAsOfUtc !== null) await page.clock.setFixedTime(new Date(state.applicationAsOfUtc));
@@ -1218,6 +1222,7 @@ test('preview the historical Petersburg option from an unsaved form against the 
 for (const [profile, title] of [
   ['saved-spb-option', 'a saved option survives a cold historical reopen and both uncertain outcomes'],
   ['compare-spb-options', 'one comparison saves the explicitly chosen evening journey and reopens it after restart'],
+  ['compare-spb-december-2026', 'December v2 comparison saves the selected offer and reopens it after restart'],
 ] as const)
   test(title, async ({ browser }, info) => {
     test.skip(process.env['TRIPS_STACK_PROFILE'] !== profile, 'Requires the matching disposable option profile');
@@ -1251,7 +1256,7 @@ for (const [profile, title] of [
           : await verifyComparedOptions(state, mark, open);
       for (const s of sessions) expect(s.externalRequests).toBe(0);
       const receiptText = JSON.stringify(receipt);
-      expect(ruleFixtureText(state.id).needles.some((n) => receiptText.includes(n))).toBe(false);
+      expect(ruleFixtureText(state.id, profile).needles.some((n) => receiptText.includes(n))).toBe(false);
       await writeFile(resolve(directory, 'browser-receipt.json'), receiptText);
     } catch (error) {
       const line = error instanceof Error ? /(?:saved|compared)-options\.ts:(\d+):\d+/.exec(error.stack ?? '') : null;
@@ -1277,9 +1282,14 @@ test('real Trips PKCE, explicit save, full restart, private ownership and stale 
   playwright,
 }, info) => {
   test.skip(
-    ['flight-links', 'hotel-links', 'spb-option', 'saved-spb-option', 'compare-spb-options'].includes(
-      process.env['TRIPS_STACK_PROFILE'] ?? '',
-    ),
+    [
+      'flight-links',
+      'hotel-links',
+      'spb-option',
+      'saved-spb-option',
+      'compare-spb-options',
+      'compare-spb-december-2026',
+    ].includes(process.env['TRIPS_STACK_PROFILE'] ?? ''),
     'Dedicated profile journey',
   );
   const startedAtUtc = new Date().toISOString();

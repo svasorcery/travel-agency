@@ -216,7 +216,8 @@
           <a href="{{ result.dataUrl }}">Данные для прогулок</a>
         </p>
         <small
-          >Вымышленный каталог {{ result.catalogueVersion }} · правила
+          >{{ result.catalogueVersion === 'D' ? 'Снимок предложений' : 'Вымышленный каталог' }}
+          {{ result.catalogueVersion }} · правила
           {{ result.policyVersion }} · пакет {{ result.datasetId }} v{{
             result.datasetVersion
           }}.</small

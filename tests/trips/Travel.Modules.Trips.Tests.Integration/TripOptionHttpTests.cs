@@ -105,6 +105,39 @@ public sealed class TripOptionHttpTests
         }
     }
 
+    [Theory]
+    [InlineData("Testing", HttpStatusCode.OK)]
+    [InlineData("Development", HttpStatusCode.NotFound)]
+    [InlineData("Production", HttpStatusCode.NotFound)]
+    public async Task December_comparison_discovery_requires_the_test_profile(
+        string environment,
+        HttpStatusCode expected
+    )
+    {
+        await using var fixture = await TripsHttpFixture.Start(
+            itinerary: true,
+            environment: environment,
+            optionPreview: true,
+            optionProfile: "spb-december-testing",
+            optionComparison: true,
+            optionCatalogue: "D"
+        );
+        using var response = await fixture.Client.GetAsync(Comparison + "/availability", Ct);
+        response.StatusCode.ShouldBe(expected);
+        if (expected != HttpStatusCode.OK)
+            return;
+
+        using var metadata = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(Ct));
+        metadata
+            .RootElement.GetProperty("profileId")
+            .GetString()
+            .ShouldBe("compare-spb-december-2026");
+        metadata.RootElement.GetProperty("dataMode").GetString().ShouldBe("captured");
+        metadata.RootElement.GetProperty("catalogueVersion").GetString().ShouldBe("D");
+        metadata.RootElement.GetProperty("startDate").GetString().ShouldBe("2026-12-15");
+        metadata.RootElement.GetProperty("endDate").GetString().ShouldBe("2026-12-17");
+    }
+
     [Fact]
     public async Task Comparison_reads_one_walking_snapshot_only_for_an_in_scope_brief()
     {

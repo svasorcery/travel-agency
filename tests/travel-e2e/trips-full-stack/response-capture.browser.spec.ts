@@ -5,47 +5,58 @@ import {
   observeCandidateResponse,
   observeOptionComparisonResponse,
   observeOptionPreviewResponse,
+  observeSavedOptionResponse,
 } from './candidate-response';
 
-const candidatePath = '/api/trips/11111111-1111-4111-8111-111111111111/itinerary-candidate';
+const tripId = '11111111-1111-4111-8111-111111111111';
+const candidatePath = `/api/trips/${tripId}/itinerary-candidate`;
 
-test('retains the one original body when the renderer releases its inspector resource', async ({ page }) => {
-  const candidate = { marker: 'FICTIONAL', nonce: 1, data: 'x'.repeat(50_000) };
-  let posts = 0;
-  const server = createServer((request, response) => {
-    if (request.url === candidatePath) {
-      posts++;
-      response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-      response.end(JSON.stringify(candidate));
-      return;
-    }
-    response.writeHead(200, { 'content-type': 'text/html' });
-    response.end(`<button id="go">Generate</button><script>
+for (const method of ['POST', 'GET'] as const) {
+  test(`retains the original ${method} body when the renderer releases its inspector resource`, async ({ page }) => {
+    const candidate = { marker: 'FICTIONAL', nonce: 1, data: 'x'.repeat(50_000) };
+    const targetPath = method === 'POST' ? candidatePath : `/api/trips/${tripId}/saved-option`;
+    const requests: string[] = [];
+    const server = createServer((request, response) => {
+      if (request.url === targetPath) {
+        requests.push(request.method ?? '');
+        response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        response.end(JSON.stringify(candidate));
+        return;
+      }
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.end(`<button id="go">Generate</button><script>
       go.onclick = async () => {
-        const value = await (await fetch('${candidatePath}', { method: 'POST', body: '{}' })).json();
+        const value = await (await fetch('${targetPath}', {
+          method: '${method}'${method === 'POST' ? ", body: '{}'" : ''}
+        })).json();
         if (value.marker === 'FICTIONAL' && value.nonce === 1 && value.data.length === 50000)
           location.href = 'about:blank#original-consumed';
       };
     </script>`);
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  try {
-    await page.goto(origin);
-    const delayedObserver = new Int32Array(new SharedArrayBuffer(4));
-    page.on('response', (response) => {
-      if (response.url() === origin + candidatePath) Atomics.wait(delayedObserver, 0, 0, 100);
     });
-    const observed = await observeCandidateResponse(page, origin + candidatePath, () => page.locator('#go').click());
-    await expect(page).toHaveURL('about:blank#original-consumed');
-    expect(observed.body).toEqual(candidate);
-    expect(observed.response.status()).toBe(200);
-    expect(posts).toBe(1);
-  } finally {
-    server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  }
-});
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      await page.goto(origin);
+      const delayedObserver = new Int32Array(new SharedArrayBuffer(4));
+      page.on('response', (response) => {
+        if (response.url() === origin + targetPath) Atomics.wait(delayedObserver, 0, 0, 100);
+      });
+      const action = () => page.locator('#go').click();
+      const observed =
+        method === 'POST'
+          ? await observeCandidateResponse(page, origin + targetPath, action)
+          : await observeSavedOptionResponse(page, tripId, action);
+      await expect(page).toHaveURL('about:blank#original-consumed');
+      expect(observed.body).toEqual(candidate);
+      expect(observed.response.status()).toBe(200);
+      expect(requests).toEqual([method]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+}
 
 async function fixture(
   page: Page,

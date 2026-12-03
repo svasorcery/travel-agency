@@ -191,7 +191,9 @@ public static class OptionPlanner
                 facts.Version,
                 facts.DatasetHash,
                 TripOptionPreview.Credits,
-                SaintPetersburgOutdoorV1.DataUrl,
+                catalogue.Version == DecemberTestingCatalogue.Version
+                    ? DecemberTestingCatalogue.DataUrl
+                    : SaintPetersburgOutdoorV1.DataUrl,
                 option
             );
     }

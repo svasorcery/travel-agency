@@ -43,6 +43,7 @@ public sealed class RuleBoundaryObservation : IStartupFilter, IDisposable
         [
             .. phrases.Values,
             phrases["full"] + ". " + marker,
+            phrases["december"] + ". " + marker,
             phrases["unsupported"] + ". " + marker,
             marker,
         ];

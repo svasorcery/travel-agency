@@ -37,10 +37,16 @@ public sealed record TripOptionPreview(
             Policy,
             asOfUtc,
             SaintPetersburgOutdoorV1.DatasetId,
-            SaintPetersburgOutdoorV1.Version,
-            SaintPetersburgOutdoorV1.PayloadHash,
+            version == DecemberTestingCatalogue.Version
+                ? DecemberTestingCatalogue.DatasetVersion
+                : SaintPetersburgOutdoorV1.Version,
+            version == DecemberTestingCatalogue.Version
+                ? DecemberTestingCatalogue.PayloadHash
+                : SaintPetersburgOutdoorV1.PayloadHash,
             Credits,
-            SaintPetersburgOutdoorV1.DataUrl,
+            version == DecemberTestingCatalogue.Version
+                ? DecemberTestingCatalogue.DataUrl
+                : SaintPetersburgOutdoorV1.DataUrl,
             null
         );
 }

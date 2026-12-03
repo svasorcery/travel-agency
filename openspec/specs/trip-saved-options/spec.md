@@ -36,7 +36,7 @@ Ordinary creation and saving a selection SHALL serialize admission for the same 
 
 ### Requirement: Historical calendar and price meaning
 
-Reopening SHALL display the selected flight legs, local times, hotel and nights, walking dates, windows and ordered stops exactly as saved. Flight and hotel SHALL be labelled «Запланировано». The saved view SHALL retain the fictional source, reference instant, versions, attribution, price components in their original currencies and unknown expenses. It SHALL distinguish these amounts from editable user estimates.
+Reopening SHALL display the selected flight legs, local times, hotel and nights, walking dates, windows and ordered stops exactly as saved. Flight and hotel SHALL be labelled «Запланировано». The saved view SHALL retain the recorded provenance (fictional catalogue or dated offer snapshot), reference instant, versions, attribution, price components in their original currencies and unknown expenses. It SHALL distinguish these amounts from editable user estimates.
 
 #### Scenario: Cold reopen of the evening plan with generation disabled
 - **WHEN** the owner saves B, closes the browser, stops Host, Keycloak and PostgreSQL, resumes with the same database and keys, keeps Trips and historical reads enabled, but disables walking generation, option preview and selection issuance/creation
@@ -127,3 +127,12 @@ Recovery from an uncertain write SHALL refer only to the selection already sent,
 
 - **WHEN** the services restart on the same data and keys with comparison, preview, parsing and save disabled and the owner reopens the evening plan from the personal list
 - **THEN** its flights, hotel, daily stops and historical prices match the chosen original card. No selection token is needed. A second owner sees a 404 for the plan, and a foreign or tampered selection creates no plan.
+
+### Requirement: Reopen the selected December trip as a private snapshot
+
+The system SHALL preserve the exact dated offer, v2 package identity, programme and prices of the explicitly selected December trip in its protected historical record.
+
+#### Scenario: Read the saved option after an owned stack restart
+
+- **WHEN** the owner selects and saves one of the December trips and reopens it after Host, Keycloak and PostgreSQL restart with comparison disabled
+- **THEN** the system returns the original saved option and a foreign owner cannot read it

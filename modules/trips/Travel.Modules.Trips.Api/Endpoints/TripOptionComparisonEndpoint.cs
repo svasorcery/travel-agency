@@ -43,12 +43,14 @@ public sealed class TripOptionComparisonEndpoint
             ? TripsEndpoint.Failure(owner.FirstError)
             : Results.Json(
                 new TripComparisonAvailability(
-                    "compare-spb-options",
+                    scenario.IsDecemberTesting
+                        ? DecemberTestingCatalogue.ComparisonProfile
+                        : "compare-spb-options",
                     scenario.GetUtcNow(),
-                    new(2026, 10, 28),
-                    new(2026, 10, 30),
-                    "fictional",
-                    FictionalOptionCatalogue.ComparisonVersion
+                    scenario.ExampleStart,
+                    scenario.ExampleEnd,
+                    scenario.DataMode,
+                    scenario.ComparisonVersion
                 )
             );
     }

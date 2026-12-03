@@ -160,6 +160,25 @@ Chromium signs in to the local Keycloak, reviews the fictional brief, compares t
 
 The launcher stops the services and starts them on the same volume and keys with parsing, preview, comparison and saving disabled. A fresh browser session sends one deliberately rejected comparison POST to verify both counters, then opens the saved plan from the personal list. The launcher checks the zero additional writes and comparisons during the read, the historical facts and the second owner's 404. The sanitized receipts in `TestResults/trips-local-stack/evidence` contain counts and stage outcomes. This profile uses loopback ports 4206 and 8186 and cleans up its own stack.
 
+### Compare the observed December offers with map v2
+
+The [Petersburg map v2 fixture](../../tests/fixtures/trips-december-testing/README.md)
+is included in the repository. Run this profile separately from the October comparison
+because both use loopback ports 4206 and 8186.
+
+```sh
+node tools/trips/local-stack.mjs e2e --profile compare-spb-december-2026 --small-subnets
+```
+
+The launcher checks the package manifest and all file digests before provisioning
+the owned stack. Use `--package /absolute/directory/builds/first` to validate and run
+an independently retained copy of the exact same package. Catalogue D uses the offers
+observed on 2 December for two adults for 15–17 December. Chromium checks the
+32,532 and 33,732 RUB subtotals, the v2
+manifest link, the explicitly selected evening trip and its protected snapshot
+after a full restart. The run uses the captured offer time for planning and the
+real clock for login and selection expiry.
+
 ## Stop, resume and restart
 
 ```sh

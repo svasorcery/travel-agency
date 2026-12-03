@@ -44,28 +44,50 @@ function instant(value: unknown, utc = false): string {
 function time(value: unknown): string {
   return typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value) ? value : fail();
 }
+const december = {
+  startDate: '2026-12-15',
+  endDate: '2026-12-17',
+  asOfUtc: '2026-12-02T15:38:37.137Z',
+  version: '2',
+  hash: '90687ca80b09bad874399c680d1a913e681156c40e83ccd2dc10806351fa15f9',
+  offer: '/trips-data/saint-petersburg-outdoor/2/saint-petersburg-v2.manifest.json',
+} as const;
+
 function availabilityFacts(v: Record<string, unknown>) {
   const dates = tripDates(tripDate(v['startDate']), tripDate(v['endDate']));
   if (dates.length < 2 || dates.length > 3) return fail();
   return {
-    dataMode: oneOf(v['dataMode'], ['fictional'] as const),
+    dataMode: oneOf(v['dataMode'], ['fictional', 'captured'] as const),
     asOfUtc: instant(v['asOfUtc'], true),
     startDate: dates[0],
     endDate: dates[dates.length - 1],
   };
 }
+function checkedAvailability(v: Record<string, unknown>, captured: boolean) {
+  const facts = availabilityFacts(v);
+  if (
+    facts.dataMode !== (captured ? 'captured' : 'fictional') ||
+    (captured &&
+      (facts.startDate !== december.startDate ||
+        facts.endDate !== december.endDate ||
+        historicalTicks(facts.asOfUtc) !== historicalTicks(december.asOfUtc)))
+  )
+    return fail();
+  return facts;
+}
 export function decodeTripOptionAvailability(value: unknown) {
   const v = tripRecord(value, ['profileId', 'asOfUtc', 'startDate', 'endDate', 'dataMode']);
-  return { ...availabilityFacts(v), profileId: oneOf(v['profileId'], ['spb-option'] as const) };
+  const profileId = oneOf(v['profileId'], ['spb-option', 'spb-december-testing'] as const);
+  return { ...checkedAvailability(v, profileId === 'spb-december-testing'), profileId };
 }
 export type TripOptionAvailability = ReturnType<typeof decodeTripOptionAvailability>;
 export function decodeComparisonAvailability(value: unknown) {
   const v = tripRecord(value, ['profileId', 'catalogueVersion', 'asOfUtc', 'startDate', 'endDate', 'dataMode']);
-  return {
-    ...availabilityFacts(v),
-    profileId: oneOf(v['profileId'], ['compare-spb-options'] as const),
-    catalogueVersion: oneOf(v['catalogueVersion'], ['C'] as const),
-  };
+  const profileId = oneOf(v['profileId'], ['compare-spb-options', 'compare-spb-december-2026'] as const);
+  const captured = profileId === 'compare-spb-december-2026';
+  const catalogueVersion = captured ? 'D' : 'C';
+  if (v['catalogueVersion'] !== catalogueVersion) return fail();
+  return { ...checkedAvailability(v, captured), profileId, catalogueVersion };
 }
 export type TripComparisonAvailability = ReturnType<typeof decodeComparisonAvailability>;
 const unsupportedReasons = [
@@ -251,7 +273,7 @@ function previewFacts(value: unknown, brief: TripBrief, format: OptionFormat) {
     return fail();
   const meta = {
     asOfUtc: instant(v['asOfUtc'], true),
-    catalogueVersion: oneOf(v['catalogueVersion'], ['A', 'B', 'C'] as const),
+    catalogueVersion: oneOf(v['catalogueVersion'], ['A', 'B', 'C', 'D'] as const),
     policyVersion: tripText(v['policyVersion'], 100),
     attribution: tripText(v['attribution'], 1024),
     dataUrl,
@@ -259,13 +281,26 @@ function previewFacts(value: unknown, brief: TripBrief, format: OptionFormat) {
     datasetVersion,
     datasetHash,
   };
+  const captured = meta.catalogueVersion === 'D';
+  if (
+    captured &&
+    (meta.datasetVersion !== december.version ||
+      meta.datasetHash !== december.hash ||
+      historicalTicks(meta.asOfUtc) !== historicalTicks(december.asOfUtc))
+  )
+    return fail();
   const outcome = oneOf(v['outcome'], ['option', 'noMatch', 'unsupported'] as const);
   if (outcome === 'option') {
     if (!Array.isArray(v['reasons']) || v['reasons'].length > 0) return fail();
+    if (
+      captured &&
+      (brief.startDate !== december.startDate || brief.endDate !== december.endDate || brief.adults !== 2)
+    )
+      return fail();
     return {
       ...meta,
       outcome,
-      option: tripOption(v['option'], brief, format, meta.catalogueVersion === 'C'),
+      option: tripOption(v['option'], brief, format, captured || meta.catalogueVersion === 'C'),
       reasons: [],
     };
   }
@@ -281,11 +316,17 @@ function currentPreview(
   discovery: TripOptionAvailability | TripComparisonAvailability,
 ) {
   const preview = previewFacts(value, brief, 'preview');
-  const release = tripItineraryReleases['saint-petersburg'];
+  const captured =
+    discovery.profileId === 'spb-december-testing' || discovery.profileId === 'compare-spb-december-2026';
+  const release = captured ? december : tripItineraryReleases['saint-petersburg'];
+  const allowedCatalogue = captured
+    ? preview.catalogueVersion === 'D'
+    : discovery.profileId === 'compare-spb-options'
+      ? preview.catalogueVersion === 'C'
+      : preview.catalogueVersion === 'A' || preview.catalogueVersion === 'B';
   if (
-    (preview.catalogueVersion === 'C') !== (discovery.profileId === 'compare-spb-options') ||
+    !allowedCatalogue ||
     historicalTicks(preview.asOfUtc) !== historicalTicks(discovery.asOfUtc) ||
-    preview.datasetId !== release.datasetId ||
     preview.datasetVersion !== release.version ||
     preview.datasetHash !== release.hash ||
     preview.dataUrl !== release.offer

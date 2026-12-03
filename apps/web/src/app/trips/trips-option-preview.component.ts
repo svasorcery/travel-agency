@@ -186,7 +186,7 @@ export class TripsOptionPreviewComponent {
       .pipe(
         switchMap((token) => {
           if (!current()) return EMPTY;
-          return discovery.profileId === 'compare-spb-options'
+          return 'catalogueVersion' in discovery
             ? this.api.compare(snapshot, discovery, token)
             : this.api.preview(snapshot, discovery, token);
         }),

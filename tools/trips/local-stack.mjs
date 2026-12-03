@@ -15,6 +15,9 @@ const PROJECT = 'com.docker.compose.project';
 const MANUAL_STAYS_PREVIOUS_HEAD = '4bd31d844323652038f0264191c277aaaf5b2ae3';
 const MANUAL_STAYS_ROLLBACK_RECEIPT = 'manual-stays-rollback-receipt.json';
 const FIXED_TIME = '2026-10-24T12:00:00Z';
+const DECEMBER_PROFILE = 'compare-spb-december-2026';
+const DECEMBER_MANIFEST = '222a6b48126efee5cd354c56763fb0523e967f53b75d8ac2c25c080240f6f089';
+const DECEMBER_PACKAGE = path.join(REPO_ROOT, 'tests/fixtures/trips-december-testing/map-v2');
 const orderLinkTrip = Object.freeze({
   instant: FIXED_TIME,
   destination: 'saint-petersburg',
@@ -39,6 +42,7 @@ export const E2E_PROFILES = Object.freeze({
   'spb-option': Object.freeze({ instant: null }),
   'saved-spb-option': Object.freeze({ instant: null }),
   'compare-spb-options': Object.freeze({ instant: null }),
+  [DECEMBER_PROFILE]: Object.freeze({ instant: null }),
 });
 const CI_PROFILES = ['moscow', 'saint-petersburg', 'flight-links'];
 export function e2eProfile(name = 'moscow') {
@@ -46,7 +50,20 @@ export function e2eProfile(name = 'moscow') {
   return E2E_PROFILES[name];
 }
 function comparisonProfile(state) {
-  return state.mode === 'e2e' && state.e2eProfile === 'compare-spb-options';
+  return state.mode === 'e2e' && ['compare-spb-options', DECEMBER_PROFILE].includes(state.e2eProfile);
+}
+
+function activeSavedCatalogue(state) {
+  return state.e2eProfile === DECEMBER_PROFILE ? 'D' : 'B';
+}
+
+function optionProfileSettings(state) {
+  return state.e2eProfile === DECEMBER_PROFILE
+    ? {
+        Trips__OptionPreview__Profile: 'spb-december-testing',
+        Trips__OptionPreview__DecemberPackageDirectory: '/state/december-package',
+      }
+    : { Trips__OptionPreview__Profile: 'spb-option' };
 }
 
 function savedWorkspace(state) {
@@ -108,7 +125,7 @@ export function validateStateObject(state, repoRoot = REPO_ROOT) {
     throw new Error('Invalid saved profile identity.');
   if (
     savedWorkspace(state)
-      ? state.optionCatalogue !== 'B'
+      ? state.optionCatalogue !== activeSavedCatalogue(state)
       : state.e2eProfile === 'spb-option'
         ? !['A', 'B'].includes(state.optionCatalogue)
         : 'optionCatalogue' in state
@@ -181,6 +198,55 @@ async function noLinkedChildren(directory) {
       throw new Error('Symlink/reparse traversal is forbidden for owned stack files.');
     if (entry.isDirectory()) await noLinkedChildren(child);
   }
+}
+
+export async function readDecemberPackage(directory = DECEMBER_PACKAGE) {
+  if (!path.isAbsolute(directory)) throw new Error('The December package directory must be absolute.');
+  await noLinks(directory);
+  const manifestName = 'saint-petersburg-v1.manifest.json';
+  const payloadNames = [
+    'ATTRIBUTION.txt',
+    'input-manifest.json',
+    'inventory.json',
+    'preparation-profile.json',
+    'saint-petersburg-v1.json',
+    'walking-evidence.json',
+  ];
+  const read = async (name) => {
+    const file = path.join(directory, name);
+    await noLinks(file);
+    const info = await lstat(file);
+    if (!info.isFile() || info.size === 0 || info.size > 256 * 1024) throw new Error('Invalid December package file.');
+    const bytes = await readFile(file);
+    if (bytes.length !== info.size) throw new Error('December package changed while reading.');
+    return bytes;
+  };
+  const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
+  const manifestBytes = await read(manifestName);
+  if (digest(manifestBytes) !== DECEMBER_MANIFEST) throw new Error('December package manifest digest mismatch.');
+  const manifest = JSON.parse(manifestBytes);
+  const files = { [manifestName]: manifestBytes };
+  for (const name of payloadNames) {
+    const bytes = await read(name);
+    if (digest(bytes) !== manifest.files[name]) throw new Error('December package file digest mismatch.');
+    files[name] = bytes;
+  }
+  return files;
+}
+
+async function stageDecemberPackage(state, files) {
+  const runtime = path.join(state.stateDir, 'december-package');
+  const web = path.join(state.stateDir, 'web/trips-data/saint-petersburg-outdoor/2');
+  await mkdir(runtime);
+  await mkdir(web, { recursive: true });
+  for (const [name, bytes] of Object.entries(files)) {
+    await writeFile(path.join(runtime, name), bytes, { flag: 'wx' });
+    await writeFile(path.join(web, name), bytes, { flag: 'wx' });
+  }
+  // The reader's v1 file format is unchanged. The public link identifies release v2.
+  await writeFile(path.join(web, 'saint-petersburg-v2.manifest.json'), files['saint-petersburg-v1.manifest.json'], {
+    flag: 'wx',
+  });
 }
 
 export async function validateOwnedPath(stateDir, repoRoot = REPO_ROOT, recursive = false) {
@@ -287,7 +353,7 @@ function hostEnvironment(state) {
     Trips__Itinerary__Enabled: String(!hotelLinks),
     ...(option && {
       Trips__OptionPreview__Enabled: 'true',
-      Trips__OptionPreview__Profile: 'spb-option',
+      ...optionProfileSettings(state),
       Trips__OptionPreview__Catalogue: state.optionCatalogue,
     }),
     ...(state.ruleBasedBrief && { Trips__RuleBasedBrief__Enabled: 'true', Trips__BriefExtraction__Enabled: 'false' }),
@@ -1140,13 +1206,14 @@ export async function captureDatabaseSnapshot(state, tripId) {
   return JSON.parse((await tool(state, 'snapshot', ['--trip-id', tripId])).stdout.trim());
 }
 
-export function ruleFixtureText(id) {
+export function ruleFixtureText(id, profile) {
   const marker = 'private-rule-' + id;
-  const tagged = rulePhrases.full + '. ' + marker;
+  const full = profile === DECEMBER_PROFILE ? rulePhrases.december : rulePhrases.full;
+  const tagged = full + '. ' + marker;
   const refused = rulePhrases.unsupported + '. ' + marker;
   const texts = [...Object.values(rulePhrases), tagged, refused, marker];
   const needles = texts.flatMap((s) => [s, ...['hex', 'base64'].map((e) => createHash('sha256').update(s).digest(e))]);
-  return { ...rulePhrases, marker, tagged, refused, needles };
+  return { ...rulePhrases, full, marker, tagged, refused, needles };
 }
 
 // Read immutable owned containers before recreation. Neither raw logs nor private probes are returned to the reporter.
@@ -1173,7 +1240,7 @@ export async function ruleBoundaryFacts(state, privateValues = []) {
       ])
     ).stdout,
   );
-  const needles = [...ruleFixtureText(state.id).needles, ...privateValues];
+  const needles = [...ruleFixtureText(state.id, state.e2eProfile).needles, ...privateValues];
   let logLeaks = 0;
   for (const item of inventory.filter((c) => c.type === 'container')) {
     const { stdout, stderr } = await docker(state, ['logs', item.id]);
@@ -1400,7 +1467,7 @@ async function status(state) {
   };
 }
 
-async function startFresh(mode, stateDir, profile = 'moscow', smallSubnets = false, optionCatalogue) {
+async function startFresh(mode, stateDir, profile = 'moscow', smallSubnets = false, optionCatalogue, decemberPackage) {
   await validateOwnedPath(stateDir);
   if (mode === 'demo' && path.basename(stateDir) !== 'demo')
     throw new Error('A fresh interactive demo must use the demo directory.');
@@ -1439,6 +1506,7 @@ async function startFresh(mode, stateDir, profile = 'moscow', smallSubnets = fal
   await writeFile(path.join(stateDir, 'state.json'), json(state), { flag: 'wx', mode: 0o600 });
   await writeStackConfiguration(owned);
   await build(owned, daemon);
+  if (decemberPackage) await stageDecemberPackage(owned, decemberPackage);
   await run('dotnet', [
     path.join(stateDir, 'tool/Travel.Trips.LocalStack.dll'),
     'provision',
@@ -1455,15 +1523,17 @@ async function startFresh(mode, stateDir, profile = 'moscow', smallSubnets = fal
   await waitReady(owned, mode !== 'demo');
   if (savedWorkspace(owned)) {
     const inventory = await verifyOwned(owned);
-    if ((await savedEffectiveMode(owned, inventory)) !== 'B')
-      throw new Error('Fresh saved profile must run catalogue B.');
+    if ((await savedEffectiveMode(owned, inventory)) !== activeSavedCatalogue(owned))
+      throw new Error('Fresh saved profile did not start with the expected catalogue.');
     await savedStorage(owned, inventory, true);
   }
   return owned;
 }
 
 function savedModes(state) {
-  return state.e2eProfile === 'saved-spb-option' ? ['B', 'history', 'A', 'expired'] : ['B', 'history'];
+  return state.e2eProfile === 'saved-spb-option'
+    ? ['B', 'history', 'A', 'expired']
+    : [activeSavedCatalogue(state), 'history'];
 }
 
 function savedSettings(mode, state) {
@@ -1474,11 +1544,11 @@ function savedSettings(mode, state) {
     Trips__Itinerary__Enabled: String(mode !== 'history'),
     Trips__OptionPreview__Enabled: String(mode !== 'history'),
     ...(state.ruleBasedBrief && {
-      Trips__RuleBasedBrief__Enabled: String(mode === 'A' || mode === 'B'),
+      Trips__RuleBasedBrief__Enabled: String(mode !== 'history' && mode !== 'expired'),
       Trips__BriefExtraction__Enabled: 'false',
     }),
-    Trips__OptionPreview__Profile: 'spb-option',
-    Trips__OptionPreview__Catalogue: mode === 'A' ? 'A' : 'B',
+    ...optionProfileSettings(state),
+    Trips__OptionPreview__Catalogue: mode === 'A' ? 'A' : activeSavedCatalogue(state),
     Trips__SavedOptions__Enabled: String(mode !== 'history'),
     ...(comparisonProfile(state) && { Trips__OptionComparison__Enabled: String(mode !== 'history') }),
     ...(mode === 'expired' && { TRIPS_FIXTURE_EXPIRED_SOURCE: 'true' }),
@@ -1491,7 +1561,7 @@ async function savedEffectiveMode(state, inventory) {
   const [host] = hosts;
   if (!host) return null;
   // Render only these non-secret flags from Docker's actual Host configuration.
-  const keys = Object.keys(savedSettings('B', state)).concat('TRIPS_FIXTURE_EXPIRED_SOURCE');
+  const keys = Object.keys(savedSettings(activeSavedCatalogue(state), state)).concat('TRIPS_FIXTURE_EXPIRED_SOURCE');
   const filter = keys.map((k) => `(eq (index (split . "=") 0) "${k}")`).join(' ');
   const result = await docker(state, [
     'container',
@@ -1590,7 +1660,10 @@ export async function up(statePath, smallSubnets = false, requestedMode) {
   const beforeStart = await verifyOwned(state);
   const target = retained ? await stoppedSavedMode(state, beforeStart, requestedMode) : null;
   if (retained) await savedStorage(state, beforeStart);
-  const override = retained && target !== 'B' ? path.join(state.stateDir, `compose.saved-${target}.json`) : undefined;
+  const override =
+    retained && target !== activeSavedCatalogue(state)
+      ? path.join(state.stateDir, `compose.saved-${target}.json`)
+      : undefined;
   await compose(state, ['up', '-d'], {}, override);
   await waitReady(state);
   if (retained && (await savedEffectiveMode(state, await verifyOwned(state))) !== target)
@@ -1684,7 +1757,7 @@ export async function requireCompletedBrowserProfile(state, { manualStaysRollbac
     throw refuse();
   }
   const profile = state.e2eProfile ?? 'moscow';
-  if (profile === 'compare-spb-options') {
+  if (comparisonProfile(state)) {
     const expected = {
       schemaVersion: 1,
       status: 'passed',
@@ -1718,6 +1791,12 @@ export async function requireCompletedBrowserProfile(state, { manualStaysRollbac
     const phases = receipt?.boundaries;
     if (
       Object.entries(expected).some(([k, v]) => receipt?.[k] !== v) ||
+      (profile === DECEMBER_PROFILE &&
+        (receipt.catalogue !== 'D' ||
+          receipt.mapVersion !== '2' ||
+          json(receipt.travelDates) !== json(['2026-12-15', '2026-12-17']) ||
+          json(receipt.subtotals) !== json(['32532.00', '33732.00']) ||
+          receipt.chosenArrival !== '21:35')) ||
       !Array.isArray(phases) ||
       phases.length !== 7 ||
       !phases.every(verifiedBoundary)
@@ -2006,7 +2085,7 @@ function inspectionControl() {
   };
 }
 
-async function e2e(profile = 'moscow', smallSubnets = false, optionCatalogue, inspect = false) {
+async function e2e(profile = 'moscow', smallSubnets = false, optionCatalogue, inspect = false, decemberPackage) {
   const id = randomBytes(16).toString('hex');
   const stateDir = path.join(basePath(), `e2e-${id}`);
   const manualStaysRollback = profile === 'hotel-links' && process.env.TRIPS_STACK_MANUAL_STAYS_ROLLBACK === '1';
@@ -2060,7 +2139,12 @@ async function e2e(profile = 'moscow', smallSubnets = false, optionCatalogue, in
       stateDir,
       profile,
       smallSubnets,
-      ['saved-spb-option', 'compare-spb-options'].includes(profile) ? 'B' : optionCatalogue,
+      profile === DECEMBER_PROFILE
+        ? 'D'
+        : ['saved-spb-option', 'compare-spb-options'].includes(profile)
+          ? 'B'
+          : optionCatalogue,
+      decemberPackage,
     );
     receipt.stages.start = 'passed';
     receipt.images = JSON.parse(await readFile(path.join(stateDir, 'images.json'), 'utf8'));
@@ -2091,7 +2175,7 @@ async function e2e(profile = 'moscow', smallSubnets = false, optionCatalogue, in
           },
           secrets: config.secrets,
           timeout: profile === 'saved-spb-option' ? 1_230_000 : 900_000,
-          interruptible: ['spb-option', 'saved-spb-option', 'compare-spb-options'].includes(profile),
+          interruptible: ['spb-option', 'saved-spb-option', 'compare-spb-options', DECEMBER_PROFILE].includes(profile),
         },
       );
       await requireCompletedBrowserProfile(state, { manualStaysRollback });
@@ -2130,7 +2214,7 @@ async function e2e(profile = 'moscow', smallSubnets = false, optionCatalogue, in
     }
     inspection?.close();
   }
-  if (['spb-option', 'saved-spb-option', 'compare-spb-options'].includes(profile) && !inspect)
+  if (['spb-option', 'saved-spb-option', 'compare-spb-options', DECEMBER_PROFILE].includes(profile) && !inspect)
     await withOptionTermination(verify, onError, cleanup);
   else {
     try {
@@ -2191,6 +2275,11 @@ async function main(args) {
       throw new Error('Unknown command for the selected profile.');
     rest.splice(profileIndex, 2);
   }
+  const packageIndex = rest.indexOf('--package');
+  const packageDirectory = packageIndex >= 0 ? rest[packageIndex + 1] : undefined;
+  if (packageIndex >= 0 && (profile !== DECEMBER_PROFILE || !packageDirectory || !path.isAbsolute(packageDirectory)))
+    throw new Error('--package ABSOLUTE_DIRECTORY is supported only for the December comparison profile.');
+  if (packageIndex >= 0) rest.splice(packageIndex, 2);
   const inspectIndex = rest.indexOf('--inspect');
   const inspect = inspectIndex >= 0;
   if (inspect) {
@@ -2246,7 +2335,10 @@ async function main(args) {
       }
     } else if (profile === 'spb-option') {
       for (const version of inspect ? ['A'] : ['A', 'B']) await e2e(profile, smallSubnets, version, inspect);
-    } else await e2e(profile, smallSubnets);
+    } else {
+      const decemberPackage = profile === DECEMBER_PROFILE ? await readDecemberPackage(packageDirectory) : undefined;
+      await e2e(profile, smallSubnets, undefined, false, decemberPackage);
+    }
     return;
   }
   if (command === 'up') {

@@ -20,12 +20,15 @@ public sealed record TripOptionFeature(bool Enabled)
     {
         var config = builder.Configuration;
         var version = config["Trips:OptionPreview:Catalogue"];
+        var profile = config["Trips:OptionPreview:Profile"];
+        var december =
+            profile == DecemberTestingCatalogue.Profile
+            && version == DecemberTestingCatalogue.Version;
         var enabled =
             itineraryEnabled
             && builder.Environment.IsEnvironment("Testing")
             && config.GetValue<bool>("Trips:OptionPreview:Enabled")
-            && config["Trips:OptionPreview:Profile"] == "spb-option"
-            && version is "A" or "B";
+            && (december || (profile == "spb-option" && version is "A" or "B"));
         bool Withdrawn() =>
             config.GetValue<bool>("Trips:Itinerary:Withdrawn")
             || config.GetValue<bool>("Trips:Itinerary:Destinations:saint-petersburg:Withdrawn");
@@ -47,7 +50,12 @@ public sealed record TripOptionFeature(bool Enabled)
                             : p.CatalogueVersion == config["Trips:OptionPreview:Catalogue"]
                     )
                     && p.PolicyVersion == TripOptionPreview.Policy
-                    && p.DatasetHash == Contracts.TripsItineraryProtocol.SaintPetersburgHash,
+                    && p.DatasetHash
+                        == (
+                            december
+                                ? DecemberTestingCatalogue.PayloadHash
+                                : Contracts.TripsItineraryProtocol.SaintPetersburgHash
+                        ),
             }
         );
         if (!enabled)
@@ -56,9 +64,20 @@ public sealed record TripOptionFeature(bool Enabled)
             builder.Services.AddSingleton<RuleBasedBriefReader>();
         if (saving)
             builder.Services.AddSingleton<SavedOptionPreviewReadiness>();
-        var release = CuratedItineraryRelease.ReviewedSaintPetersburgV1;
+        var release = december
+            ? CuratedItineraryRelease.ForCandidateVerification(
+                CuratedItineraryRelease.ReviewedSaintPetersburgV1.DatasetId,
+                DecemberTestingCatalogue.DatasetVersion,
+                DecemberTestingCatalogue.ManifestHash
+            )
+            : CuratedItineraryRelease.ReviewedSaintPetersburgV1;
         builder.Services.AddSingleton(
-            new TripOptionScenario(version!, TripOptionScenario.HistoricalInstant)
+            new TripOptionScenario(
+                version!,
+                december
+                    ? DecemberTestingCatalogue.ObservedAt
+                    : TripOptionScenario.HistoricalInstant
+            )
         );
         builder.Services.AddSingleton(services =>
         {
@@ -66,13 +85,14 @@ public sealed record TripOptionFeature(bool Enabled)
             return new TripOptionService(
                 scenario,
                 new CuratedItineraryFacts(
-                    Path.Combine(
-                        AppContext.BaseDirectory,
-                        "Trips",
-                        "Itineraries",
-                        release.DatasetId,
-                        release.Version
-                    ),
+                    (december ? config["Trips:OptionPreview:DecemberPackageDirectory"] : null)
+                        ?? Path.Combine(
+                            AppContext.BaseDirectory,
+                            "Trips",
+                            "Itineraries",
+                            release.DatasetId,
+                            release.Version
+                        ),
                     scenario,
                     Withdrawn,
                     release
