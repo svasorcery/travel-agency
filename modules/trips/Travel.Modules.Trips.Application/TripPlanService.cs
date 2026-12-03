@@ -42,11 +42,11 @@ public sealed class TripPlanService(
         OwnerIdentity owner,
         string title,
         TripBriefInput brief,
-        IReadOnlyList<TripBlockInput> firstDayBlocks,
+        TripExpenseEstimatesInput? expenseEstimates,
         CancellationToken ct
     )
     {
-        var plan = TripPlan.Create(id, owner, title, brief, WriteNow(), firstDayBlocks);
+        var plan = TripPlan.Create(id, owner, title, brief, WriteNow(), expenseEstimates);
         return plan.IsError ? plan.Errors : await PrepareAsync(plan.Value, ct);
     }
 
@@ -73,7 +73,8 @@ public sealed class TripPlanService(
         ReplaceTripPlan command,
         CancellationToken cancellationToken = default,
         IReadOnlyList<TripStayInput>? manualStays = null,
-        bool legacyWorkspace = false
+        bool legacyWorkspace = false,
+        TripExpenseEstimatesInput? expenseEstimates = null
     )
     {
         if (owner is null)
@@ -89,9 +90,14 @@ public sealed class TripPlanService(
         if (legacyWorkspace && previous.ManualStays.Count > 1)
             return TripErrors.PlanVersionRequired;
         var now = WriteNow();
-        var candidate = manualStays is null
-            ? previous.Replace(command.Title, command.Brief, command.Days, now)
-            : previous.Replace(command.Title, command.Brief, command.Days, now, manualStays);
+        var candidate = previous.Replace(
+            command.Title,
+            command.Brief,
+            command.Days,
+            now,
+            manualStays ?? previous.ManualStays.Select(stay => stay.ToInput()).ToArray(),
+            expenseEstimates
+        );
         if (candidate.IsError)
             return candidate.Errors;
         if (ReferenceEquals(candidate.Value, previous))
@@ -289,7 +295,9 @@ public sealed class TripPlanService(
             serialized.Value,
             new(plan.Owner, plan.TripId, plan.Revision),
             cancellationToken,
-            schemaVersion: plan.ManualStays.Count > 1 ? 2 : 1
+            schemaVersion: plan.ExpenseEstimates.HasAmounts ? 3
+                : plan.ManualStays.Count > 1 ? 2
+                : 1
         );
         if (protectedPayload.IsError || string.IsNullOrWhiteSpace(protectedPayload.Value))
             return TripErrors.Unavailable;

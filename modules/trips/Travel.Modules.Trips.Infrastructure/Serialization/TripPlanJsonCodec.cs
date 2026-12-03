@@ -70,7 +70,9 @@ public sealed class TripPlanJsonCodec : ITripPlanCodec
         string[] Warnings,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] StayDto? ManualStay,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-            StayDto[]? ManualStays
+            StayDto[]? ManualStays,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            TripExpenseEstimatesInput? ExpenseEstimates
     );
 
     private static string Date(DateOnly value) =>
@@ -79,7 +81,11 @@ public sealed class TripPlanJsonCodec : ITripPlanCodec
     private static string Timestamp(DateTimeOffset value) =>
         value.ToUniversalTime().ToString(TimestampFormat, CultureInfo.InvariantCulture);
 
-    private static DetailDto Detail(TripPlan plan, bool reserve = false) =>
+    private static DetailDto Detail(
+        TripPlan plan,
+        bool reserve = false,
+        bool? workspaceWithExpenses = null
+    ) =>
         new(
             plan.TripId,
             (reserve ? long.MaxValue : plan.Revision).ToString(CultureInfo.InvariantCulture),
@@ -118,11 +124,16 @@ public sealed class TripPlanJsonCodec : ITripPlanCodec
                         .ToArray()
                 ))
                 .ToArray(),
-            plan.KnownUserEstimateSubtotal,
+            workspaceWithExpenses == false
+                ? plan.KnownCalendarEstimateSubtotal
+                : plan.KnownUserEstimateSubtotal,
             plan.UnknownEstimateCount,
-            plan.Warnings.ToArray(),
+            (workspaceWithExpenses == false ? plan.CalendarWarnings : plan.Warnings).ToArray(),
             plan.ManualStays.Count == 1 ? EncodeStay(plan.ManualStays[0]) : null,
-            plan.ManualStays.Count > 1 ? plan.ManualStays.Select(EncodeStay).ToArray() : null
+            plan.ManualStays.Count > 1 ? plan.ManualStays.Select(EncodeStay).ToArray() : null,
+            workspaceWithExpenses != false && plan.ExpenseEstimates.HasAmounts
+                ? plan.ExpenseEstimates.ToInput()
+                : null
         );
 
     private static StayDto EncodeStay(TripManualStay stay) =>
@@ -132,6 +143,9 @@ public sealed class TripPlanJsonCodec : ITripPlanCodec
         new(stay.PlaceName, ParseDate(stay.CheckInDate), ParseDate(stay.CheckOutDate));
 
     public ErrorOr<string> Serialize(TripPlan plan) => Encode(Detail(plan));
+
+    public ErrorOr<string> SerializeWorkspace(TripPlan plan, bool includeExpenseEstimates) =>
+        Encode(Detail(plan, workspaceWithExpenses: includeExpenseEstimates));
 
     public ErrorOr<int> MeasureDetailBytes(TripPlan plan, bool reserveMaximumServerFields) =>
         Measure(Encode(Detail(plan, reserveMaximumServerFields)));
@@ -190,14 +204,15 @@ public sealed class TripPlanJsonCodec : ITripPlanCodec
             var dto = JsonSerializer.Deserialize<DetailDto>(plaintext, Json);
             if (
                 dto is null
-                || schemaVersion is not (1 or 2)
+                || schemaVersion is not (1 or 2 or 3)
                 || (schemaVersion == 1 && dto.ManualStays is not null)
+                || (schemaVersion == 2 && dto.ManualStays is null)
+                || (schemaVersion == 3) != (dto.ExpenseEstimates is not null)
                 || (
-                    schemaVersion == 2
+                    dto.ManualStays is { } encodedStays
                     && (
                         dto.ManualStay is not null
-                        || dto.ManualStays
-                            is not { Length: >= 2 and <= TripPlan.MaximumManualStays }
+                        || encodedStays.Length is < 2 or > TripPlan.MaximumManualStays
                     )
                 )
                 || dto.TripId != record.TripId
@@ -253,7 +268,8 @@ public sealed class TripPlanJsonCodec : ITripPlanCodec
                 record.UpdatedAt,
                 dto.ManualStays is { } stays ? stays.Select(DecodeStay).ToArray()
                     : dto.ManualStay is { } stay ? [DecodeStay(stay)]
-                    : []
+                    : [],
+                dto.ExpenseEstimates
             );
             if (restored.IsError)
                 return TripErrors.Unavailable;

@@ -292,19 +292,21 @@ public sealed class SavedOptionHttpTests
         saved.StatusCode.ShouldBe(HttpStatusCode.Created);
         var row = store.Records[id];
         row.Plan.Revision.ShouldBe(1);
-        using var payload = JsonDocument.Parse(row.Plan.ProtectedPayload);
+        var stored = await f.Protection.UnprotectAsync(
+            row.Plan.ProtectedPayload,
+            new(row.Plan.Owner, id, row.Plan.Revision),
+            Ct
+        );
+        stored.Value.SchemaVersion.ShouldBe(3);
+        using var payload = JsonDocument.Parse(stored.Value.Plaintext);
         var root = payload.RootElement;
         root.GetProperty("knownUserEstimateSubtotal").GetString().ShouldBe("4500.20");
-        var blocks = root.GetProperty("days")[0].GetProperty("blocks").EnumerateArray().ToArray();
-        blocks
-            .Select(b => b.GetProperty("title").GetString())
-            .ShouldBe(["Питание за всю поездку", "Трансфер за всю поездку"]);
-        blocks
-            .Select(b => b.GetProperty("estimate").GetProperty("amount").GetString())
-            .ShouldBe(["4500.20", "0.00"]);
-        blocks
-            .Select(b => b.GetProperty("estimate").GetProperty("currency").GetString())
-            .ShouldBe(["RUB", "RUB"]);
+        root.GetProperty("days")
+            .EnumerateArray()
+            .ShouldAllBe(day => day.GetProperty("blocks").GetArrayLength() == 0);
+        var expenseEstimates = root.GetProperty("expenseEstimates");
+        expenseEstimates.GetProperty("meals").GetString().ShouldBe("4500.20");
+        expenseEstimates.GetProperty("transfers").GetString().ShouldBe("0.00");
 
         using var replayed = await Observed(
             f,
@@ -313,7 +315,11 @@ public sealed class SavedOptionHttpTests
             HttpMethod.Post,
             Save,
             JsonContent.Create(
-                new { selectionToken = token, expenseEstimates = new { meals = "9999.99" } }
+                new
+                {
+                    selectionToken = token,
+                    expenseEstimates = new { meals = "9999.99", transfers = (string?)null },
+                }
             )
         );
         replayed.StatusCode.ShouldBe(HttpStatusCode.OK);

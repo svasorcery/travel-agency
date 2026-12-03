@@ -66,7 +66,7 @@ export function tripRevision(v: unknown): string {
 }
 export function tripMoney(v: unknown, subtotal = false): string {
   if (typeof v !== 'string' || !/^(?:0|[1-9]\d*)(?:\.\d{2})?$/.test(v) || v.length > 16) return fail();
-  if (tripMinor(v) > (subtotal ? 112n : 1n) * 99999999999n) return fail();
+  if (tripMinor(v) > (subtotal ? 114n : 1n) * 99999999999n) return fail();
   return v.includes('.') ? v : v + '.00';
 }
 export function tripMinor(v: string): bigint {
@@ -213,7 +213,7 @@ export function decodeTripWrite(v: unknown): ReplaceTrip {
   return result;
 }
 export function decodeTripWorkspaceWrite(v: unknown): ReplaceTripWorkspace {
-  const r = tripRecord(v, ['title', 'brief', 'days', 'manualStays']);
+  const r = tripRecord(v, ['title', 'brief', 'days', 'manualStays'], ['expenseEstimates']);
   const brief = tripBrief(r['brief'], true);
   const result: ReplaceTripWorkspace = {
     title: tripText(r['title'], 100),
@@ -221,8 +221,16 @@ export function decodeTripWorkspaceWrite(v: unknown): ReplaceTripWorkspace {
     days: decodeDays(r['days'], brief, true),
     manualStays: decodeStayList(r['manualStays'], brief, false),
   };
+  if (r['expenseEstimates'] != null) result.expenseEstimates = decodeWorkspaceExpenses(r['expenseEstimates']);
   tripBound(result);
   return result;
+}
+function decodeWorkspaceExpenses(value: unknown): NonNullable<ReplaceTripWorkspace['expenseEstimates']> {
+  const r = tripRecord(value, [], ['meals', 'transfers']);
+  return {
+    meals: r['meals'] == null ? null : tripMoney(r['meals']),
+    transfers: r['transfers'] == null ? null : tripMoney(r['transfers']),
+  };
 }
 // Deliberate whitelist: callers may pass a detail, but no server-owned field enters a write.
 function tripWriteFields(v: Pick<ReplaceTrip, 'title' | 'brief' | 'days'>): Omit<ReplaceTrip, 'manualStay'> {
@@ -265,10 +273,16 @@ export function tripWorkspaceWrite(v: TripWorkspacePlan | ReplaceTripWorkspace):
   return decodeTripWorkspaceWrite({
     ...tripWriteFields(v),
     manualStays: 'tripId' in v ? tripPlanStays(v) : v.manualStays,
+    ...(v.expenseEstimates ? { expenseEstimates: v.expenseEstimates } : {}),
   });
 }
-export function tripTotals(plan: ReplaceTrip): { subtotal: string; unknown: number; warnings: TripWarning[] } {
-  let sum = 0n,
+export function tripTotals(plan: ReplaceTrip & Pick<ReplaceTripWorkspace, 'expenseEstimates'>): {
+  subtotal: string;
+  unknown: number;
+  warnings: TripWarning[];
+} {
+  const expenses = plan.expenseEstimates;
+  let sum = tripMinor(tripMoney(expenses?.meals ?? '0')) + tripMinor(tripMoney(expenses?.transfers ?? '0')),
     unknown = 0,
     overlap = false;
   for (const day of plan.days) {
@@ -326,13 +340,13 @@ function decodePlan(v: unknown, expectedId: string | undefined, workspace: boole
       'unknownEstimateCount',
       'warnings',
     ],
-    workspace ? ['manualStay', 'manualStays'] : ['manualStay'],
+    workspace ? ['manualStay', 'manualStays', 'expenseEstimates'] : ['manualStay'],
   );
   const brief = tripBrief(r['brief']),
     days = decodeDays(r['days'], brief),
     dest = destination(r['destination']),
     tripId = tripGuid(r['tripId']);
-  const result: Omit<TripPlan, 'manualStay'> = {
+  const result: Omit<TripPlan, 'manualStay'> & Pick<TripWorkspacePlan, 'expenseEstimates'> = {
     tripId,
     revision: tripRevision(r['revision']),
     title: tripText(r['title'], 100),
@@ -345,6 +359,7 @@ function decodePlan(v: unknown, expectedId: string | undefined, workspace: boole
     unknownEstimateCount: integer(r['unknownEstimateCount'], 112),
     warnings: enumArray(r['warnings'], tripWarnings),
   };
+  if (Object.hasOwn(r, 'expenseEstimates')) result.expenseEstimates = decodeWorkspaceExpenses(r['expenseEstimates']);
   const singleStay = Object.hasOwn(r, 'manualStay');
   const multipleStays = Object.hasOwn(r, 'manualStays');
   if (singleStay && multipleStays) return fail();

@@ -36,7 +36,8 @@ public sealed record ReplaceTripPlanV2Dto(
     string Title,
     TripBriefInput Brief,
     IReadOnlyList<TripDayInput> Days,
-    [property: JsonRequired] IReadOnlyList<TripStayInput> ManualStays
+    [property: JsonRequired] IReadOnlyList<TripStayInput> ManualStays,
+    TripExpenseEstimatesInput? ExpenseEstimates = null
 )
 {
     public override string ToString() => nameof(ReplaceTripPlanV2Dto);

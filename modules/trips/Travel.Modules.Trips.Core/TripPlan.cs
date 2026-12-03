@@ -85,11 +85,14 @@ public sealed class TripPlan
     public DestinationSelection Destination { get; }
     public IReadOnlyList<TripDay> Days { get; }
     public IReadOnlyList<TripManualStay> ManualStays { get; }
+    public TripExpenseEstimates ExpenseEstimates { get; }
     public DateTimeOffset CreatedAt { get; }
     public DateTimeOffset UpdatedAt { get; }
     public string KnownUserEstimateSubtotal { get; }
     public int UnknownEstimateCount { get; }
     public IReadOnlyList<string> Warnings { get; }
+    public string KnownCalendarEstimateSubtotal { get; }
+    public IReadOnlyList<string> CalendarWarnings { get; }
     public IReadOnlyList<IDomainEvent> DomainEvents { get; }
 
     private TripPlan(
@@ -101,6 +104,7 @@ public sealed class TripPlan
         DestinationSelection destination,
         IReadOnlyList<TripDay> days,
         IReadOnlyList<TripManualStay> manualStays,
+        TripExpenseEstimates expenseEstimates,
         DateTimeOffset createdAt,
         DateTimeOffset updatedAt,
         IReadOnlyList<IDomainEvent> events
@@ -114,19 +118,36 @@ public sealed class TripPlan
         Destination = destination;
         Days = days;
         ManualStays = manualStays;
+        ExpenseEstimates = expenseEstimates;
         CreatedAt = createdAt;
         UpdatedAt = updatedAt;
         DomainEvents = events;
         var subtotal = days.SelectMany(d => d.Blocks)
             .Aggregate(0L, (sum, block) => checked(sum + (block.Estimate?.MinorUnits ?? 0)));
-        KnownUserEstimateSubtotal = PlanningMoney.FormatMinorUnits(subtotal);
+        KnownCalendarEstimateSubtotal = PlanningMoney.FormatMinorUnits(subtotal);
+        var total = checked(subtotal + expenseEstimates.MinorUnits);
+        KnownUserEstimateSubtotal = PlanningMoney.FormatMinorUnits(total);
         UnknownEstimateCount = days.SelectMany(d => d.Blocks).Count(b => b.Estimate is null);
+        var overlap = days.Any(HasOverlappingTimes);
+        CalendarWarnings = EstimateWarnings(overlap, subtotal, brief.TotalBudget);
+        Warnings =
+            total == subtotal
+                ? CalendarWarnings
+                : EstimateWarnings(overlap, total, brief.TotalBudget);
+    }
+
+    private static IReadOnlyList<string> EstimateWarnings(
+        bool overlap,
+        long subtotal,
+        PlanningMoney? budget
+    )
+    {
         var warnings = new List<string>();
-        if (days.Any(HasOverlappingTimes))
+        if (overlap)
             warnings.Add("OverlappingTimes");
-        if (brief.TotalBudget is { } budget && subtotal > budget.MinorUnits)
+        if (budget is not null && subtotal > budget.MinorUnits)
             warnings.Add("KnownEstimateExceedsBudget");
-        Warnings = warnings.AsReadOnly();
+        return warnings.AsReadOnly();
     }
 
     public static ErrorOr<TripPlan> Create(
@@ -135,7 +156,7 @@ public sealed class TripPlan
         string title,
         TripBriefInput brief,
         DateTimeOffset now,
-        IReadOnlyList<TripBlockInput>? firstDayBlocks = null
+        TripExpenseEstimatesInput? expenseEstimates = null
     )
     {
         var parsed = TripBrief.Create(brief);
@@ -143,10 +164,7 @@ public sealed class TripPlan
             return parsed.Errors;
         var days = Enumerable
             .Range(0, parsed.Value.EndDate.DayNumber - parsed.Value.StartDate.DayNumber + 1)
-            .Select(offset => new TripDayInput(
-                parsed.Value.StartDate.AddDays(offset),
-                offset == 0 ? firstDayBlocks ?? [] : []
-            ))
+            .Select(offset => new TripDayInput(parsed.Value.StartDate.AddDays(offset), []))
             .ToArray();
         var restored = Restore(
             tripId,
@@ -157,7 +175,8 @@ public sealed class TripPlan
             CityCatalogue.Find(brief.DestinationId).Value,
             days,
             now,
-            now
+            now,
+            expenseEstimates: expenseEstimates
         );
         if (restored.IsError)
             return restored.Errors;
@@ -171,6 +190,7 @@ public sealed class TripPlan
             plan.Destination,
             plan.Days,
             [],
+            plan.ExpenseEstimates,
             now,
             now,
             Array.AsReadOnly<IDomainEvent>([new TripPlanCreated(tripId, now)])
@@ -187,7 +207,8 @@ public sealed class TripPlan
         IReadOnlyList<TripDayInput> days,
         DateTimeOffset createdAt,
         DateTimeOffset updatedAt,
-        IReadOnlyList<TripStayInput>? manualStays = null
+        IReadOnlyList<TripStayInput>? manualStays = null,
+        TripExpenseEstimatesInput? expenseEstimates = null
     )
     {
         var parsed = TripBrief.Create(brief);
@@ -196,6 +217,9 @@ public sealed class TripPlan
         var stays = ValidateStays(manualStays ?? [], parsed.Value, TripErrors.InvalidInput);
         if (stays.IsError)
             return stays.Errors;
+        var expenses = TripExpenseEstimates.Create(expenseEstimates, parsed.Value.Currency);
+        if (expenses.IsError)
+            return expenses.Errors;
         return Restore(
             tripId,
             owner,
@@ -206,7 +230,8 @@ public sealed class TripPlan
             days,
             createdAt,
             updatedAt,
-            stays.Value
+            stays.Value,
+            expenses.Value
         );
     }
 
@@ -220,7 +245,8 @@ public sealed class TripPlan
         IReadOnlyList<TripDayInput> days,
         DateTimeOffset createdAt,
         DateTimeOffset updatedAt,
-        IReadOnlyList<TripManualStay> manualStays
+        IReadOnlyList<TripManualStay> manualStays,
+        TripExpenseEstimates expenseEstimates
     )
     {
         if (
@@ -271,6 +297,7 @@ public sealed class TripPlan
             destination,
             validDays.AsReadOnly(),
             manualStays,
+            expenseEstimates,
             createdAt,
             updatedAt,
             Array.Empty<IDomainEvent>()
@@ -289,7 +316,8 @@ public sealed class TripPlan
         TripBriefInput brief,
         IReadOnlyList<TripDayInput> days,
         DateTimeOffset now,
-        IReadOnlyList<TripStayInput> manualStays
+        IReadOnlyList<TripStayInput> manualStays,
+        TripExpenseEstimatesInput? expenseEstimates = null
     )
     {
         var parsed = TripBrief.Create(brief);
@@ -302,6 +330,14 @@ public sealed class TripPlan
         var stays = ValidateStays(manualStays, parsed.Value, rangeError);
         if (stays.IsError)
             return stays.Errors;
+        if (ExpenseEstimates.HasAmounts && Brief.Currency != parsed.Value.Currency)
+            return TripErrors.CurrencyChangeRequiresClearingExpenses;
+        var expenses = TripExpenseEstimates.Create(
+            expenseEstimates ?? ExpenseEstimates.ToInput(),
+            parsed.Value.Currency
+        );
+        if (expenses.IsError)
+            return expenses.Errors;
         if (ManualStays.Count > 0 && Brief.DestinationId != parsed.Value.DestinationId)
             return TripErrors.DestinationChangeRequiresRemovingStay;
         if (
@@ -333,7 +369,8 @@ public sealed class TripPlan
             days,
             CreatedAt,
             UpdatedAt,
-            stays.Value
+            stays.Value,
+            expenses.Value
         );
         if (candidate.IsError)
             return candidate.Errors;
@@ -358,6 +395,7 @@ public sealed class TripPlan
             metadata,
             candidate.Value.Days,
             candidate.Value.ManualStays,
+            candidate.Value.ExpenseEstimates,
             CreatedAt,
             now,
             Array.AsReadOnly<IDomainEvent>([new TripPlanRevised(TripId, Revision + 1, now)])
@@ -370,6 +408,7 @@ public sealed class TripPlan
         Title == other.Title
         && Brief.HasSameValues(other.Brief)
         && ManualStays.SequenceEqual(other.ManualStays)
+        && ExpenseEstimates == other.ExpenseEstimates
         && Days.Count == other.Days.Count
         && Days.Zip(other.Days)
             .All(pair =>

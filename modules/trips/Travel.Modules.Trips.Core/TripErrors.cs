@@ -33,6 +33,11 @@ public static class TripErrors
             "Trips.BriefChangeRequiresEmptyPlan",
             "Clear blocks before changing destination or currency."
         );
+    public static Error CurrencyChangeRequiresClearingExpenses =>
+        Error.Conflict(
+            "Trips.CurrencyChangeRequiresClearingExpenses",
+            "Clear trip expenses before changing currency."
+        );
     public static Error DateRangeWouldExcludeStay =>
         Error.Conflict(
             "Trips.DateRangeWouldExcludeStay",

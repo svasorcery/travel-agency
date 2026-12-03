@@ -11,6 +11,7 @@ import {
   type TripManualStay,
   type TripSummary,
   TripsApiService,
+  type TripWorkspaceExpenseEstimates,
   type TripWorkspacePlan,
   tripDate,
   tripDates,
@@ -21,6 +22,7 @@ import {
   tripWorkspaceWrite,
 } from '@travel/api-client';
 import { firstValueFrom, type Observable, Subject, takeUntil } from 'rxjs';
+import { normalizeTripExpenses } from './trip-expense-input';
 import { TripsAuthService } from './trips-auth.service';
 import { TripsAvailabilityService } from './trips-availability.service';
 import { TripsOptionSaveState } from './trips-option-save-state.service';
@@ -126,11 +128,16 @@ export class TripsStateService {
   readonly totals = computed(() => {
     const d = this.buffer();
     try {
-      return d ? tripTotals(d) : null;
+      return d ? tripTotals(this.normalizeWorkspaceExpenses(d)) : null;
     } catch {
       return null;
     }
   });
+  private normalizeWorkspaceExpenses(draft: ReplaceTripWorkspace): ReplaceTripWorkspace {
+    return draft.expenseEstimates
+      ? { ...draft, expenseEstimates: normalizeTripExpenses(draft.expenseEstimates) }
+      : draft;
+  }
   private setSaved(plan: TripWorkspacePlan | null): void {
     const previous = this.saved()?.destination,
       next = plan?.destination;
@@ -613,6 +620,16 @@ export class TripsStateService {
       return false;
     }
     const blocks = d.days.flatMap((day) => day.blocks);
+    if (
+      brief.currency !== d.brief.currency &&
+      (saved?.expenseEstimates?.meals ||
+        saved?.expenseEstimates?.transfers ||
+        d.expenseEstimates?.meals ||
+        d.expenseEstimates?.transfers)
+    ) {
+      this.validation('Очистите оценки питания и трансфера и сохраните план перед сменой валюты.');
+      return false;
+    }
     if (blocks.length && (brief.destinationId !== d.brief.destinationId || brief.currency !== d.brief.currency)) {
       this.validation('Сначала удалите все блоки, чтобы изменить город или валюту.');
       return false;
@@ -701,6 +718,12 @@ export class TripsStateService {
           blocks: day.blocks.map((b) => (b.blockId === blockId ? { ...b, ...patch } : b)),
         })),
       });
+  }
+  updateExpenseEstimate(kind: keyof TripWorkspaceExpenseEstimates, value: string): void {
+    const draft = this.buffer();
+    if (draft?.expenseEstimates) {
+      this.edit({ ...draft, expenseEstimates: { ...draft.expenseEstimates, [kind]: value === '' ? null : value } });
+    }
   }
   removeBlock(blockId: string): void {
     const d = this.buffer();
@@ -872,7 +895,7 @@ export class TripsStateService {
     if (!draft) return;
     let body: ReplaceTripWorkspace;
     try {
-      body = kind === 'delete' ? draft : decodeTripWorkspaceWrite(draft);
+      body = kind === 'delete' ? draft : decodeTripWorkspaceWrite(this.normalizeWorkspaceExpenses(draft));
     } catch {
       this.validation('Проверьте название, даты, участников, текст, время и суммы. Изменения не отправлены.');
       return;

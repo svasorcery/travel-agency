@@ -4,11 +4,6 @@ using Travel.Modules.Trips.Core.Options;
 
 namespace Travel.Modules.Trips.Application.SavedOptions;
 
-public sealed record SavedOptionExpenseEstimates(string? Meals = null, string? Transfers = null)
-{
-    public override string ToString() => nameof(SavedOptionExpenseEstimates);
-}
-
 public sealed record SavedOptionSelection(
     Guid TripId,
     DateTimeOffset ExpiresAtUtc,

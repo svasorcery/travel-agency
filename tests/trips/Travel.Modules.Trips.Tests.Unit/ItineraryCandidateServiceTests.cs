@@ -28,6 +28,20 @@ public sealed class ItineraryCandidateServiceTests
     }
 
     [Fact]
+    public async Task Whole_trip_expenses_allow_generation_and_remain_in_the_projected_plan()
+    {
+        var fixture = new Fixture();
+        fixture.SetPlan(expenseEstimates: new("4500.20", "0.00"));
+
+        (await fixture.Generate(fixture.Plan.Revision)).IsError.ShouldBeFalse();
+
+        var projected = fixture.Codec.ReservedPlan.ShouldNotBeNull();
+        projected.ExpenseEstimates.ShouldBe(fixture.Plan.ExpenseEstimates);
+        projected.Days.SelectMany(day => day.Blocks).ShouldNotBeEmpty();
+        fixture.AssertNoWrites();
+    }
+
+    [Fact]
     public async Task Explicit_v2_supports_saved_petersburg_and_legacy_stays_source_free()
     {
         var f = new Fixture();
@@ -660,7 +674,8 @@ public sealed class ItineraryCandidateServiceTests
             int offset = 0,
             bool block = false,
             IReadOnlyList<string>? interests = null,
-            bool manualStay = false
+            bool manualStay = false,
+            TripExpenseEstimatesInput? expenseEstimates = null
         )
         {
             var date = DateOnly.FromDateTime(ItineraryTestFacts.Now.DateTime).AddDays(offset);
@@ -681,7 +696,8 @@ public sealed class ItineraryCandidateServiceTests
                     TripPlanTests.Owner,
                     "FICTIONAL private plan",
                     brief,
-                    ItineraryTestFacts.Now.AddDays(-1)
+                    ItineraryTestFacts.Now.AddDays(-1),
+                    expenseEstimates
                 )
                 .Value;
             if (block)
@@ -879,6 +895,9 @@ public sealed class ItineraryCandidateServiceTests
         internal int? ReservedSize { get; set; }
 
         public ErrorOr<string> Serialize(TripPlan plan) => throw new InvalidOperationException();
+
+        public ErrorOr<string> SerializeWorkspace(TripPlan plan, bool includeExpenseEstimates) =>
+            throw new InvalidOperationException();
 
         public ErrorOr<TripPlan> Deserialize(string text, TripPlanRecord row, int schemaVersion) =>
             Current;

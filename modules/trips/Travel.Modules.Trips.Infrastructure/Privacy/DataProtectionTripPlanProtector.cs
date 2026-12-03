@@ -12,6 +12,7 @@ public sealed class DataProtectionTripPlanProtector(TripsProtectionProvider prov
 {
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private const string V2Prefix = "v2:";
+    private const string V3Prefix = "v3:";
 
     private static string[] Purpose(TripPlanBinding binding, int schemaVersion) =>
         [
@@ -34,7 +35,7 @@ public sealed class DataProtectionTripPlanProtector(TripsProtectionProvider prov
     )
     {
         ct.ThrowIfCancellationRequested();
-        if (!Valid(binding) || schemaVersion is not (1 or 2))
+        if (!Valid(binding) || schemaVersion is not (1 or 2 or 3))
             return Task.FromResult<ErrorOr<string>>(TripErrors.InvalidInput);
         byte[]? bytes = null;
         try
@@ -46,8 +47,7 @@ public sealed class DataProtectionTripPlanProtector(TripsProtectionProvider prov
             return Task.FromResult<ErrorOr<string>>(
                 protectedBytes.IsError
                     ? TripErrors.Unavailable
-                    : (schemaVersion == 2 ? V2Prefix : "")
-                        + Convert.ToBase64String(protectedBytes.Value)
+                    : Prefix(schemaVersion) + Convert.ToBase64String(protectedBytes.Value)
             );
         }
         catch (EncoderFallbackException)
@@ -70,8 +70,11 @@ public sealed class DataProtectionTripPlanProtector(TripsProtectionProvider prov
         ct.ThrowIfCancellationRequested();
         if (!Valid(binding) || string.IsNullOrEmpty(envelope) || envelope.Length > 200000)
             return Task.FromResult<ErrorOr<UnprotectedTripPlan>>(TripErrors.Unavailable);
-        var schemaVersion = envelope.StartsWith(V2Prefix, StringComparison.Ordinal) ? 2 : 1;
-        var base64 = schemaVersion == 2 ? envelope[V2Prefix.Length..] : envelope;
+        var schemaVersion =
+            envelope.StartsWith(V3Prefix, StringComparison.Ordinal) ? 3
+            : envelope.StartsWith(V2Prefix, StringComparison.Ordinal) ? 2
+            : 1;
+        var base64 = envelope[Prefix(schemaVersion).Length..];
         try
         {
             // A colon in any unknown prefix is outside the Base64 alphabet.
@@ -100,4 +103,12 @@ public sealed class DataProtectionTripPlanProtector(TripsProtectionProvider prov
             return Task.FromResult<ErrorOr<UnprotectedTripPlan>>(TripErrors.Unavailable);
         }
     }
+
+    private static string Prefix(int schemaVersion) =>
+        schemaVersion switch
+        {
+            3 => V3Prefix,
+            2 => V2Prefix,
+            _ => "",
+        };
 }

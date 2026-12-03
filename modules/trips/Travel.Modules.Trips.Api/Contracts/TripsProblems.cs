@@ -46,6 +46,7 @@ public static class TripsProblems
             or "Trips.PlanVersionRequired"
             or "Trips.DestinationChangeRequiresRemovingStay"
             or "Trips.BriefChangeRequiresEmptyPlan"
+            or "Trips.CurrencyChangeRequiresClearingExpenses"
             or "Trips.RevisionExhausted"
             or "Trips.ItineraryRequiresEmptyPlan" => 409,
             "Trips.Unavailable" or "Trips.ItineraryUnavailable" or "Trips.OptionUnavailable" => 503,

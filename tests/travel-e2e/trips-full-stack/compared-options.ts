@@ -28,12 +28,10 @@ function watchTripWrites(page: Page, port: number, posts: string[]) {
 }
 
 async function savedExpenseFields(page: Page, meals: string, transfers: string, subtotal: string) {
-  const blocks = page.locator('.day').first().locator('fieldset.block');
-  await expect(blocks).toHaveCount(2);
-  await expect(blocks.nth(0).getByRole('textbox', { name: 'Название блока' })).toHaveValue('Питание за всю поездку');
-  await expect(blocks.nth(1).getByRole('textbox', { name: 'Название блока' })).toHaveValue('Трансфер за всю поездку');
-  const mealField = blocks.nth(0).getByRole('textbox', { name: 'Ваша оценка, RUB' });
-  const transferField = blocks.nth(1).getByRole('textbox', { name: 'Ваша оценка, RUB' });
+  await expect(page.locator('.day fieldset.block')).toHaveCount(0);
+  const expenses = page.getByRole('group', { name: 'Питание и трансфер за всю поездку' });
+  const mealField = expenses.getByRole('textbox', { name: 'Питание, RUB' });
+  const transferField = expenses.getByRole('textbox', { name: 'Трансфер, RUB' });
   await expect(mealField).toHaveValue(meals);
   await expect(transferField).toHaveValue(transfers);
   await expect(page.locator('.estimates strong')).toHaveText(`${subtotal} RUB`);
@@ -350,8 +348,8 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   if (restoredExpenses) {
     mark('compare-budget-edit');
     const workspace = `/api/trips/${id}/workspace-v2`;
-    await restoredExpenses.mealField.fill('4750.25');
-    await restoredExpenses.transferField.fill('650.00');
+    await restoredExpenses.mealField.fill('4 750,25');
+    await restoredExpenses.transferField.fill('650,00');
     const updated = await observeResponse(
       cold.page.waitForResponse(
         (response) => response.request().method() === 'PUT' && new URL(response.url()).pathname === workspace,

@@ -139,7 +139,7 @@ The system SHALL preserve the exact dated offer, v2 package identity, programme 
 
 ### Requirement: Keep the selected option's editable expense estimates
 
-The optional expense estimates SHALL accept only entered meal and transfer amounts for categories marked unpriced in the protected selection. The server SHALL use the selected brief's currency and ordinary planning-money validation. The first save SHALL store each supplied amount, including zero, as one editable whole-trip expense block on the first plan day in revision 1. The original offer facts SHALL remain in the protected historical snapshot. Empty estimates SHALL remain absent. A replay SHALL leave the committed entries and revision intact.
+The optional expense estimates SHALL accept only entered meal and transfer amounts for categories marked unpriced in the protected selection. Missing or null category values SHALL mean no supplied amount. The server SHALL use the selected brief's currency and ordinary planning-money validation. The first save SHALL store each supplied amount, including zero, in the editable whole-trip budget at revision 1. The original offer facts SHALL remain in the protected historical snapshot. A replay SHALL leave the committed entries and revision intact.
 
 #### Scenario: Edit the budget after a cold reopen
 

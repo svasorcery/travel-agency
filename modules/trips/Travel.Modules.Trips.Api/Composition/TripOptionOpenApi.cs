@@ -118,6 +118,8 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
                 cancellationToken: ct
             );
             body.AdditionalPropertiesAllowed = false;
+            if (save && body.Properties is not null)
+                body.Properties["expenseEstimates"] = TripWorkspaceOpenApi.ExpensesSchema();
             operation.RequestBody = new OpenApiRequestBody
             {
                 Required = true,

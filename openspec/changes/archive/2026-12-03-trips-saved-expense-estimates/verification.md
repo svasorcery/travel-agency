@@ -1,5 +1,5 @@
 ## Local verification
 
-- Nine saved-option HTTP tests and 505 Trips domain unit tests passed. The full web and API-client test suites, three Nx lint targets and the Trips stack checks passed.
-- December Testing Chromium run `12c46d05d5a8aa707d19596a979d2152` passed on the feature worktree based on `fdd7e6f`. After restarting Host, Keycloak and PostgreSQL, the owner saw meal and transfer estimates of 4,500.00 and 0.00 RUB. The ordinary workspace update saved 4,750.25 and 650.00 RUB at revision 2. A fresh owner session reopened the revised 5,400.25 RUB subtotal and the original historical offer. The test confirmed one comparison, one selection save, one workspace update and a foreign-owner 404. Cleanup passed.
-- Browser receipt SHA-256 `631714c8f31e0bae987d5141c972e492344695319fee3ea09abb8606a97a0780`.
+- After review, 22 HTTP and protection tests and 506 Trips domain tests passed. They cover nullable estimates, protected format 3, legacy workspace edits, clearing the estimates and the projected walking plan. The full web and API-client test suites, 78 focused walking tests, three Nx lint targets and the Trips stack checks passed.
+- December Testing Chromium run `a1aa7bff7070ad450e0afa5164b6e756` passed at 390 px with map v2. After restarting Host, Keycloak and PostgreSQL, the owner saw 4,500.00 and 0.00 RUB in the budget on an empty calendar. The owner entered `4 750,25` and `650,00` and saved revision 2. A fresh owner session reopened the revised 5,400.25 RUB subtotal and the original historical offer. The test confirmed one comparison, one selection save, one workspace update and a foreign-owner 404. Cleanup passed.
+- Browser receipt SHA-256 `e59f80bd1a4d0f63e588a45b189c88ceb503b0c331001e66a2021de5e603d19a`.

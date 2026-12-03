@@ -51,6 +51,11 @@ export interface ReplaceTrip extends CreateTrip {
 export interface ReplaceTripWorkspace extends CreateTrip {
   days: TripDay[];
   manualStays: TripManualStay[];
+  expenseEstimates?: TripWorkspaceExpenseEstimates;
+}
+export interface TripWorkspaceExpenseEstimates {
+  meals: string | null;
+  transfers: string | null;
 }
 export interface TripDestination {
   destinationId: TripCity;
@@ -73,8 +78,10 @@ export interface TripPlan extends ReplaceTrip {
   unknownEstimateCount: number;
   warnings: TripWarning[];
 }
-export type TripWorkspacePlan = TripPlan &
-  ({ manualStays?: never } | { manualStay?: never; manualStays: TripManualStay[] });
+export type TripWorkspacePlan = TripPlan & { expenseEstimates?: TripWorkspaceExpenseEstimates } & (
+    | { manualStays?: never }
+    | { manualStay?: never; manualStays: TripManualStay[] }
+  );
 export interface TripSummary {
   tripId: string;
   revision: string;

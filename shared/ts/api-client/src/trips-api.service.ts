@@ -25,6 +25,9 @@ export class TripsApiService {
     if (revision !== undefined) h = h.set('If-Match', '"' + tripRevision(revision) + '"');
     return h;
   }
+  private workspaceHeaders(token: string | null, revision?: string): HttpHeaders {
+    return this.headers(token, revision).set('X-Trips-Workspace-Expenses', '1');
+  }
   destinations(token: string | null) {
     return this.http
       .get('/api/trips/destinations', {
@@ -66,7 +69,7 @@ export class TripsApiService {
     const tripId = tripGuid(id);
     return this.http
       .get('/api/trips/' + tripId + '/workspace-v2', {
-        headers: this.headers(token),
+        headers: this.workspaceHeaders(token),
         observe: 'response',
         responseType: 'text',
         transferCache: false,
@@ -107,7 +110,7 @@ export class TripsApiService {
     return this.http
       .request('PUT', '/api/trips/' + tripId + '/workspace-v2', {
         body: request,
-        headers: this.headers(token, revision),
+        headers: this.workspaceHeaders(token, revision),
         observe: 'response',
         responseType: 'text',
         transferCache: false,

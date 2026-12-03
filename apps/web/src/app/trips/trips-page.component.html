@@ -752,6 +752,28 @@
                 }
                 <app-trips-flight-calendar-cards [cards]="flightsInCalendar().after" heading="После окончания поездки" />
               </div>
+              @if (plan.expenseEstimates; as expenses) {
+                <fieldset class="estimates">
+                  <legend>Питание и трансфер за всю поездку</legend>
+                  <div class="fields">
+                    <label for="trip-expense-meals">Питание, {{ plan.brief.currency }}</label>
+                    <input
+                      id="trip-expense-meals" name="expense-meals" type="text" inputmode="decimal" maxlength="18"
+                      [ngModel]="expenses.meals ?? ''" (ngModelChange)="state.updateExpenseEstimate('meals', $event)"
+                      [attr.aria-invalid]="errorField() === 'trip-expense-meals' ? 'true' : null"
+                      aria-describedby="trip-expense-help trip-status"
+                    />
+                    <label for="trip-expense-transfers">Трансфер, {{ plan.brief.currency }}</label>
+                    <input
+                      id="trip-expense-transfers" name="expense-transfers" type="text" inputmode="decimal" maxlength="18"
+                      [ngModel]="expenses.transfers ?? ''" (ngModelChange)="state.updateExpenseEstimate('transfers', $event)"
+                      [attr.aria-invalid]="errorField() === 'trip-expense-transfers' ? 'true' : null"
+                      aria-describedby="trip-expense-help trip-status"
+                    />
+                  </div>
+                  <small id="trip-expense-help">Суммы за всю группу, например 4 750,25.</small>
+                </fieldset>
+              }
               @if (state.totals(); as totals) {
                 <section
                   class="estimates"

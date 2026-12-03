@@ -5,6 +5,7 @@ import { TestBed } from '@angular/core/testing';
 import {
   decodeTripItineraryCandidateV2 as decodeTripItineraryCandidate,
   decodeTripPlan,
+  decodeTripWorkspacePlan,
   type TripPlan,
   TripsApiService,
 } from '@travel/api-client';
@@ -223,9 +224,14 @@ describe('Trips ephemeral candidate and retained M1 adoption', () => {
     expect(s.api.replace).not.toHaveBeenCalled();
   });
   it.each(['owner-first', 'availability-first'])(
-    'stages only after BOTH successful reads (%s), with ordinary IDs and no autosave',
+    'stages only after BOTH successful reads (%s), keeping budget estimates and ordinary IDs',
     async (order) => {
-      const s = await setup();
+      const withExpenses = decodeTripWorkspacePlan({
+        ...plan(),
+        expenseEstimates: { meals: '4500.20', transfers: '0.00' },
+        knownUserEstimateSubtotal: '4500.20',
+      });
+      const s = await setup(withExpenses);
       await activate(s);
       await generate(s);
       const before = structuredClone(s.editor.buffer()),
@@ -237,15 +243,16 @@ describe('Trips ephemeral candidate and retained M1 adoption', () => {
       expect(s.state.pending()).toBe('checking-adoption');
       expect(await s.state.adopt()).toBe(false);
       expect(s.api.detail).toHaveBeenCalledTimes(2);
-      if (order === 'owner-first') owner.next(plan());
+      if (order === 'owner-first') owner.next(withExpenses);
       else request.flush(bytes(ready));
       await settle();
       expect(s.editor.buffer()).toEqual(before);
       if (order === 'owner-first') request.flush(bytes(ready));
-      else owner.next(plan());
+      else owner.next(withExpenses);
       expect(await adopted).toBe(true);
       expect(s.editor.buffer()?.title).toBe(before?.title);
       expect(s.editor.buffer()?.brief).toEqual(before?.brief);
+      expect(s.editor.buffer()?.expenseEstimates).toEqual(withExpenses.expenseEstimates);
       expect(s.editor.baseline()?.revision).toBe('1');
       expect(s.editor.buffer()?.days[0].blocks[0]).toEqual({
         blockId: '8fd322c5-822e-45b0-aeee-707fbca031d5',
@@ -259,9 +266,20 @@ describe('Trips ephemeral candidate and retained M1 adoption', () => {
       expect(s.state.preview()).toBeNull();
       expect(s.state.status()).toBe('staged');
       expect(s.api.replace).not.toHaveBeenCalled();
-      s.api.replace.mockReturnValue(of({ ...plan(), revision: '2', days: required(s.editor.buffer()).days }));
+      s.editor.updateExpenseEstimate('transfers', ' 650,50 ');
+      expect(s.editor.totals()?.subtotal).toBe('5150.70');
+      s.api.replace.mockReturnValue(
+        of({
+          ...withExpenses,
+          revision: '2',
+          expenseEstimates: { meals: '4500.20', transfers: '650.50' },
+          knownUserEstimateSubtotal: '5150.70',
+          days: required(s.editor.buffer()).days,
+        }),
+      );
       await s.editor.save();
       expect(s.api.replace.mock.calls[0][1]).toBe('1');
+      expect(s.api.replace.mock.calls[0][2].expenseEstimates).toEqual({ meals: '4500.20', transfers: '650.50' });
       expect(s.api.replace.mock.calls[0][2].days[0].blocks[0]).not.toHaveProperty('facts');
     },
   );
