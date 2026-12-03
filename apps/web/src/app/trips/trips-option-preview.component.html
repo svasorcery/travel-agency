@@ -59,7 +59,7 @@
               [options]="comparedOptions()"
               [names]="names()"
               [estimates]="current.estimates ?? []"
-              (estimatesChange)="updateEstimates($event)"
+              (estimateChange)="updateEstimate($event.index, $event.kind, $event.value)"
             />
             <div class="cards">
               @for (item of comparison.items; track $index; let i = $index) {
@@ -88,7 +88,10 @@
             </div>
           </fieldset>
           @if (!editor.optionSave.phase()) {
-            <button type="button" id="trip-option-save" [disabled]="!current.selection" (click)="save()">
+            @if (current.selection && expenseEstimatesForSave() === null) {
+              <p role="status">Проверьте оценки питания и трансфера в выбранном варианте.</p>
+            }
+            <button type="button" id="trip-option-save" [disabled]="!current.selection || expenseEstimatesForSave() === null" (click)="save()">
               Сохранить поездку
             </button>
           }

@@ -29,6 +29,8 @@ export const stages = [
   'compare-keyboard-save',
   'compare-cold-control',
   'compare-cold-reopen',
+  'compare-budget-edit',
+  'compare-budget-reopen',
   'saved-option-b',
   'saved-option-cold',
   'saved-option-catalogue-a',

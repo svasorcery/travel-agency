@@ -15,6 +15,7 @@ public sealed class SavedOptionService(
         OwnerIdentity owner,
         string token,
         string? title,
+        TripExpenseEstimatesInput? expenseEstimates,
         Func<TripOptionPreview, bool> admissible,
         CancellationToken ct
     )
@@ -30,12 +31,25 @@ public sealed class SavedOptionService(
         {
             if (!admissible(selected.Preview))
                 return TripErrors.SelectionUnavailable;
+            var unpriced = selected.Preview.Option?.Price.UnpricedExpenses ?? [];
+            if (
+                (
+                    expenseEstimates?.Meals is not null
+                    && !unpriced.Contains("meals", StringComparer.Ordinal)
+                )
+                || (
+                    expenseEstimates?.Transfers is not null
+                    && !unpriced.Contains("transfers", StringComparer.Ordinal)
+                )
+            )
+                return TripErrors.InvalidInput;
             var name = string.IsNullOrWhiteSpace(title) ? DefaultTitle(selected.Brief) : title;
             var row = await plans.PrepareNewAsync(
                 selected.TripId,
                 owner,
                 name,
                 selected.Brief,
+                expenseEstimates,
                 cancellation
             );
             if (row.IsError)

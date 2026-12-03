@@ -184,7 +184,8 @@ public sealed class ItineraryCandidateService(
                 days,
                 original.CreatedAt,
                 original.UpdatedAt,
-                original.ManualStays.Select(stay => stay.ToInput()).ToArray()
+                original.ManualStays.Select(stay => stay.ToInput()).ToArray(),
+                original.ExpenseEstimates.ToInput()
             );
             if (projected.IsError)
                 return Unavailable();

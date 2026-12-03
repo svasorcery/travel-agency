@@ -159,6 +159,7 @@ internal static class TripOptionRoutes
                         || p.Value.ValueKind == JsonValueKind.String
                     )
                 )
+                || (p.NameEquals("expenseEstimates") && TripExpenseRequests.ValidEstimates(p.Value))
             );
     }
 

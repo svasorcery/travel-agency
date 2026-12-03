@@ -47,17 +47,34 @@ internal sealed class TripWorkspaceOpenApi : IOpenApiOperationTransformer
             typeof(TripStayInput),
             cancellationToken: ct
         );
-        var legacyDetail = Detail(fields, "manualStay", stay, required: false);
+        var expenses = versioned ? ExpensesSchema() : null;
+        var legacyDetail = Detail(fields, "manualStay", stay, required: false, expenses);
         var detail = versioned
             ? new OpenApiSchema
             {
                 OneOf =
                 [
                     legacyDetail,
-                    Detail(fields, "manualStays", Stays(stay, 2), required: true),
+                    Detail(fields, "manualStays", Stays(stay, 2), required: true, expenses),
                 ],
             }
             : legacyDetail;
+
+        if (versioned)
+        {
+            operation.Parameters ??= [];
+            operation.Parameters.Add(
+                new OpenApiParameter
+                {
+                    Name = TripExpenseRequests.WorkspaceHeader,
+                    In = ParameterLocation.Header,
+                    Required = false,
+                    Description =
+                        "Set to 1 to read and edit whole-trip meal and transfer estimates.",
+                    Schema = new OpenApiSchema { Type = JsonSchemaType.String, Pattern = "^1$" },
+                }
+            );
+        }
 
         var responses = operation.Responses ??= new OpenApiResponses();
         responses["200"] = new OpenApiResponse
@@ -92,6 +109,7 @@ internal sealed class TripWorkspaceOpenApi : IOpenApiOperationTransformer
             {
                 body.Required.Add("manualStays");
                 body.Properties!["manualStays"] = Stays(stay, 0);
+                body.Properties["expenseEstimates"] = ExpensesSchema(allowNull: true);
             }
             operation.RequestBody = new OpenApiRequestBody
             {
@@ -128,7 +146,8 @@ internal sealed class TripWorkspaceOpenApi : IOpenApiOperationTransformer
         OpenApiSchema fields,
         string staysField,
         IOpenApiSchema stays,
-        bool required
+        bool required,
+        IOpenApiSchema? expenses
     )
     {
         var properties = new Dictionary<string, IOpenApiSchema>(fields.Properties!);
@@ -136,12 +155,33 @@ internal sealed class TripWorkspaceOpenApi : IOpenApiOperationTransformer
         properties.Add(staysField, stays);
         if (required)
             requiredFields.Add(staysField);
+        if (expenses is not null)
+            properties.Add("expenseEstimates", expenses);
         return new OpenApiSchema
         {
             Type = JsonSchemaType.Object,
             Properties = properties,
             Required = requiredFields,
             AdditionalPropertiesAllowed = false,
+        };
+    }
+
+    internal static OpenApiSchema ExpensesSchema(bool allowNull = false)
+    {
+        var amount = new OpenApiSchema
+        {
+            Type = JsonSchemaType.String | JsonSchemaType.Null,
+            Pattern = "^(0|[1-9][0-9]{0,8})(\\.[0-9]{2})?$",
+        };
+        return new OpenApiSchema
+        {
+            Type = JsonSchemaType.Object | (allowNull ? JsonSchemaType.Null : default),
+            AdditionalPropertiesAllowed = false,
+            Properties = new Dictionary<string, IOpenApiSchema>
+            {
+                ["meals"] = amount,
+                ["transfers"] = amount,
+            },
         };
     }
 

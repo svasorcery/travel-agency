@@ -11,6 +11,81 @@ public sealed class TripsManualStayHttpTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task Workspace_expenses_use_the_opt_in_view_and_survive_a_legacy_edit()
+    {
+        const string header = "X-Trips-Workspace-Expenses";
+        await using var fixture = await TripsHttpFixture.Start();
+        var (path, command) = await CreateWorkspace(fixture);
+        var workspace = path + "/workspace-v2";
+        command["manualStays"] = new JsonArray();
+        command["brief"]!["totalBudget"] = "10000.00";
+        command["expenseEstimates"] = new JsonObject
+        {
+            ["meals"] = "15000.25",
+            ["transfers"] = null,
+        };
+
+        using var unnegotiated = await TripsHttpTests.Put(
+            fixture.Client,
+            workspace,
+            command.ToJsonString(),
+            "\"1\""
+        );
+        unnegotiated.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        fixture.Client.DefaultRequestHeaders.Add(header, "1");
+        using var saved = await TripsHttpTests.Put(
+            fixture.Client,
+            workspace,
+            command.ToJsonString(),
+            "\"1\""
+        );
+        saved.StatusCode.ShouldBe(HttpStatusCode.OK);
+        saved.Headers.ETag!.Tag.ShouldBe("\"2\"");
+        var withExpenses = JsonNode.Parse(await saved.Content.ReadAsStringAsync(Ct))!;
+        withExpenses["expenseEstimates"]!["meals"]!.GetValue<string>().ShouldBe("15000.25");
+        withExpenses["knownUserEstimateSubtotal"]!.GetValue<string>().ShouldBe("15000.25");
+        withExpenses["warnings"]!
+            .AsArray()
+            .Select(value => value!.GetValue<string>())
+            .ShouldBe(["KnownEstimateExceedsBudget"]);
+        fixture.Store.Rows.Values.Single().ProtectedPayload.ShouldStartWith("v3:");
+
+        fixture.Client.DefaultRequestHeaders.Remove(header);
+        using var previousView = await fixture.Client.GetAsync(workspace, Ct);
+        previousView.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var prior = JsonNode.Parse(await previousView.Content.ReadAsStringAsync(Ct))!.AsObject();
+        prior.ContainsKey("expenseEstimates").ShouldBeFalse();
+        prior["knownUserEstimateSubtotal"]!.GetValue<string>().ShouldBe("0.00");
+        prior["warnings"]!.AsArray().ShouldBeEmpty();
+        command.Remove("expenseEstimates").ShouldBeTrue();
+        command["title"] = "Другой заголовок";
+        using var edited = await TripsHttpTests.Put(
+            fixture.Client,
+            workspace,
+            command.ToJsonString(),
+            "\"2\""
+        );
+        edited.StatusCode.ShouldBe(HttpStatusCode.OK);
+        edited.Headers.ETag!.Tag.ShouldBe("\"3\"");
+
+        fixture.Client.DefaultRequestHeaders.Add(header, "1");
+        using var reopened = await fixture.Client.GetAsync(workspace, Ct);
+        reopened.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var current = JsonNode.Parse(await reopened.Content.ReadAsStringAsync(Ct))!;
+        current["expenseEstimates"]!["meals"]!.GetValue<string>().ShouldBe("15000.25");
+        current["title"]!.GetValue<string>().ShouldBe("Другой заголовок");
+        command["expenseEstimates"] = new JsonObject { ["meals"] = null, ["transfers"] = null };
+        using var cleared = await TripsHttpTests.Put(
+            fixture.Client,
+            workspace,
+            command.ToJsonString(),
+            "\"3\""
+        );
+        cleared.StatusCode.ShouldBe(HttpStatusCode.OK);
+        fixture.Store.Rows.Values.Single().ProtectedPayload.ShouldNotStartWith("v3:");
+    }
+
+    [Fact]
     public async Task Versioned_workspaces_share_the_revision_without_exposing_a_partial_legacy_detail()
     {
         await using var fixture = await TripsHttpFixture.Start();

@@ -319,6 +319,22 @@ test('comparison receipt requires a measured original POST, a working cold contr
     await writeFile(file, JSON.stringify({ ...receipt, ...patch }));
     await assert.rejects(() => implementation.requireCompletedBrowserProfile(owned), /completion receipt/);
   }
+  const decemberProfile = 'compare-spb-december-2026';
+  const december = { ...(await completionWorkspace(t, decemberProfile)), optionCatalogue: 'D', ruleBasedBrief: true };
+  const decemberFile = path.join(december.stateDir, 'evidence', 'browser-receipt.json');
+  const decemberReceipt = {
+    ...receipt,
+    profile: decemberProfile,
+    catalogue: 'D',
+    mapVersion: '2',
+    travelDates: ['2026-12-15', '2026-12-17'],
+    subtotals: ['32532.00', '33732.00'],
+    chosenArrival: '21:35',
+  };
+  await writeFile(decemberFile, JSON.stringify(decemberReceipt));
+  await assert.rejects(() => implementation.requireCompletedBrowserProfile(december), /completion receipt/);
+  await writeFile(decemberFile, JSON.stringify({ ...decemberReceipt, expensesRestoredAndEdited: true }));
+  await implementation.requireCompletedBrowserProfile(december);
 });
 
 test('completion gate requires the full receipt for its exact city and stack', async (t) => {

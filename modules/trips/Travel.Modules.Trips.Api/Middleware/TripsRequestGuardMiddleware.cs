@@ -209,7 +209,14 @@ public sealed class TripsRequestGuardMiddleware(RequestDelegate next, TripsFeatu
                     && context
                         .Request.Path.Value?.TrimEnd('/')
                         .EndsWith("/workspace-v2", StringComparison.OrdinalIgnoreCase) == true;
-                if (!Valid(bytes.AsMemory(0, length), replacement, workspaceV2))
+                if (
+                    !Valid(
+                        bytes.AsMemory(0, length),
+                        replacement,
+                        workspaceV2,
+                        workspaceV2 && TripExpenseRequests.IncludesExpenses(context.Request)
+                    )
+                )
                 {
                     await TripsProblems.Problem("Trips.InvalidInput", 400).ExecuteAsync(context);
                     return;
@@ -296,7 +303,12 @@ public sealed class TripsRequestGuardMiddleware(RequestDelegate next, TripsFeatu
         await next(context);
     }
 
-    private static bool Valid(ReadOnlyMemory<byte> bytes, bool replacement, bool workspaceV2)
+    private static bool Valid(
+        ReadOnlyMemory<byte> bytes,
+        bool replacement,
+        bool workspaceV2,
+        bool includeExpenses
+    )
     {
         try
         {
@@ -309,7 +321,8 @@ public sealed class TripsRequestGuardMiddleware(RequestDelegate next, TripsFeatu
             if (
                 !Fields(
                     root,
-                    workspaceV2 ? ["title", "brief", "days", "manualStays"]
+                    includeExpenses ? ["title", "brief", "days", "manualStays", "expenseEstimates"]
+                        : workspaceV2 ? ["title", "brief", "days", "manualStays"]
                         : replacement ? ["title", "brief", "days", "manualStay"]
                         : ["title", "brief"],
                     workspaceV2 ? ["title", "brief", "days", "manualStays"]
@@ -322,6 +335,12 @@ public sealed class TripsRequestGuardMiddleware(RequestDelegate next, TripsFeatu
                 return false;
             if (!replacement)
                 return true;
+            if (
+                root.TryGetProperty("expenseEstimates", out var expenses)
+                && expenses.ValueKind != JsonValueKind.Null
+                && !TripExpenseRequests.ValidEstimates(expenses)
+            )
+                return false;
             if (workspaceV2)
             {
                 var stays = root.GetProperty("manualStays");

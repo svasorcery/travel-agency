@@ -37,6 +37,7 @@ import {
 } from '@travel/api-client';
 import { RailSearchComponent } from '../rail/rail-search.component';
 import type { RailSelection } from '../rail/rail-state';
+import { normalizeTripExpense } from './trip-expense-input';
 import { TripsBriefReviewComponent } from './trips-brief-review.component';
 import { projectTripFlightCalendar } from './trips-flight-calendar';
 import { TripsFlightCalendarCardsComponent } from './trips-flight-calendar-cards.component';
@@ -663,6 +664,15 @@ export class TripsPageComponent {
       if (d.brief.totalBudget !== null) tripMoney(d.brief.totalBudget);
     } catch {
       return 'trip-budget';
+    }
+    if (d.expenseEstimates) {
+      for (const kind of ['meals', 'transfers'] as const) {
+        try {
+          normalizeTripExpense(d.expenseEstimates[kind]);
+        } catch {
+          return 'trip-expense-' + kind;
+        }
+      }
     }
     for (const day of d.days)
       for (const b of day.blocks) {

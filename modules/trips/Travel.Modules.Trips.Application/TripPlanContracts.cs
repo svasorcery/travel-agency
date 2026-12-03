@@ -110,6 +110,7 @@ public interface ITripPlanProtector
 public interface ITripPlanCodec
 {
     ErrorOr<string> Serialize(TripPlan plan);
+    ErrorOr<string> SerializeWorkspace(TripPlan plan, bool includeExpenseEstimates);
     ErrorOr<TripPlan> Deserialize(string plaintext, TripPlanRecord record, int schemaVersion = 1);
     ErrorOr<int> MeasureDetailBytes(TripPlan plan, bool reserveMaximumServerFields);
     ErrorOr<int> MeasurePageBytes(TripPlanPage page);

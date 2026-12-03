@@ -82,7 +82,7 @@ public sealed class CreateTripPlanEndpoint
         );
         if (result.IsError)
             return TripsEndpoint.Failure(result.FirstError);
-        var json = codec.Serialize(result.Value);
+        var json = codec.SerializeWorkspace(result.Value, includeExpenseEstimates: false);
         if (json.IsError)
             return TripsEndpoint.Failure(json.FirstError);
         context.Response.Headers.ETag =
@@ -129,7 +129,10 @@ public sealed class GetTripPlanEndpoint
         var result = await service.GetAsync(owner.Value, tripId, ct, legacyWorkspace);
         if (result.IsError)
             return TripsEndpoint.Failure(result.FirstError);
-        var json = codec.Serialize(result.Value);
+        var json = codec.SerializeWorkspace(
+            result.Value,
+            !legacyWorkspace && TripExpenseRequests.IncludesExpenses(context.Request)
+        );
         if (json.IsError)
             return TripsEndpoint.Failure(json.FirstError);
         context.Response.Headers.ETag =
@@ -162,7 +165,8 @@ public sealed class ReplaceTripPlanEndpoint
                     ? [stay]
                     : []
                 : null,
-            legacyWorkspace: true
+            legacyWorkspace: true,
+            expenseEstimates: null
         );
 
     [WolverinePut("/api/trips/{tripId:guid}/workspace-v2")]
@@ -183,7 +187,8 @@ public sealed class ReplaceTripPlanEndpoint
             codec,
             ct,
             body.ManualStays,
-            legacyWorkspace: false
+            legacyWorkspace: false,
+            expenseEstimates: body.ExpenseEstimates
         );
 
     private static async Task<IResult> Replace(
@@ -194,7 +199,8 @@ public sealed class ReplaceTripPlanEndpoint
         ITripPlanCodec codec,
         CancellationToken ct,
         IReadOnlyList<TripStayInput>? manualStays,
-        bool legacyWorkspace
+        bool legacyWorkspace,
+        TripExpenseEstimatesInput? expenseEstimates
     )
     {
         var owner = TripsEndpoint.Owner(context);
@@ -210,11 +216,15 @@ public sealed class ReplaceTripPlanEndpoint
             command,
             ct,
             manualStays,
-            legacyWorkspace
+            legacyWorkspace,
+            expenseEstimates
         );
         if (result.IsError)
             return TripsEndpoint.Failure(result.FirstError);
-        var json = codec.Serialize(result.Value);
+        var json = codec.SerializeWorkspace(
+            result.Value,
+            !legacyWorkspace && TripExpenseRequests.IncludesExpenses(context.Request)
+        );
         if (json.IsError)
             return TripsEndpoint.Failure(json.FirstError);
         context.Response.Headers.ETag =

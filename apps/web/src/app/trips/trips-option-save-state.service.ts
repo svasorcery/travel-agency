@@ -5,6 +5,7 @@ import {
   type TripBrief,
   type TripOptionPreview,
   type TripOptionSelection,
+  type TripSavedExpenseEstimates,
   TripsSavedOptionsApiService,
   tripBrief,
   tripText,
@@ -20,6 +21,7 @@ interface SaveOperation {
   title?: string;
   brief: TripBrief;
   preview: TripOptionPreview;
+  expenseEstimates?: TripSavedExpenseEstimates;
 }
 type SaveResult =
   | { kind: 'saved'; tripId: string }
@@ -55,7 +57,13 @@ export class TripsOptionSaveState {
     this.cancel.next();
     this.message.set('');
   }
-  async begin(selection: TripOptionSelection, title: string, brief: TripBrief, preview: TripOptionPreview) {
+  async begin(
+    selection: TripOptionSelection,
+    title: string,
+    brief: TripBrief,
+    preview: TripOptionPreview,
+    expenseEstimates?: TripSavedExpenseEstimates,
+  ) {
     const owner = this.auth.status();
     if (!this.browser || owner.kind !== 'authenticated' || this.phase()) return null;
     const normalizedTitle = title.trim();
@@ -72,6 +80,7 @@ export class TripsOptionSaveState {
       title: normalizedTitle || undefined,
       brief: tripBrief(brief),
       preview,
+      expenseEstimates,
     };
     this.operation.set(op);
     return this.perform(op, 'save');
@@ -102,7 +111,9 @@ export class TripsOptionSaveState {
           return null;
         }
       } else {
-        await firstValueFrom(api.save(op.selection.selectionToken, op.title, id, token).pipe(takeUntil(this.cancel)));
+        await firstValueFrom(
+          api.save(op.selection.selectionToken, op.title, id, token, op.expenseEstimates).pipe(takeUntil(this.cancel)),
+        );
         if (!this.current(op)) return null;
       }
       this.clear();

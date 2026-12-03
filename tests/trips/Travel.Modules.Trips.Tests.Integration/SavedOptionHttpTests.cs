@@ -250,6 +250,97 @@ public sealed class SavedOptionHttpTests
     }
 
     [Fact]
+    public async Task Valid_expenses_are_part_of_the_first_plan_and_replay_preserves_them()
+    {
+        using var ring = new TripsTestRing();
+        var store = new FixtureStore();
+        var probe = new TripOptionEffectsProbe();
+        await using var f = await Start(store, ring.Provider, probe);
+        using var chosen = await Select(f, Brief);
+        using var json = await Json(chosen);
+        var selection = json.RootElement.GetProperty("selection");
+        var id = selection.GetProperty("tripId").GetGuid();
+        var token = selection.GetProperty("selectionToken").GetString();
+
+        using var invalid = await Observed(
+            f,
+            probe,
+            "expenses-negative",
+            HttpMethod.Post,
+            Save,
+            JsonContent.Create(
+                new { selectionToken = token, expenseEstimates = new { meals = "-1.00" } }
+            )
+        );
+        invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        store.Records.ShouldBeEmpty();
+
+        using var saved = await Observed(
+            f,
+            probe,
+            "expenses-save",
+            HttpMethod.Post,
+            Save,
+            JsonContent.Create(
+                new
+                {
+                    selectionToken = token,
+                    expenseEstimates = new { meals = "4500.20", transfers = "0.00" },
+                }
+            )
+        );
+        saved.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var row = store.Records[id];
+        row.Plan.Revision.ShouldBe(1);
+        var stored = await f.Protection.UnprotectAsync(
+            row.Plan.ProtectedPayload,
+            new(row.Plan.Owner, id, row.Plan.Revision),
+            Ct
+        );
+        stored.Value.SchemaVersion.ShouldBe(3);
+        using var payload = JsonDocument.Parse(stored.Value.Plaintext);
+        var root = payload.RootElement;
+        root.GetProperty("knownUserEstimateSubtotal").GetString().ShouldBe("4500.20");
+        root.GetProperty("days")
+            .EnumerateArray()
+            .ShouldAllBe(day => day.GetProperty("blocks").GetArrayLength() == 0);
+        var expenseEstimates = root.GetProperty("expenseEstimates");
+        expenseEstimates.GetProperty("meals").GetString().ShouldBe("4500.20");
+        expenseEstimates.GetProperty("transfers").GetString().ShouldBe("0.00");
+
+        using var replayed = await Observed(
+            f,
+            probe,
+            "expenses-replay",
+            HttpMethod.Post,
+            Save,
+            JsonContent.Create(
+                new
+                {
+                    selectionToken = token,
+                    expenseEstimates = new { meals = "9999.99", transfers = (string?)null },
+                }
+            )
+        );
+        replayed.StatusCode.ShouldBe(HttpStatusCode.OK);
+        store.Records[id].ShouldBeSameAs(row);
+        using var history = await Observed(
+            f,
+            probe,
+            "expenses-history",
+            HttpMethod.Get,
+            $"/api/trips/{id}/saved-option"
+        );
+        using var historical = await Json(history);
+        JsonElement
+            .DeepEquals(
+                historical.RootElement.GetProperty("savedOption").GetProperty("preview"),
+                json.RootElement.GetProperty("preview")
+            )
+            .ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task Wrong_owner_tampered_unknown_fields_and_bounded_bodies_are_rejected()
     {
         using var ring = new TripsTestRing();
@@ -272,6 +363,9 @@ public sealed class SavedOptionHttpTests
                 """{"selectionToken":"bad","prices":[]}""",
                 """{"selectionToken":"bad","selectionToken":"bad"}""",
                 """{"selectionToken":null}""",
+                """{"selectionToken":"bad","expenseEstimates":{"hotel":"100.00"}}""",
+                """{"selectionToken":"bad","expenseEstimates":{"meals":100}}""",
+                """{"selectionToken":"bad","expenseEstimates":{"meals":"1.00","meals":"2.00"}}""",
                 """{}""",
             }
         )

@@ -1,0 +1,5 @@
+## Decision
+
+Add an optional bounded `expenseEstimates` object to the existing selection save. The client sends normalized meal and transfer amounts from the chosen card. The server validates categories from the protected selection and uses the selected brief's currency. The save writes the amounts as whole-trip budget entries, so walking generation and adoption still operate on calendar activities. The ordinary plan editor totals and edits the entries with the same input normalization as comparison.
+
+Create the budget estimates in revision 1 inside the existing save transaction. The original offer stays in its protected historical snapshot. Omitted and null values represent empty amounts, and explicit zero is a supplied amount. A replay returns the committed trip. `workspace-v2` negotiates the expense fields through its opt-in header and uses the same revision checks for editing. Protected format 3 carries the two amounts. The reader continues to accept formats 1 and 2, and clearing the last estimate returns the payload to the applicable preceding format.

@@ -4,12 +4,17 @@ using Microsoft.AspNetCore.Mvc;
 using Travel.Modules.Trips.Api.Composition;
 using Travel.Modules.Trips.Api.Contracts;
 using Travel.Modules.Trips.Application.SavedOptions;
+using Travel.Modules.Trips.Core;
 using Wolverine.Attributes;
 using Wolverine.Http;
 
 namespace Travel.Modules.Trips.Api.Endpoints;
 
-public sealed record SaveSelectionRequest(string SelectionToken, string? Title = null)
+public sealed record SaveSelectionRequest(
+    string SelectionToken,
+    string? Title = null,
+    TripExpenseEstimatesInput? ExpenseEstimates = null
+)
 {
     public override string ToString() => nameof(SaveSelectionRequest);
 }
@@ -36,6 +41,7 @@ public sealed class SavedOptionEndpoints
             owner.Value,
             body.SelectionToken,
             body.Title,
+            body.ExpenseEstimates,
             feature.CanCreate,
             ct
         );

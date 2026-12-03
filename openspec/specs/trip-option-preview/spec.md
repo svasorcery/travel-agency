@@ -277,8 +277,8 @@ The comparison SHALL let a traveler enter a whole-party estimate in the comparis
 
 #### Scenario: Selection uses the original offer
 
-- **WHEN** the traveler enters estimates and saves one of the options
-- **THEN** the save uses the original selection and leaves the estimates in the current comparison.
+- **WHEN** the traveler enters estimates and explicitly saves one of the options
+- **THEN** the save uses the original selection and only the valid nonempty estimates entered for that option. An invalid estimate on the chosen card requires correction or clearing before dispatch.
 
 #### Scenario: Another comparison starts with empty estimates
 

@@ -25,7 +25,12 @@ import {
 } from '@travel/api-client';
 import { EMPTY, from, type Subscription, switchMap, TimeoutError } from 'rxjs';
 import { optionLabels, TripOptionCardComponent } from './trip-option-card.component';
-import { comparisonNames, savings, type TripExpenseEstimates } from './trip-option-comparison';
+import {
+  comparisonNames,
+  savings,
+  selectedExpenseEstimates,
+  type TripExpenseEstimates,
+} from './trip-option-comparison';
 import { TripOptionComparisonExpensesComponent } from './trip-option-comparison-expenses.component';
 import { TripOptionComparisonSummaryComponent } from './trip-option-comparison-summary.component';
 import { TripsStateService } from './trips-state.service';
@@ -78,6 +83,12 @@ export class TripsOptionPreviewComponent {
   );
   readonly names = computed(() => comparisonNames(this.comparedOptions()));
   readonly savingDifference = computed(() => savings(this.comparedOptions()));
+  readonly expenseEstimatesForSave = computed(() => {
+    const view = this.view();
+    return view?.choice !== undefined && view.result?.option
+      ? selectedExpenseEstimates(view.result.option, view.estimates?.[view.choice] ?? {})
+      : {};
+  });
   readonly view = computed(() => {
     const state = this.attempt();
     return state &&
@@ -246,9 +257,12 @@ export class TripsOptionPreviewComponent {
         },
       });
   }
-  updateEstimates(estimates: TripExpenseEstimates[]): void {
+  updateEstimate(index: number, kind: keyof TripExpenseEstimates, value: string): void {
     const view = this.view();
-    if (view?.comparison && !this.editor.optionSave.phase()) this.attempt.set({ ...view, estimates });
+    if (!view?.comparison?.items[index] || this.editor.optionSave.phase()) return;
+    const estimates = [...(view.estimates ?? [])];
+    estimates[index] = { ...estimates[index], [kind]: value };
+    this.attempt.set({ ...view, estimates });
   }
   choose(index: number): void {
     const view = this.view(),
@@ -258,7 +272,8 @@ export class TripsOptionPreviewComponent {
   }
   async save(): Promise<void> {
     const view = this.view();
-    if (!view?.selection || !view.result?.option) return;
+    const estimates = this.expenseEstimatesForSave();
+    if (!view?.selection || !view.result?.option || estimates === null) return;
     if (Date.parse(view.selection.expiresAtUtc) <= Date.now()) {
       this.expire(view);
       return;
@@ -269,6 +284,7 @@ export class TripsOptionPreviewComponent {
       this.editor.buffer()?.title ?? '',
       view.draft,
       view.result,
+      Object.keys(estimates).length ? estimates : undefined,
     );
     if (scope !== this.scope()) return;
     if (result?.kind === 'saved') this.saved.emit(result.tripId);

@@ -176,6 +176,33 @@ public sealed class TripsCodecProtectionTests
     }
 
     [Fact]
+    public async Task Whole_trip_expenses_roundtrip_in_format_three_without_entering_the_calendar()
+    {
+        using var ring = new TripsTestRing();
+        var now = new DateTimeOffset(2026, 10, 20, 9, 0, 0, TimeSpan.Zero);
+        var plan = TripPlan
+            .Create(Guid.NewGuid(), Owner, "Исторический 🧭", Brief, now, new("4500.25", "0.00"))
+            .Value;
+        var codec = new TripPlanJsonCodec();
+        var binding = new TripPlanBinding(Owner, plan.TripId, plan.Revision);
+        var text = codec.Serialize(plan).Value;
+        var encrypted = (
+            await ring.Protector.ProtectAsync(text, binding, Ct, schemaVersion: 3)
+        ).Value;
+        encrypted.ShouldStartWith("v3:");
+        var opened = (await ring.Protector.UnprotectAsync(encrypted, binding, Ct)).Value;
+        opened.SchemaVersion.ShouldBe(3);
+        var row = new TripPlanRecord(plan.TripId, Owner, 1, now, now, encrypted);
+        codec.Deserialize(opened.Plaintext, row, 2).IsError.ShouldBeTrue();
+        var restored = codec.Deserialize(opened.Plaintext, row, opened.SchemaVersion).Value;
+        restored.ExpenseEstimates.ShouldBe(plan.ExpenseEstimates);
+        restored.Days.ShouldAllBe(day => day.Blocks.Count == 0);
+        restored.KnownUserEstimateSubtotal.ShouldBe("4500.25");
+        codec.SerializeWorkspace(restored, false).Value.ShouldNotContain("expenseEstimates");
+        codec.SerializeWorkspace(restored, true).Value.ShouldBe(text);
+    }
+
+    [Fact]
     public async Task Corruption_in_twentieth_row_fails_whole_list_without_partial_results()
     {
         using var ring = new TripsTestRing();

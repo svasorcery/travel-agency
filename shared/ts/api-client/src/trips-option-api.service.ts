@@ -68,11 +68,23 @@ export class TripsOptionApiService {
     );
   }
 }
+export type TripSavedExpenseEstimates = Readonly<{ meals?: string; transfers?: string }>;
+
 @Injectable({ providedIn: 'root' })
 export class TripsSavedOptionsApiService {
   private readonly http = inject(HttpClient);
-  save(selectionToken: string, title: string | undefined, expectedId: string, token: string | null) {
-    const body = { selectionToken, ...(title !== undefined ? { title } : {}) };
+  save(
+    selectionToken: string,
+    title: string | undefined,
+    expectedId: string,
+    token: string | null,
+    expenseEstimates?: TripSavedExpenseEstimates,
+  ) {
+    const body = {
+      selectionToken,
+      ...(title !== undefined ? { title } : {}),
+      ...(expenseEstimates !== undefined ? { expenseEstimates } : {}),
+    };
     tripBound(body);
     return this.http.post('/api/trips/saved-options', body, options(token)).pipe(
       timeout(10000),

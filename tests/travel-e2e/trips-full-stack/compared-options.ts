@@ -27,6 +27,17 @@ function watchTripWrites(page: Page, port: number, posts: string[]) {
   });
 }
 
+async function savedExpenseFields(page: Page, meals: string, transfers: string, subtotal: string) {
+  await expect(page.locator('.day fieldset.block')).toHaveCount(0);
+  const expenses = page.getByRole('group', { name: 'Питание и трансфер за всю поездку' });
+  const mealField = expenses.getByRole('textbox', { name: 'Питание, RUB' });
+  const transferField = expenses.getByRole('textbox', { name: 'Трансфер, RUB' });
+  await expect(mealField).toHaveValue(meals);
+  await expect(transferField).toHaveValue(transfers);
+  await expect(page.locator('.estimates strong')).toHaveText(`${subtotal} RUB`);
+  return { mealField, transferField };
+}
+
 async function rendered(card: Locator, preview: TripOptionPreview, catalogue: 'C' | 'D') {
   const option = preview.option;
   expect(preview.catalogueVersion).toBe(catalogue);
@@ -254,7 +265,10 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   expect(saved.headers()['location'] === '/api/trips/' + id).toBe(true);
   const body = saved.request().postDataJSON();
   expect(body.selectionToken === late.selection.selectionToken).toBe(true);
-  expect(Object.keys(body).every((k) => k === 'selectionToken' || k === 'title')).toBe(true);
+  expect(
+    Object.keys(body).every((k) => k === 'selectionToken' || k === 'title' || (december && k === 'expenseEstimates')),
+  ).toBe(true);
+  if (december) expect(body.expenseEstimates).toEqual({ meals: '4500.00', transfers: '0.00' });
   await expect(page.locator('#trip-saved-option')).toBeVisible();
   expect(activePosts).toEqual(['POST ' + parsePath, 'POST ' + comparison, 'POST ' + save]);
   expect(requests.leaks).toBe(0);
@@ -314,6 +328,7 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   expect(savedOption).toMatchObject({ version: 1, brief });
   expect(savedOption.preview).toEqual(late.preview);
   await rendered(cold.page.locator('#trip-saved-option'), late.preview, catalogue);
+  const restoredExpenses = december ? await savedExpenseFields(cold.page, '4500.00', '0.00', '4500.00') : null;
   const endRead = await boundary();
   expect(endRead.observer).toMatchObject({
     comparisons: startRead.observer.comparisons,
@@ -322,13 +337,41 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
     saves: 0,
     reads: startRead.observer.reads + 1,
   });
-  expect(coldPosts.length - browserBaseline).toBe(0);
+  const coldBrowserWrites = coldPosts.length - browserBaseline;
+  expect(coldBrowserWrites).toBe(0);
   const historicalRequests = (await database.observations()).filter((request) => request.kind === 'historical');
   expect(historicalRequests).toEqual([{ kind: 'historical', status: 200, http: 0, previews: 0, packages: 0 }]);
   expect(await captureDatabaseSnapshot(state, id)).toEqual(originalPlan);
   expect(await counts(id)).toEqual(stored);
   await privateBrowser(cold.page, hidden, true);
   await checkPrivateStorage(cold);
+  if (restoredExpenses) {
+    mark('compare-budget-edit');
+    const workspace = `/api/trips/${id}/workspace-v2`;
+    await restoredExpenses.mealField.fill('4 750,25');
+    await restoredExpenses.transferField.fill('650,00');
+    const updated = await observeResponse(
+      cold.page.waitForResponse(
+        (response) => response.request().method() === 'PUT' && new URL(response.url()).pathname === workspace,
+      ),
+      () => cold.page.getByRole('button', { name: 'Сохранить', exact: true }).click(),
+    );
+    expect(updated.status()).toBe(200);
+    expect(updated.headers()['etag']).toBe('"2"');
+    await expect(cold.page.locator('#trip-status')).toContainText('План сохранён.');
+    await cold.context.close();
+    mark('compare-budget-reopen');
+    const reopenedOwner = await open(0, (p) => watchTripWrites(p, state.webPort, coldPosts));
+    const reopened = await observeSavedOptionResponse<{ savedOption: unknown }>(reopenedOwner.page, id, () =>
+      reopenedOwner.page.locator(`aside a[href="/trips/${id}"]`).click(),
+    );
+    expect(reopened.response.status()).toBe(200);
+    expect(reopened.body.savedOption).toEqual(savedOption);
+    await savedExpenseFields(reopenedOwner.page, '4750.25', '650.00', '5400.25');
+    expect(coldPosts).toEqual([`POST ${comparison}`, `PUT ${workspace}`]);
+    expect(await counts(id)).toEqual({ ...stored, revision: 2 });
+    await checkPrivateStorage(reopenedOwner);
+  }
   mark('foreign-owner-refusals');
   const foreign = await open(1);
   const rejected = await foreign.context.request.get(history(id), { headers: auth(foreign) });
@@ -349,6 +392,7 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
       travelDates: ['2026-12-15', '2026-12-17'],
       subtotals: ['32532.00', '33732.00'],
       chosenArrival: '21:35',
+      expensesRestoredAndEdited: true,
     }),
     stackId: state.id,
     status: 'passed',
@@ -364,7 +408,7 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
     coldControlStatus: control,
     coldBrowserControl: browserBaseline,
     coldHostControl: startRead.observer.comparisons - initial.observer.comparisons,
-    coldBrowserWrites: coldPosts.length - browserBaseline,
+    coldBrowserWrites,
     coldHostComparisons: endRead.observer.comparisons - startRead.observer.comparisons,
     historyReads: endRead.observer.reads - startRead.observer.reads,
     historicalPreviews: historicalRequests[0].previews,

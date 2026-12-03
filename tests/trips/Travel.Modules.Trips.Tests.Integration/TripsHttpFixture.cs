@@ -243,7 +243,17 @@ internal sealed class TestProtection : ITripPlanProtector
         TripPlanBinding binding,
         CancellationToken ct,
         int schemaVersion
-    ) => Task.FromResult<ErrorOr<string>>(schemaVersion == 2 ? "v2:" + text : text);
+    ) =>
+        Task.FromResult<ErrorOr<string>>(
+            (
+                schemaVersion switch
+                {
+                    2 => "v2:",
+                    3 => "v3:",
+                    _ => "",
+                }
+            ) + text
+        );
 
     public Task<ErrorOr<UnprotectedTripPlan>> UnprotectAsync(
         string text,
@@ -253,9 +263,10 @@ internal sealed class TestProtection : ITripPlanProtector
     {
         Reads++;
         return Task.FromResult<ErrorOr<UnprotectedTripPlan>>(
-            text.StartsWith("v2:", StringComparison.Ordinal)
+            text.StartsWith("v3:", StringComparison.Ordinal) ? new UnprotectedTripPlan(text[3..], 3)
+            : text.StartsWith("v2:", StringComparison.Ordinal)
                 ? new UnprotectedTripPlan(text[3..], 2)
-                : new UnprotectedTripPlan(text, 1)
+            : new UnprotectedTripPlan(text, 1)
         );
     }
 }

@@ -550,6 +550,9 @@ public sealed class TripPlanServiceTests
             return json;
         }
 
+        public ErrorOr<string> SerializeWorkspace(TripPlan plan, bool includeExpenseEstimates) =>
+            Serialize(plan);
+
         public ErrorOr<TripPlan> Deserialize(
             string plaintext,
             TripPlanRecord record,
