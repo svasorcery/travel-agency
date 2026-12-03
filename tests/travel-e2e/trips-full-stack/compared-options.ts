@@ -173,11 +173,26 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   expect(
     await compactSummaries.evaluate(
       (element) =>
-        element.getBoundingClientRect().bottom <= (element.nextElementSibling?.getBoundingClientRect().top ?? -1),
+        element.getBoundingClientRect().bottom <=
+        (element.parentElement?.querySelector('.cards')?.getBoundingClientRect().top ?? -1),
     ),
   ).toBe(true);
   await expect(cardSummaries.first()).toBeHidden();
   await expect(cardSummaries.last()).toBeHidden();
+  if (december) {
+    const expenses = page.locator('[data-comparison-expenses]');
+    await expenses.getByText('Учесть питание и трансфер', { exact: true }).click();
+    const morningExpenses = expenses.getByRole('group', { name: morning, exact: true });
+    const eveningExpenses = expenses.getByRole('group', { name: evening, exact: true });
+    await morningExpenses.getByRole('textbox', { name: 'Питание, RUB', exact: true }).fill('5 000');
+    await morningExpenses.getByRole('textbox', { name: 'Трансфер, RUB', exact: true }).fill('1 000,50');
+    await eveningExpenses.getByRole('textbox', { name: 'Питание, RUB', exact: true }).fill('4 500');
+    await expect(expenses.locator('[data-expense-difference]')).toHaveCount(0);
+    await eveningExpenses.getByRole('textbox', { name: 'Трансфер, RUB', exact: true }).fill('0');
+    await expect(morningExpenses.locator('[data-expense-total]')).toHaveText(/Оценка поездки\s+38\s532,50\s₽/);
+    await expect(eveningExpenses.locator('[data-expense-total]')).toHaveText(/Оценка поездки\s+38\s232\s₽/);
+    await expect(expenses.locator('[data-expense-difference]')).toContainText(/дешевле на 300,50\s₽/);
+  }
   mark('compare-keyboard-save');
   const earlyControl = page.getByRole('radio', { name: morning, exact: true });
   const lateControl = page.getByRole('radio', { name: evening, exact: true });

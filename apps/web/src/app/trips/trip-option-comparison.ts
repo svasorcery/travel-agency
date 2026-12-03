@@ -1,6 +1,10 @@
-import { type TripCurrency, type TripOptionPreview, tripDecimal, tripMinor } from '@travel/api-client';
+import { type TripCurrency, type TripOptionPreview, tripDecimal, tripMinor, tripMoney } from '@travel/api-client';
 
 type Option = NonNullable<TripOptionPreview['option']>;
+type Expense = Option['price']['unpricedExpenses'][number];
+export type TripExpenseEstimates = Partial<Record<Expense, string>>;
+const expenseLabels: Record<Expense, string> = { meals: 'Питание', transfers: 'Трансфер' };
+
 export function optionCosts(option: Option) {
   const amounts = new Map<TripCurrency, bigint>();
   const knownComponents = new Set<string>();
@@ -31,9 +35,9 @@ export function displayAmount(amount: string, currency: string) {
     minimumFractionDigits: Number.isInteger(Number(amount)) ? 0 : 2,
   }).format(Number(amount));
 }
-export function savings(options: Option[]) {
-  if (options.length !== 2) return null;
-  const [a, b] = options.map(optionCosts);
+export function estimatedDifference(costs: Pick<ReturnType<typeof optionCosts>, 'totals' | 'incomplete'>[]) {
+  if (costs.length !== 2) return null;
+  const [a, b] = costs;
   if (
     a.incomplete ||
     b.incomplete ||
@@ -43,12 +47,55 @@ export function savings(options: Option[]) {
   )
     return null;
   const delta = tripMinor(a.totals[0].amount) - tripMinor(b.totals[0].amount);
-  if (delta === 0n) return null;
   return {
-    cheaper: delta > 0n ? 1 : 0,
+    cheaper: delta === 0n ? null : delta > 0n ? 1 : 0,
     amount: displayAmount(tripDecimal(delta > 0n ? delta : -delta), a.totals[0].currency),
   };
 }
+export function savings(options: Option[]) {
+  const difference = estimatedDifference(options.map(optionCosts));
+  return difference?.cheaper == null ? null : { ...difference, cheaper: difference.cheaper };
+}
+
+function estimateMinor(value: string): bigint | null {
+  const match = /^(\d+|\d{1,3}(?:[ \u00a0\u202f]\d{3})+)(?:[,.](\d{1,2}))?$/.exec(value.trim());
+  if (!match) return null;
+  const whole = match[1].replace(/[ \u00a0\u202f]/g, '').replace(/^0+(?=\d)/, '');
+  try {
+    return tripMinor(tripMoney(`${whole}.${(match[2] ?? '').padEnd(2, '0')}`));
+  } catch {
+    return null;
+  }
+}
+
+export function optionExpenseEstimate(option: Option, estimates: TripExpenseEstimates) {
+  const costs = optionCosts(option);
+  const totals = new Map(costs.totals.map(({ currency, amount }) => [currency, tripMinor(amount)]));
+  const currency = option.price.currency;
+  let hasEstimate = false;
+  let incomplete = costs.incomplete || costs.foreignCurrency;
+  const fields = Array.from(new Set(option.price.unpricedExpenses), (kind) => {
+    const value = estimates[kind] ?? '';
+    const minor = estimateMinor(value);
+    if (minor === null) incomplete = true;
+    else {
+      hasEstimate = true;
+      totals.set(currency, (totals.get(currency) ?? 0n) + minor);
+    }
+    return { kind, label: expenseLabels[kind], value, invalid: minor === null && value.trim() !== '' };
+  });
+  return {
+    currency,
+    fields,
+    hasEstimate,
+    incomplete,
+    totals: Array.from(totals, ([currency, minor]) => ({
+      currency,
+      amount: tripDecimal(minor),
+    })),
+  };
+}
+
 function arrivalName(option: Option) {
   const time = option.flight.outbound.arrivesAt.slice(11, 16),
     hour = Number(time.slice(0, 2));

@@ -37,5 +37,5 @@ button:disabled {
 /* Two 22rem cards and the 1rem gap fit at 45rem. */
 @container trip-comparison (width < 45rem) {
   .mobile-comparison-summaries { display: block; margin-block: .75rem; }
-  .mobile-comparison-summaries + .cards { --trip-comparison-card-summary-display: none; }
+  .mobile-comparison-summaries ~ .cards { --trip-comparison-card-summary-display: none; }
 }

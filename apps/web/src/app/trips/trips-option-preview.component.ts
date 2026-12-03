@@ -25,7 +25,8 @@ import {
 } from '@travel/api-client';
 import { EMPTY, from, type Subscription, switchMap, TimeoutError } from 'rxjs';
 import { optionLabels, TripOptionCardComponent } from './trip-option-card.component';
-import { comparisonNames, savings } from './trip-option-comparison';
+import { comparisonNames, savings, type TripExpenseEstimates } from './trip-option-comparison';
+import { TripOptionComparisonExpensesComponent } from './trip-option-comparison-expenses.component';
 import { TripOptionComparisonSummaryComponent } from './trip-option-comparison-summary.component';
 import { TripsStateService } from './trips-state.service';
 
@@ -37,12 +38,13 @@ type PreviewState = {
   result: TripOptionPreview | null;
   selection: TripOptionSelection | null;
   comparison?: TripComparison;
+  estimates?: TripExpenseEstimates[];
   choice?: number;
 };
 @Component({
   selector: 'app-trips-option-preview',
   standalone: true,
-  imports: [TripOptionCardComponent, TripOptionComparisonSummaryComponent],
+  imports: [TripOptionCardComponent, TripOptionComparisonExpensesComponent, TripOptionComparisonSummaryComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './trips-option-preview.component.html',
   styleUrl: './trips-option-preview.component.scss',
@@ -71,7 +73,7 @@ export class TripsOptionPreviewComponent {
     return offer?.parent === this.availability() ? offer?.value : null;
   });
   readonly labels = optionLabels;
-  private readonly comparedOptions = computed(
+  readonly comparedOptions = computed(
     () => this.view()?.comparison?.items.flatMap((item) => (item.preview.option ? [item.preview.option] : [])) ?? [],
   );
   readonly names = computed(() => comparisonNames(this.comparedOptions()));
@@ -243,6 +245,10 @@ export class TripsOptionPreviewComponent {
             );
         },
       });
+  }
+  updateEstimates(estimates: TripExpenseEstimates[]): void {
+    const view = this.view();
+    if (view?.comparison && !this.editor.optionSave.phase()) this.attempt.set({ ...view, estimates });
   }
   choose(index: number): void {
     const view = this.view(),
