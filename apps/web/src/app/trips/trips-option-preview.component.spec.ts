@@ -286,7 +286,7 @@ describe('Trip option in the unsaved creation form', () => {
     await s.render();
 
     const compact = s.root.querySelector('.mobile-comparison-summaries');
-    expect(compact?.nextElementSibling?.classList.contains('cards')).toBe(true);
+    expect(compact?.compareDocumentPosition(s.root.querySelector('.cards')!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(Array.from(compact?.querySelectorAll('h4') ?? [], (heading) => heading.textContent?.trim())).toEqual([
       'Утренний прилёт, 09:00',
       'Вечерний прилёт, 20:00',
@@ -304,6 +304,83 @@ describe('Trip option in the unsaved creation form', () => {
     expect(values('.cards article > h3 + .card-comparison-summary dl')).toEqual(expected);
   });
 
+  it('calculates independent trip estimates and compares them only after both options are complete', async () => {
+    const s = await setup();
+    await s.enable(false, true);
+    await s.fill();
+    (await requestComparison(s)).flush(JSON.stringify(comparisonExample()));
+    await s.render();
+
+    const calculator = s.root.querySelector<HTMLDetailsElement>('[data-comparison-expenses]');
+    expect(calculator).not.toBeNull();
+    calculator!.open = true;
+    const rows = Array.from(calculator!.querySelectorAll('[data-expense-option]'));
+    const totals = () =>
+      rows.map((row) => row.querySelector('[data-expense-total]')?.textContent?.replace(/\s+/g, ' '));
+    const difference = () => calculator!.querySelector('[data-expense-difference]')?.textContent?.replace(/\s+/g, ' ');
+    async function enter(index: number, kind: string, value: string) {
+      const field = rows[index].querySelector<HTMLInputElement>(`[data-expense="${kind}"]`)!;
+      field.value = value;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      await s.render();
+      return field;
+    }
+
+    expect(difference()).toBeUndefined();
+    await enter(0, 'meals', '4 100,10');
+    expect(totals()[0]).toContain('Учтено 34 100,10 ₽');
+    expect(difference()).toBeUndefined();
+    await enter(0, 'transfers', '0');
+    await enter(1, 'meals', '8 000');
+    const field = await enter(1, 'transfers', '-1');
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    expect(totals()[1]).toContain('Учтено 32 000 ₽');
+    expect(difference()).toBeUndefined();
+
+    await enter(1, 'transfers', '3 000,2');
+    expect(field.getAttribute('aria-invalid')).not.toBe('true');
+    expect(totals()[0]).toContain('Оценка поездки 34 100,10 ₽');
+    expect(totals()[1]).toContain('Оценка поездки 35 000,20 ₽');
+    expect(difference()).toContain('Утренний прилёт, 09:00 · по оценке дешевле на 900,10 ₽');
+    await enter(1, 'transfers', '2 100.10');
+    expect(difference()).toContain('Оценки поездок совпадают');
+    s.http.expectNone(comparisonUrl);
+    s.http.expectNone(createUrl);
+
+    (await requestComparison(s)).flush(JSON.stringify(comparisonExample()));
+    await s.render();
+    expect(s.root.querySelector<HTMLInputElement>('[data-expense="meals"]')?.value).toBe('');
+    expect(s.root.querySelector('[data-expense-difference]')).toBeNull();
+  });
+
+  it.each(['unknown mandatory fee', 'mixed currency'])('keeps entered sums partial with %s', async (scenario) => {
+    const s = await setup();
+    await s.enable(false, true);
+    await s.fill();
+    const sample = comparisonExample();
+    const price = sample.items[1].preview.option.price;
+    price.flightAndStayComplete = false;
+    if (scenario === 'unknown mandatory fee') {
+      price.components.push({ kind: 'unknownMandatory', component: 'localFee', amount: null, currency: null });
+    } else {
+      price.components[1].currency = 'EUR';
+      price.knownSubtotal = '12000.00';
+    }
+    (await requestComparison(s)).flush(JSON.stringify(sample));
+    await s.render();
+
+    const calculator = s.root.querySelector<HTMLDetailsElement>('[data-comparison-expenses]')!;
+    calculator.open = true;
+    for (const field of calculator.querySelectorAll<HTMLInputElement>('[data-expense]')) {
+      field.value = '100';
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      await s.render();
+    }
+    const late = calculator.querySelectorAll('[data-expense-total]')[1].textContent?.replace(/\s+/g, ' ');
+    expect(late).toContain(scenario === 'unknown mandatory fee' ? 'Учтено 24 200 ₽' : 'Учтено 12 200 ₽ + 12 000 €');
+    expect(calculator.querySelector('[data-expense-difference]')).toBeNull();
+  });
+
   it('chooses the labelled evening card explicitly and only submits its original selection', async () => {
     const s = await setup();
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
@@ -314,6 +391,10 @@ describe('Trip option in the unsaved creation form', () => {
     const sample = comparisonExample(),
       evening = sample.items[1].selection;
     req.flush(JSON.stringify(sample));
+    await s.render();
+    const meals = s.root.querySelectorAll<HTMLInputElement>('[data-expense="meals"]')[1];
+    meals.value = '4500';
+    meals.dispatchEvent(new Event('input', { bubbles: true }));
     await s.render();
     const radios = Array.from(s.root.querySelectorAll<HTMLInputElement>('input[name="trip-comparison-choice"]'));
     expect(
@@ -330,6 +411,7 @@ describe('Trip option in the unsaved creation form', () => {
     await s.render();
     expect(radios[1].checked).toBe(true);
     expect(radios[0].checked).toBe(false);
+    expect(meals.value).toBe('4500');
     expect(s.root.textContent?.replace(/[\s\u00a0\u202f]/g, '')).toContain('6000');
     s.http.expectNone(createUrl);
     s.root.querySelector<HTMLButtonElement>('#trip-option-save')!.click();
