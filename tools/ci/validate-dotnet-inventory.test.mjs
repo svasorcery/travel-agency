@@ -14,6 +14,15 @@ function githubExpression(body) {
   return ['$', `{{ ${body} }}`].join('');
 }
 
+const TRIPS_DECEMBER_DETECT = `      - name: Detect Trips changes for December profile
+        id: trips_december
+        run: node tools/ci/trips-december-changes.mjs
+`;
+const TRIPS_DECEMBER_RUN = `      - name: Verify December Trips budget after restart
+        if: ${githubExpression("steps.trips_december.outputs.run == 'true'")}
+        run: node tools/trips/local-stack.mjs e2e --profile compare-spb-december-2026
+`;
+
 async function put(root, relativePath, content) {
   const path = join(root, ...relativePath.split('/'));
   await mkdir(dirname(path), { recursive: true });
@@ -112,7 +121,7 @@ jobs:
     steps:
       - run: npm run test:trips-stack
       - run: npm run test:trips-full-stack
-      - name: Upload sanitized Trips evidence
+${TRIPS_DECEMBER_DETECT}${TRIPS_DECEMBER_RUN}      - name: Upload sanitized Trips evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -256,6 +265,30 @@ test('the real Trips stack cannot be omitted, skipped or replaced by an echoed c
       ),
       name,
     );
+  }
+});
+
+test('December Trips uses the exact change-detection output and is part of the gating stack job', () => {
+  const workflow = completeDeliveryWorkflow();
+  for (const [name, mutant] of [
+    ['missing detector', workflow.replace(TRIPS_DECEMBER_DETECT, '')],
+    ['missing test', workflow.replace(TRIPS_DECEMBER_RUN, '')],
+    [
+      'wrong output',
+      workflow.replace("steps.trips_december.outputs.run == 'true'", "steps.trips_december.outputs.check == 'true'"),
+    ],
+    ['disabled detector', workflow.replace(TRIPS_DECEMBER_DETECT, TRIPS_DECEMBER_DETECT + '        if: false\n')],
+    [
+      'detector overrides the diff',
+      workflow.replace(TRIPS_DECEMBER_DETECT, TRIPS_DECEMBER_DETECT + '        env:\n          NX_BASE: HEAD\n'),
+    ],
+    ['wrong profile', workflow.replace('e2e --profile compare-spb-december-2026', 'e2e --profile moscow')],
+    [
+      'test before detector',
+      workflow.replace(TRIPS_DECEMBER_DETECT + TRIPS_DECEMBER_RUN, TRIPS_DECEMBER_RUN + TRIPS_DECEMBER_DETECT),
+    ],
+  ]) {
+    assert.ok(codes(validateDeliveryWorkflow(mutant)).has('ci/trips-december'), name);
   }
 });
 
