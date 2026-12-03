@@ -106,7 +106,11 @@ public sealed class E2eHostFactory(
     }
 
     private static bool IsOptionProfile(string? profile) =>
-        profile is "spb-option" or "saved-spb-option" or "compare-spb-options";
+        profile
+            is "spb-option"
+                or "saved-spb-option"
+                or "compare-spb-options"
+                or "compare-spb-december-2026";
 
     private static string EnvironmentFor(string? profile) =>
         profile == "hotel-links" || IsOptionProfile(profile) ? "Testing" : Environments.Development;

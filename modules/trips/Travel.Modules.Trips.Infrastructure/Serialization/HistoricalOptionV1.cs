@@ -26,7 +26,17 @@ internal static class HistoricalOptionV1
             || !SafeId(preview.PolicyVersion)
             || preview.DatasetHash is not { Length: 64 }
             || !preview.DatasetHash.All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f')
-            || preview.CatalogueVersion is not ("A" or "B" or "C")
+            || preview.CatalogueVersion
+                is not ("A" or "B" or "C" or DecemberTestingCatalogue.Version)
+            || preview.CatalogueVersion == DecemberTestingCatalogue.Version
+                && (
+                    preview.DatasetVersion != DecemberTestingCatalogue.DatasetVersion
+                    || preview.DatasetHash != DecemberTestingCatalogue.PayloadHash
+                    || preview.AsOfUtc != DecemberTestingCatalogue.ObservedAt
+                    || brief.StartDate != DecemberTestingCatalogue.StartDate
+                    || brief.EndDate != DecemberTestingCatalogue.EndDate
+                    || brief.Adults != 2
+                )
             || !SafeText(preview.Attribution, 1024)
             || preview.DatasetId != "saint-petersburg-outdoor"
             || preview.DataUrl
@@ -136,7 +146,7 @@ internal static class HistoricalOptionV1
                         or "equalByStableIds"
                     )
                 || (
-                    catalogue == "C"
+                    catalogue is "C" or DecemberTestingCatalogue.Version
                         ? option.SelectionReason is "alternativeMatch" or "singleDisplayedMatch"
                         : option.SelectionReason == "onlyCompatibleOption"
                 )

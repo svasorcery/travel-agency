@@ -54,6 +54,20 @@ function sample() {
   };
 }
 const decode = (body: unknown) => decodeTripComparison(JSON.stringify(body), brief, discovery);
+it('binds captured December discovery to its own profile, dates and catalogue', () => {
+  const december = {
+    profileId: 'compare-spb-december-2026',
+    catalogueVersion: 'D',
+    asOfUtc: '2026-12-02T15:38:37.137Z',
+    startDate: '2026-12-15',
+    endDate: '2026-12-17',
+    dataMode: 'captured',
+  };
+  expect(decodeComparisonAvailability(december)).toEqual(december);
+  expect(() => decodeComparisonAvailability({ ...december, catalogueVersion: 'C' })).toThrow(TripsContractError);
+  expect(() => decodeComparisonAvailability({ ...december, startDate: '2026-12-16' })).toThrow(TripsContractError);
+  expect(() => decodeComparisonAvailability({ ...december, dataMode: 'fictional' })).toThrow(TripsContractError);
+});
 it('keeps the selection and historical option tied to the correct comparison item', () => {
   const body = sample();
   const response = decode(body);

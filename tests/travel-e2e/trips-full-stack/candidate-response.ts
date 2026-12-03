@@ -37,6 +37,18 @@ export function observeOptionComparisonResponse<T>(page: Page, action: () => Pro
   );
 }
 
+/** Capture one saved option GET before the browser releases its response body. */
+export function observeSavedOptionResponse<T>(page: Page, tripId: string, action: () => Promise<unknown>) {
+  return observeOriginal<T>(
+    page,
+    new URL(`/api/trips/${tripId}/saved-option`, page.url()).href,
+    action,
+    30_000,
+    undefined,
+    'saved-option',
+  );
+}
+
 /** Capture only the first-party rules response. Raw private input stays in the tab. */
 export function observeRulesResponse<T>(page: Page, action: () => Promise<unknown>) {
   return observeOriginal<T>(
@@ -55,9 +67,10 @@ async function observeOriginal<T>(
   action: () => Promise<unknown>,
   timeoutMs: number,
   decode: ((bytes: Uint8Array) => T) | undefined,
-  route: 'candidate' | 'preview' | 'comparison' | 'rules',
+  route: 'candidate' | 'preview' | 'comparison' | 'rules' | 'saved-option',
 ): Promise<{ response: Response; body: T }> {
   const target = new URL(url);
+  const method = route === 'saved-option' ? 'GET' : 'POST';
   if (
     target.protocol !== 'http:' ||
     target.hostname !== '127.0.0.1' ||
@@ -71,9 +84,11 @@ async function observeOriginal<T>(
         ? target.pathname !== '/api/trips/option-comparison'
         : route === 'rules'
           ? target.pathname !== '/api/trips/rule-based-brief/candidate'
-          : !/^\/api\/trips\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/itinerary-candidate$/i.test(
-              target.pathname,
-            )) ||
+          : route === 'saved-option'
+            ? !/^\/api\/trips\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/saved-option$/i.test(target.pathname)
+            : !/^\/api\/trips\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\/itinerary-candidate$/i.test(
+                target.pathname,
+              )) ||
     !Number.isFinite(timeoutMs) ||
     timeoutMs <= 0 ||
     timeoutMs > 30_000
@@ -106,7 +121,7 @@ async function observeOriginal<T>(
     requestCount++;
     if (
       requestCount !== 1 ||
-      request.method() !== 'POST' ||
+      request.method() !== method ||
       request.frame() !== page.mainFrame() ||
       request.redirectedFrom() !== null
     )
@@ -117,7 +132,7 @@ async function observeOriginal<T>(
     responseCount++;
     if (
       responseCount !== 1 ||
-      observed.request().method() !== 'POST' ||
+      observed.request().method() !== method ||
       observed.frame() !== page.mainFrame() ||
       observed.status() !== 200
     )
@@ -144,7 +159,7 @@ async function observeOriginal<T>(
             if (
               pausedCount !== 1 ||
               event.request.url !== url ||
-              event.request.method !== 'POST' ||
+              event.request.method !== method ||
               event.frameId !== frameTree.frame.id ||
               event.redirectedRequestId ||
               event.responseErrorReason ||

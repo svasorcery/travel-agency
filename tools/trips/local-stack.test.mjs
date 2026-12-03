@@ -209,6 +209,45 @@ test('comparison uses its own disposable volume and disables generation when reo
     assert.throws(() => implementation.validateStateObject({ ...owned, ...patch }, owned.repoRoot));
 });
 
+test('December uses its own catalogue and rejects a different map package', async (t) => {
+  const owned = {
+    ...(await completionWorkspace(t, 'compare-spb-december-2026')),
+    optionCatalogue: 'D',
+    ruleBasedBrief: true,
+  };
+  await implementation.writeStackConfiguration(owned, owned.repoRoot);
+  const configuration = async (name) => JSON.parse(await readFile(path.join(owned.stateDir, name), 'utf8'));
+  const active = (await configuration('compose.json')).services.host.environment;
+  const cold = (await configuration('compose.saved-history.json')).services.host.environment;
+  assert.equal(active.Trips__OptionPreview__Profile, 'spb-december-testing');
+  assert.equal(active.Trips__OptionPreview__Catalogue, 'D');
+  assert.equal(active.Trips__OptionPreview__DecemberPackageDirectory, '/state/december-package');
+  assert.equal(cold.Trips__OptionComparison__Enabled, 'false');
+  assert.equal(cold.Trips__SavedOptions__Enabled, 'false');
+  assert.throws(() => implementation.validateStateObject({ ...owned, optionCatalogue: 'B' }, owned.repoRoot));
+
+  const foreignPackage = path.join(owned.stateDir, 'other-package');
+  await mkdir(foreignPackage);
+  await writeFile(path.join(foreignPackage, 'saint-petersburg-v1.manifest.json'), '{}');
+  await assert.rejects(() => implementation.readDecemberPackage(foreignPackage), /manifest digest mismatch/);
+});
+
+test('December reads the complete checked-in v2 package without a local override', async () => {
+  const packageFiles = await implementation.readDecemberPackage();
+  const manifest = JSON.parse(packageFiles['saint-petersburg-v1.manifest.json']);
+  assert.equal(manifest.datasetId, 'saint-petersburg-outdoor');
+  assert.equal(manifest.version, '2');
+  assert.deepEqual(Object.keys(packageFiles).sort(), [
+    'ATTRIBUTION.txt',
+    'input-manifest.json',
+    'inventory.json',
+    'preparation-profile.json',
+    'saint-petersburg-v1.json',
+    'saint-petersburg-v1.manifest.json',
+    'walking-evidence.json',
+  ]);
+});
+
 test('comparison receipt requires a measured original POST, a working cold control and a read-only reopen', async (t) => {
   const profile = 'compare-spb-options';
   const owned = { ...(await completionWorkspace(t, profile)), optionCatalogue: 'B', ruleBasedBrief: true };

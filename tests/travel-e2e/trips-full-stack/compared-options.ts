@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto';
 import { type BrowserContext, expect, type Locator, type Page } from '@playwright/test';
 import type { TripOptionPreview } from '@travel/api-client';
-import { observeOptionComparisonResponse } from './candidate-response';
+import { observeOptionComparisonResponse, observeSavedOptionResponse } from './candidate-response';
 import { observeResponse } from './response-observation';
 import { checkedBoundaries, parsePath, privateBrowser, reviewFull, watchRuleRequests } from './rule-based-brief';
 import type { Stage } from './safe-reporter';
@@ -12,8 +13,6 @@ type Item = { preview: TripOptionPreview; selection: { tripId: string; selection
 const comparison = '/api/trips/option-comparison';
 const save = '/api/trips/saved-options';
 const history = (id: string) => '/api/trips/' + id + '/saved-option';
-const morning = 'Утренний прилёт, 09:00';
-const evening = 'Вечерний прилёт, 20:00';
 
 function watchTripWrites(page: Page, port: number, posts: string[]) {
   page.context().on('request', (request) => {
@@ -28,9 +27,9 @@ function watchTripWrites(page: Page, port: number, posts: string[]) {
   });
 }
 
-async function rendered(card: Locator, preview: TripOptionPreview) {
+async function rendered(card: Locator, preview: TripOptionPreview, catalogue: 'C' | 'D') {
   const option = preview.option;
-  expect(preview.catalogueVersion).toBe('C');
+  expect(preview.catalogueVersion).toBe(catalogue);
   if (!option) throw new Error('Compared option is absent.');
   await expect(card).toBeVisible();
   await expect(card.locator('[data-option-flight]')).toContainText(option.flight.id);
@@ -83,7 +82,11 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   const stack = await import('../../../tools/trips/local-stack.mjs');
   const { savedOptionFixture, switchSavedVerification, ruleBoundaryFacts, ruleFixtureText, captureDatabaseSnapshot } =
     stack;
-  const texts = ruleFixtureText(state.id);
+  const december = state.e2eProfile === 'compare-spb-december-2026';
+  const catalogue = december ? 'D' : 'C';
+  const morning = 'Утренний прилёт, ' + (december ? '07:35' : '09:00');
+  const evening = 'Вечерний прилёт, ' + (december ? '21:35' : '20:00');
+  const texts = ruleFixtureText(state.id, state.e2eProfile);
   const privateValues: string[] = [];
   const tripFacts: string[] = [];
   const boundary = async () => checkedBoundaries(await ruleBoundaryFacts(state, [...privateValues, ...tripFacts]));
@@ -117,10 +120,29 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   expect(captured.body.reasons).toEqual([]);
   expect(captured.body.items).toHaveLength(2);
   const [early, late] = captured.body.items;
-  expect(early.preview.option?.flight.outbound.arrivesAt.slice(11, 16)).toBe('09:00');
-  expect(late.preview.option?.flight.outbound.arrivesAt.slice(11, 16)).toBe('20:00');
-  expect(early.preview.option?.price.knownSubtotal).toBe('30000.00');
-  expect(late.preview.option?.price.knownSubtotal).toBe('24000.00');
+  expect(early.preview.option?.flight.outbound.arrivesAt.slice(11, 16)).toBe(december ? '07:35' : '09:00');
+  expect(late.preview.option?.flight.outbound.arrivesAt.slice(11, 16)).toBe(december ? '21:35' : '20:00');
+  expect(early.preview.option?.price.knownSubtotal).toBe(december ? '32532.00' : '30000.00');
+  expect(late.preview.option?.price.knownSubtotal).toBe(december ? '33732.00' : '24000.00');
+  if (december) {
+    expect(brief).toMatchObject({ startDate: '2026-12-15', endDate: '2026-12-17', adults: 2 });
+    for (const item of [early, late]) {
+      expect(item.preview).toMatchObject({
+        datasetVersion: '2',
+        datasetHash: '90687ca80b09bad874399c680d1a913e681156c40e83ccd2dc10806351fa15f9',
+        dataUrl: '/trips-data/saint-petersburg-outdoor/2/saint-petersburg-v2.manifest.json',
+      });
+    }
+    const manifest = await owner.context.request.get(early.preview.dataUrl);
+    expect(manifest.ok()).toBe(true);
+    expect(
+      createHash('sha256')
+        .update(await manifest.body())
+        .digest('hex'),
+    ).toBe('222a6b48126efee5cd354c56763fb0523e967f53b75d8ac2c25c080240f6f089');
+    expect(late.preview.option?.hotel.checkInAt.slice(11, 16)).toBe('23:05');
+    await expect(page.locator('#trip-option-example')).toContainText('Снимок цен и расписаний');
+  }
   expect(early.preview.option?.days[0].stops.length).toBeGreaterThan(0);
   expect(late.preview.option?.days[0].stops).toHaveLength(0);
   expect(late.preview.option?.days[1].stops.length).toBeGreaterThan(0);
@@ -137,16 +159,16 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   }
   expect(early.selection.tripId !== late.selection.tripId).toBe(true);
   expect(early.selection.selectionToken !== late.selection.selectionToken).toBe(true);
-  await rendered(page.getByRole('article', { name: morning, exact: true }), early.preview);
-  await rendered(page.getByRole('article', { name: evening, exact: true }), late.preview);
-  await expect(page.getByText(/6\s?000\s*₽/)).toBeVisible();
+  await rendered(page.getByRole('article', { name: morning, exact: true }), early.preview, catalogue);
+  await rendered(page.getByRole('article', { name: evening, exact: true }), late.preview, catalogue);
+  await expect(page.locator('.difference')).toContainText(december ? /1\s?200\s*₽/ : /6\s?000\s*₽/);
   const compactSummaries = page.locator('.mobile-comparison-summaries');
   const cardSummaries = page.locator('.cards .card-comparison-summary');
   await expect(compactSummaries).toBeVisible();
   await expect(compactSummaries.getByRole('heading')).toHaveText([morning, evening]);
   await expect(compactSummaries.locator('dl')).toContainText([
-    /30\s000\s₽.*Первая точка в 14:20/s,
-    /24\s000\s₽.*Прогулки в плане нет/s,
+    december ? /32\s532\s₽.*Первая точка в 14:20/s : /30\s000\s₽.*Первая точка в 14:20/s,
+    december ? /33\s732\s₽.*Прогулки в плане нет/s : /24\s000\s₽.*Прогулки в плане нет/s,
   ]);
   expect(
     await compactSummaries.evaluate(
@@ -266,16 +288,17 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   const browserBaseline = coldPosts.length;
   mark('compare-cold-reopen');
   const listEntry = cold.page.locator(`aside a[href="/trips/${id}"]`);
-  const read = await observeResponse(
-    cold.page.waitForResponse((r) => r.request().method() === 'GET' && new URL(r.url()).pathname === history(id)),
+  const read = await observeSavedOptionResponse<{ savedOption: { version: number; brief: unknown; preview: unknown } }>(
+    cold.page,
+    id,
     () => listEntry.click(),
   );
-  expect(read.status()).toBe(200);
-  expect(read.headers()['cache-control']).toContain('no-store');
-  const { savedOption } = await read.json();
+  expect(read.response.status()).toBe(200);
+  expect(read.response.headers()['cache-control']).toContain('no-store');
+  const { savedOption } = read.body;
   expect(savedOption).toMatchObject({ version: 1, brief });
   expect(savedOption.preview).toEqual(late.preview);
-  await rendered(cold.page.locator('#trip-saved-option'), late.preview);
+  await rendered(cold.page.locator('#trip-saved-option'), late.preview, catalogue);
   const endRead = await boundary();
   expect(endRead.observer).toMatchObject({
     comparisons: startRead.observer.comparisons,
@@ -305,6 +328,13 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   const result = {
     schemaVersion: 1,
     profile: state.e2eProfile,
+    ...(december && {
+      catalogue: 'D',
+      mapVersion: '2',
+      travelDates: ['2026-12-15', '2026-12-17'],
+      subtotals: ['32532.00', '33732.00'],
+      chosenArrival: '21:35',
+    }),
     stackId: state.id,
     status: 'passed',
     cardsMatched: captured.body.items.length,

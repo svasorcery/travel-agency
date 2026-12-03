@@ -48,11 +48,11 @@ public sealed class TripOptionPreviewEndpoint
             ? TripsEndpoint.Failure(owner.FirstError)
             : Results.Json(
                 new TripOptionAvailability(
-                    "spb-option",
+                    scenario.IsDecemberTesting ? DecemberTestingCatalogue.Profile : "spb-option",
                     scenario.GetUtcNow(),
-                    new DateOnly(2026, 10, 28),
-                    new DateOnly(2026, 10, 30),
-                    "fictional"
+                    scenario.ExampleStart,
+                    scenario.ExampleEnd,
+                    scenario.DataMode
                 )
             );
     }
