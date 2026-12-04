@@ -253,7 +253,11 @@ The system SHALL offer a separate, explicitly enabled Testing profile for compar
 #### Scenario: Compare morning and evening arrivals
 
 - **WHEN** an authenticated owner compares the matching brief in the December profile
-- **THEN** the system returns the morning trip at 32,532 RUB and the evening trip at 33,732 RUB, with a first stop at 14:20 on arrival day for the morning trip and no arrival-day walking window for the evening trip
+- **THEN** the system returns the morning trip at 32,532 RUB and the evening trip at 33,732 RUB, with a first stop at 14:53 on arrival day for the morning trip and no arrival-day walking window for the evening trip.
+
+#### Scenario: The hotel walks determine the stop window
+- **WHEN** this profile schedules a day using the pinned v2 walking estimates between the hotel and the chosen first and last stops
+- **THEN** the stop window starts after the modelled walk from the hotel and ends early enough for the walk back, within the applicable hotel opening, closing and departure constraints. The displayed hotel-walk allowances are the longest planned approaches and returns across days with a walk.
 
 #### Scenario: Identify a separate test profile
 

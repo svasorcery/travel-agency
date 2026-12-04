@@ -6,6 +6,7 @@ public static class DecemberTestingCatalogue
     public const string ComparisonProfile = "compare-spb-december-2026";
     public const string Version = "D";
     public const string DatasetVersion = "2";
+    internal const string HotelId = "nevsky-forum-deluxe";
     public const string ManifestHash =
         "222a6b48126efee5cd354c56763fb0523e967f53b75d8ac2c25c080240f6f089";
     public const string PayloadHash =
@@ -43,7 +44,7 @@ public static class DecemberTestingCatalogue
                 [Charge("flightBase", price)]
             );
         var stay = new StayOffer(
-            "nevsky-forum-deluxe",
+            HotelId,
             "Невский Форум",
             "saint-petersburg",
             adults,

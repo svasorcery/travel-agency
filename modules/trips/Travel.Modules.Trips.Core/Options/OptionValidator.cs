@@ -17,8 +17,10 @@ public static class OptionValidator
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var december = room.Id == DecemberTestingCatalogue.HotelId;
         if (
             !OptionPlanner.Available(facts, asOfUtc)
+            || december && !OptionHotelWalks.MatchesDecemberPackage(facts)
             || !OptionSchedule.Matches(flight, brief)
             || !OptionSchedule.Matches(room, brief)
             || flight.Inbound is not { } inbound
@@ -33,8 +35,6 @@ public static class OptionValidator
             || option.Days.Count != room.Nights.Count + 1
             || option.ArrivalTransferMinutes != OptionSchedule.ArrivalTransfer
             || option.DepartureTransferMinutes != OptionSchedule.DepartureTransfer
-            || option.HotelToWalkMinutes != OptionSchedule.ToFirstStop
-            || option.WalkToHotelMinutes != OptionSchedule.BackToHotel
         )
             return false;
         // Derive both hotel boundaries from the source, independent of the planned stay and windows.
@@ -67,8 +67,19 @@ public static class OptionValidator
             var leaveHotel = index == 0 ? Math.Max(600, Minute(hotel.CheckInAt)) : 600;
             var returnToHotel =
                 index == option.Days.Count - 1 ? Math.Min(1080, Minute(hotel.CheckOutAt)) : 1080;
-            var earliest = leaveHotel + OptionSchedule.ToFirstStop;
-            var latest = returnToHotel - OptionSchedule.BackToHotel;
+            var minimum = OptionHotelWalks.MinimumMinutes(december);
+            var approach =
+                day.Stops.Count == 0
+                    ? minimum
+                    : OptionHotelWalks.Minutes(day.Stops[0].Id, december);
+            var back =
+                day.Stops.Count == 0
+                    ? minimum
+                    : OptionHotelWalks.Minutes(day.Stops[^1].Id, december);
+            if (approach is null || back is null)
+                return false;
+            var earliest = leaveHotel + approach.Value;
+            var latest = returnToHotel - back.Value;
             var emptyWindow = earliest >= latest;
             if (
                 day.WindowStart != (emptyWindow ? null : StopWindow.Clock(earliest))
@@ -121,7 +132,7 @@ public static class OptionValidator
                     || !TryMinute(stop.End, out var end)
                     || start < cursor
                     || end - start != poi.DwellMinutes
-                    || end + OptionSchedule.BackToHotel > returnToHotel
+                    || end > latest
                 )
                     return false;
                 var intervals =
@@ -151,7 +162,11 @@ public static class OptionValidator
             .Order(StringComparer.Ordinal)
             .ToArray();
         var cost = OptionPricing.Calculate(brief, flight, room);
-        return visited.Count > 0
+        if (visited.Count == 0)
+            return false;
+        var hotelWalks = OptionHotelWalks.Maximums(option.Days, december);
+        return option.HotelToWalkMinutes == hotelWalks.ToFirst
+            && option.WalkToHotelMinutes == hotelWalks.FromLast
             && option.CoveredInterests.SequenceEqual(covered)
             && option.UnmetInterests.SequenceEqual(
                 brief.Interests.Except(covered).Order(StringComparer.Ordinal)

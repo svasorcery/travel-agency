@@ -57,8 +57,14 @@ public static class OptionPlanner
             return TripErrors.InvalidInput;
         if (Unsupported(brief, asOfUtc, catalogue.Version) is { } outside)
             return new RankedTripOptions(outside);
+        var december = catalogue.Version == DecemberTestingCatalogue.Version;
         if (
             !Available(facts, asOfUtc)
+            || december
+                && (
+                    !OptionHotelWalks.MatchesDecemberPackage(facts)
+                    || catalogue.Hotels.Any(h => h.Id != DecemberTestingCatalogue.HotelId)
+                )
             || catalogue.Flights.Count > 4
             || catalogue.Hotels.Count > 4
             || catalogue.Flights.DistinctBy(f => f.Id).Count() != catalogue.Flights.Count
@@ -75,7 +81,7 @@ public static class OptionPlanner
         if (reasons.Count > 0)
             return new RankedTripOptions(Response("noMatch", reasons));
 
-        var walks = new OptionWalks(brief, facts, asOfUtc);
+        var walks = new OptionWalks(brief, facts, asOfUtc, december);
         var poiById = facts.Pois.ToDictionary(poi => poi.Id);
         var candidates = new List<Candidate>();
         bool fitsTime = false,
@@ -106,6 +112,7 @@ public static class OptionPlanner
                 .Interests.Intersect(stops.SelectMany(s => poiById[s.Id].Tags))
                 .Order(StringComparer.Ordinal)
                 .ToArray();
+            var hotelWalks = OptionHotelWalks.Maximums(days, december);
             var option = new TripOption(
                 new(flight.Id, flight.Adults, flight.Outbound, flight.Inbound!),
                 stay,
@@ -116,8 +123,8 @@ public static class OptionPlanner
                 "",
                 OptionSchedule.ArrivalTransfer,
                 OptionSchedule.DepartureTransfer,
-                OptionSchedule.ToFirstStop,
-                OptionSchedule.BackToHotel
+                hotelWalks.ToFirst,
+                hotelWalks.FromLast
             );
             candidates.Add(
                 new(

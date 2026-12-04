@@ -24,8 +24,6 @@ internal static class OptionSchedule
 {
     internal const int ArrivalTransfer = 90;
     internal const int DepartureTransfer = 180;
-    internal const int ToFirstStop = 20;
-    internal const int BackToHotel = 20;
     internal static readonly TimeZoneInfo Zone = TimeZoneInfo.FindSystemTimeZoneById(
         "Europe/Moscow"
     );
@@ -97,15 +95,10 @@ internal static class OptionSchedule
 
     internal static WalkWindows Windows(OptionHotel stay) =>
         new(
-            Window(Math.Max(600, Minute(stay.CheckInAt)), 1080),
-            Window(600, 1080),
-            Window(600, Math.Min(1080, Minute(stay.CheckOutAt)))
+            new(Math.Max(600, Minute(stay.CheckInAt)), 1080),
+            new(600, 1080),
+            new(600, Math.Min(1080, Minute(stay.CheckOutAt)))
         );
 
     private static int Minute(DateTimeOffset time) => time.Hour * 60 + time.Minute;
-
-    private static StopWindow Window(int start, int end) =>
-        start + ToFirstStop < end - BackToHotel
-            ? new(start + ToFirstStop, end - BackToHotel)
-            : default;
 }
