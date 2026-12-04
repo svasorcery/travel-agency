@@ -96,6 +96,28 @@ test('uses the entire PR and push range and detects a file moved out of Trips', 
   assert.equal(await readFile(output, 'utf8'), 'run=true\nrun=false\n');
 });
 
+test('selects December for isolated changes to shared build inputs or other Trips browser tests', async (t) => {
+  const { root, put, commit } = await repository(t);
+  await put('docs/status.md', 'original');
+  let base = commit('base');
+  const skipped = [];
+  for (const path of [
+    'apps/Travel.ServiceDefaults/Extensions.cs',
+    'apps/web/postcss.config.json',
+    'apps/web/public/favicon.ico',
+    'apps/web/src/server.ts',
+    'tests/travel-e2e/trips-demo/trips-workspace.spec.ts',
+    'tests/travel-e2e/playwright.trips-demo.config.ts',
+    'tests/travel-e2e/playwright.trips-response.config.ts',
+  ]) {
+    await put(path, 'changed');
+    const head = commit(path);
+    if (!decideTripsDecember({ event: 'pull_request', base, head }, root).run) skipped.push(path);
+    base = head;
+  }
+  assert.deepEqual(skipped, []);
+});
+
 test('uses the December profile when the event does not provide a trustworthy comparison', async (t) => {
   const { root, put, commit } = await repository(t);
   await put('docs/status.md', 'only docs');
