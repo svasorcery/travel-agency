@@ -15,7 +15,7 @@
     "smoke:readme": "node tools/docs/readme-smoke.mjs",
     "test:flights-demo": "node --test tools/demo/flights-search-api.test.mjs tools/demo/support-cases.test.mjs && node node_modules/vitest/vitest.mjs run --config tools/rail/vitest.config.mts tools/rail/rail-fictional.spec.ts && playwright test -c tests/travel-e2e/playwright.flights-demo.config.ts",
     "verify:ai-harness:codex": "node tools/ai-harness/verify-codex.mjs",
-    "test:dotnet-inventory": "node --test tools/ci/validate-dotnet-inventory.test.mjs",
+    "test:dotnet-inventory": "node --test tools/ci/validate-dotnet-inventory.test.mjs tools/ci/trips-december-changes.test.mjs",
     "trips:local": "node tools/trips/local-stack.mjs",
     "trips:data": "node tools/trips/moscow-refresh.mjs",
     "test:trips-data": "node --test tools/trips/moscow-refresh.test.mjs tools/trips/city-refresh.test.mjs",

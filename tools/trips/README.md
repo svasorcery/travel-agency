@@ -56,6 +56,14 @@ city. No route promises opening hours, free admission, safe passage or total cos
 Ordinary `npm run test:trips-full-stack` runs Moscow, Saint Petersburg and
 `flight-links` in that order on separate owned stacks. Each profile must pass
 its browser checks and clean up its resources for the aggregate to pass.
+
+CI also selects `compare-spb-december-2026` when the push or pull request
+changes Trips, its fixtures, the browser runner, or shared application and build
+inputs. Manual CI runs and unavailable Git comparison ranges select it as well.
+Chromium verifies the pinned map v2, explicit save, and budget edits after
+restarting Host, Keycloak and PostgreSQL. The December result gates the Trips
+job and is included in `trips-full-stack-evidence`.
+
 The optional local `hotel-links` profile runs in Testing and uses a fictional
 confirmed Hotels order and a fictional return flight order. Run it from the repo
 root with `node tools/trips/local-stack.mjs e2e --profile hotel-links`.

@@ -188,6 +188,12 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run test:trips-stack
       - run: npm run test:trips-full-stack
+      - name: Detect Trips changes for December profile
+        id: trips_december
+        run: node tools/ci/trips-december-changes.mjs
+      - name: Verify December Trips budget after restart
+        if: ${{ steps.trips_december.outputs.run == 'true' }}
+        run: node tools/trips/local-stack.mjs e2e --profile compare-spb-december-2026
       - name: Upload sanitized Trips evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

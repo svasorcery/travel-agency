@@ -32,11 +32,24 @@ const ASPIRE_IMAGES = [
 const TRANSPORT_IMAGES = ['pgvector/pgvector:pg17', 'nats:2.12'];
 const FIXED_E2E_NEEDS = ['lint', 'build-dotnet', 'frontend-affected', 'test-trips-full-stack'];
 const TRIPS_ARTIFACT_ACTION = 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02';
+const TRIPS_DECEMBER_STEP_ID = 'trips_december';
+const TRIPS_DECEMBER_DETECT = 'node tools/ci/trips-december-changes.mjs';
+const TRIPS_DECEMBER_RUN = 'node tools/trips/local-stack.mjs e2e --profile compare-spb-december-2026';
 
 function tripsEvidenceStep(step) {
   return (
     step.name === 'Upload sanitized Trips evidence' && step.if === 'always()' && step.uses === TRIPS_ARTIFACT_ACTION
   );
+}
+function tripsDecemberStep(step) {
+  return (
+    step.run === TRIPS_DECEMBER_RUN &&
+    step.if === githubExpression(`steps.${TRIPS_DECEMBER_STEP_ID}.outputs.run == 'true'`)
+  );
+}
+
+function tripsConditionalStep(step) {
+  return tripsEvidenceStep(step) || tripsDecemberStep(step);
 }
 const ARCHITECTURE_PROJECT = 'tests/Travel.Tests.Architecture/Travel.Tests.Architecture.csproj';
 const ARCHITECTURE_RESTORE_COMMAND = 'dotnet restore Travel.slnx --no-cache';
@@ -622,7 +635,9 @@ function jobSteps(block) {
   let inEnvironment = false;
   let inRunBlock = false;
   for (const line of (block ?? '').split('\n')) {
-    const start = /^ {6}- (['"]?)(name|run|uses|if|continue-on-error|timeout-minutes|shell)\1:\s*(.+?)\s*$/.exec(line);
+    const start = /^ {6}- (['"]?)(name|id|run|uses|if|continue-on-error|timeout-minutes|shell)\1:\s*(.+?)\s*$/.exec(
+      line,
+    );
     if (start) {
       current = { env: {}, [start[2]]: start[3] };
       steps.push(current);
@@ -639,7 +654,7 @@ function jobSteps(block) {
       }
       inRunBlock = false;
     }
-    const field = /^ {8}(['"]?)(name|run|uses|if|continue-on-error|timeout-minutes|shell)\1:\s*(.+?)\s*$/.exec(line);
+    const field = /^ {8}(['"]?)(name|id|run|uses|if|continue-on-error|timeout-minutes|shell)\1:\s*(.+?)\s*$/.exec(line);
     if (field) {
       current[field[2]] = field[3];
       inEnvironment = false;
@@ -976,7 +991,7 @@ export function validateDeliveryWorkflow(input, requiredE2ENeeds = E2E_REQUIRED_
     const reason = nonGatingJobReason(
       block,
       undefined,
-      job === 'test-trips-full-stack' ? tripsEvidenceStep : undefined,
+      job === 'test-trips-full-stack' ? tripsConditionalStep : undefined,
     );
     if (reason) issues.push(issue('ci/non-gating', CI_PATH, `${job}: ${reason}`));
   }
@@ -1039,7 +1054,7 @@ export function validateDeliveryWorkflow(input, requiredE2ENeeds = E2E_REQUIRED_
   const tripsSteps = jobSteps(tripsStack);
   if (
     tripsStack === undefined ||
-    nonGatingJobReason(tripsStack, undefined, tripsEvidenceStep) ||
+    nonGatingJobReason(tripsStack, undefined, tripsConditionalStep) ||
     !['npm run test:trips-stack', 'npm run test:trips-full-stack'].every((command) =>
       tripsSteps.some(
         (step) => step.run === command && step.if === undefined && step['continue-on-error'] === undefined,
@@ -1051,6 +1066,31 @@ export function validateDeliveryWorkflow(input, requiredE2ENeeds = E2E_REQUIRED_
         'ci/trips-full-stack',
         CI_PATH,
         'ordinary CI must execute the owned real Trips stack and lifecycle tests unconditionally',
+      ),
+    );
+  }
+  const detectors = tripsSteps.filter(
+    (step) => step.id === TRIPS_DECEMBER_STEP_ID || step.run === TRIPS_DECEMBER_DETECT,
+  );
+  const decemberRuns = tripsSteps.filter((step) => step.run === TRIPS_DECEMBER_RUN);
+  const detector = detectors[0];
+  const december = decemberRuns[0];
+  if (
+    detectors.length !== 1 ||
+    detector.id !== TRIPS_DECEMBER_STEP_ID ||
+    detector.run !== TRIPS_DECEMBER_DETECT ||
+    detector.if !== undefined ||
+    detector.environmentBlocks !== undefined ||
+    decemberRuns.length !== 1 ||
+    !tripsDecemberStep(december) ||
+    tripsSteps.indexOf(detector) >= tripsSteps.indexOf(december) ||
+    tripsSteps.indexOf(december) >= tripsSteps.findIndex(tripsEvidenceStep)
+  ) {
+    issues.push(
+      issue(
+        'ci/trips-december',
+        CI_PATH,
+        'Trips must detect affected paths and conditionally run the December profile before uploading evidence',
       ),
     );
   }
