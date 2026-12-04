@@ -17,7 +17,10 @@ const MANUAL_STAYS_ROLLBACK_RECEIPT = 'manual-stays-rollback-receipt.json';
 const FIXED_TIME = '2026-10-24T12:00:00Z';
 const DECEMBER_PROFILE = 'compare-spb-december-2026';
 const DECEMBER_MANIFEST = '222a6b48126efee5cd354c56763fb0523e967f53b75d8ac2c25c080240f6f089';
-const DECEMBER_PACKAGE = path.join(REPO_ROOT, 'tests/fixtures/trips-december-testing/map-v2');
+const DECEMBER_PACKAGE = path.join(
+  REPO_ROOT,
+  'modules/trips/Travel.Modules.Trips.Infrastructure/Itineraries/Data/saint-petersburg-outdoor/2',
+);
 const orderLinkTrip = Object.freeze({
   instant: FIXED_TIME,
   destination: 'saint-petersburg',
@@ -238,10 +241,11 @@ async function stageDecemberPackage(state, files) {
   const runtime = path.join(state.stateDir, 'december-package');
   const web = path.join(state.stateDir, 'web/trips-data/saint-petersburg-outdoor/2');
   await mkdir(runtime);
-  await mkdir(web, { recursive: true });
   for (const [name, bytes] of Object.entries(files)) {
+    if (!(await readFile(path.join(web, name))).equals(bytes)) {
+      throw new Error('Built December map does not match the reviewed package.');
+    }
     await writeFile(path.join(runtime, name), bytes, { flag: 'wx' });
-    await writeFile(path.join(web, name), bytes, { flag: 'wx' });
   }
   // The reader's v1 file format is unchanged. The public link identifies release v2.
   await writeFile(path.join(web, 'saint-petersburg-v2.manifest.json'), files['saint-petersburg-v1.manifest.json'], {

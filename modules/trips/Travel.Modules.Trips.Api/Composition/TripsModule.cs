@@ -91,6 +91,13 @@ public static class TripsModule
         if (itineraryEnabled)
         {
             var withdrawn = builder.Configuration.GetValue<bool>("Trips:Itinerary:Withdrawn");
+            var petersburgRelease =
+                builder.Environment.IsEnvironment("Testing")
+                && builder.Configuration.GetValue<bool>(
+                    "Trips:Itinerary:Destinations:saint-petersburg:UseMapV2"
+                )
+                    ? CuratedItineraryRelease.ReviewedSaintPetersburgV2
+                    : CuratedItineraryRelease.ReviewedSaintPetersburgV1;
             builder.Services.AddSingleton<IItineraryFactSource>(services =>
             {
                 var clock = services.GetRequiredService<TimeProvider>();
@@ -113,7 +120,7 @@ public static class TripsModule
                     );
                 return new DestinationItineraryFacts(
                     Package(CuratedItineraryRelease.ReviewedV1),
-                    Package(CuratedItineraryRelease.ReviewedSaintPetersburgV1)
+                    Package(petersburgRelease)
                 );
             });
             builder.Services.AddSingleton<

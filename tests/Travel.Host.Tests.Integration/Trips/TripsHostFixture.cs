@@ -34,7 +34,8 @@ internal sealed class TripsHostFixture(
     bool flightLinks = false,
     Action<IServiceCollection>? diagnostics = null,
     bool hotelLinks = false,
-    bool rulesPreview = false
+    bool rulesPreview = false,
+    bool installedItineraryPackages = false
 ) : IAsyncDisposable
 {
     internal const string Issuer = "https://fictional.trips-host.test/realms/travel";
@@ -46,6 +47,8 @@ internal sealed class TripsHostFixture(
     private Factory? factory;
     internal HttpClient Client { get; private set; } = null!;
     internal TripsProtectionProvider Protection => ring.Provider;
+    internal bool UsePetersburgMapV2 { get; set; }
+    internal bool WithdrawPetersburgMap { get; set; }
 
     internal string[] LinkRouteDescriptions() =>
         factory!
@@ -129,7 +132,10 @@ internal sealed class TripsHostFixture(
             flightLinks,
             diagnostics,
             hotelLinks,
-            rulesPreview
+            rulesPreview,
+            installedItineraryPackages,
+            UsePetersburgMapV2,
+            WithdrawPetersburgMap
         );
         factory.ClientOptions.AllowAutoRedirect = false;
         Client = factory.CreateClient();
@@ -189,7 +195,10 @@ internal sealed class TripsHostFixture(
         bool flightLinks,
         Action<IServiceCollection>? diagnostics,
         bool hotelLinks,
-        bool rulesPreview
+        bool rulesPreview,
+        bool installedItineraryPackages,
+        bool usePetersburgMapV2,
+        bool withdrawPetersburgMap
     ) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -212,7 +221,11 @@ internal sealed class TripsHostFixture(
             builder.UseSetting("Trips:HotelLinks:Enabled", hotelLinks.ToString());
             builder.UseSetting(
                 "Trips:Itinerary:Enabled",
-                (facts is not null || rulesPreview).ToString()
+                (facts is not null || rulesPreview || installedItineraryPackages).ToString()
+            );
+            builder.UseSetting(
+                "Trips:Itinerary:Destinations:saint-petersburg:UseMapV2",
+                usePetersburgMapV2.ToString()
             );
             builder.UseSetting("Trips:OptionPreview:Enabled", rulesPreview.ToString());
             builder.UseSetting("Trips:OptionComparison:Enabled", rulesPreview.ToString());
@@ -259,8 +272,12 @@ internal sealed class TripsHostFixture(
                             ["Flights:Providers:Frankfurter:BaseAddress"] = "http://127.0.0.1:1",
                             ["Trips:Enabled"] = "true",
                             ["Trips:Itinerary:Enabled"] = (
-                                facts is not null || rulesPreview
+                                facts is not null || rulesPreview || installedItineraryPackages
                             ).ToString(),
+                            ["Trips:Itinerary:Destinations:saint-petersburg:UseMapV2"] =
+                                usePetersburgMapV2.ToString(),
+                            ["Trips:Itinerary:Destinations:saint-petersburg:Withdrawn"] =
+                                withdrawPetersburgMap.ToString(),
                             ["Trips:OptionPreview:Enabled"] = rulesPreview.ToString(),
                             ["Trips:OptionComparison:Enabled"] = rulesPreview.ToString(),
                             ["Trips:OptionPreview:Profile"] = "spb-option",

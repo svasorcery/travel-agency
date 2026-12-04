@@ -19,16 +19,17 @@ test('city inspection uses its own reviewed package and one allowlisted HEAD', a
   const requests = [];
   const result = await maintenance.inspect({
     destination: 'saint-petersburg',
-    now: () => at,
+    now: () => new Date('2026-12-04T12:00:00Z'),
     fetchImpl: async (url, options) => {
       requests.push([url, options.method]);
       return new Response(null, {
         status: 200,
-        headers: { 'Last-Modified': 'Sun, 25 Oct 2026 04:08:52 GMT', 'Content-Length': '101559015' },
+        headers: { 'Last-Modified': 'Sun, 29 Nov 2026 04:15:27 GMT', 'Content-Length': '101946763' },
       });
     },
   });
-  assert.equal(result.current.manifestSha256, '3417fad216eaa25f2e0f85c8abd932b080220347cf85134f9f5a763900542a4d');
+  assert.equal(result.current.version, '2');
+  assert.equal(result.current.manifestSha256, '222a6b48126efee5cd354c56763fb0523e967f53b75d8ac2c25c080240f6f089');
   assert.equal(result.publicationStatus, 'unchanged');
   assert.equal(result.currentStatus, 'valid');
   assert.deepEqual(requests, [[spbUrl, 'HEAD']]);
@@ -36,6 +37,23 @@ test('city inspection uses its own reviewed package and one allowlisted HEAD', a
     (await maintenance.readCurrent(undefined, 'saint-petersburg')).manifest.datasetId,
     'saint-petersburg-outdoor',
   );
+});
+test('preparation refuses to replace the reviewed Petersburg v2 baseline', async () => {
+  let requests = 0;
+  await assert.rejects(
+    () =>
+      maintenance.prepare(
+        { destination: 'saint-petersburg', version: '2' },
+        {
+          fetchImpl: async () => {
+            requests++;
+            throw Error('unexpected');
+          },
+        },
+      ),
+    /new-version-required/,
+  );
+  assert.equal(requests, 0);
 });
 test('unsupported maintenance city never falls back to Moscow', async () => {
   let calls = 0;
@@ -109,6 +127,12 @@ test('controlled initial preparation binds one city input and two builds without
         assert.equal(args.destination, 'saint-petersburg');
         assert.ok(args.profilePath);
         const files = { ...current.files };
+        files['saint-petersburg-v1.json'] = await readFile(
+          new URL(
+            '../../modules/trips/Travel.Modules.Trips.Infrastructure/Itineraries/Data/saint-petersburg-outdoor/1/saint-petersburg-v1.json',
+            import.meta.url,
+          ),
+        );
         files['input-manifest.json'] = await readFile(args.inputPath);
         files['preparation-profile.json'] = await readFile(args.profilePath);
         const manifest = {

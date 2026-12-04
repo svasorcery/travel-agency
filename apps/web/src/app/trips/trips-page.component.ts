@@ -90,10 +90,14 @@ export class TripsPageComponent {
   readonly hotelInCalendar = computed(() =>
     projectTripHotelCalendar(this.state.buffer()?.days ?? [], this.hotelLink.confirmed()),
   );
-  readonly itineraryDataOffer = computed(() =>
-    tripItineraryDataOffer(this.state.baseline()?.destination.destinationId ?? ''),
-  );
   readonly itinerary = inject(TripsItineraryStateService);
+  readonly itineraryDataOffer = computed(() => {
+    const city = this.state.baseline()?.destination.destinationId ?? '';
+    const availability = this.itinerary.availability();
+    const active =
+      availability.kind === 'ready' && availability.value.destinationId === city ? availability.value : undefined;
+    return tripItineraryDataOffer(city, active?.candidateVersion === 2 ? active : undefined);
+  });
   readonly auth = this.state.auth;
   readonly availability = this.state.availability;
   readonly optionPreview = viewChild(TripsOptionPreviewComponent);
@@ -165,7 +169,7 @@ export class TripsPageComponent {
   readonly dataFiles = computed(() => {
     const preview = this.computedPreview();
     if (!preview) return [];
-    const offer = tripItineraryDataOffer(preview.destinationId);
+    const offer = tripItineraryDataOffer(preview.destinationId, preview.candidateVersion === 2 ? preview : undefined);
     if (!offer || preview.derivedDataOffer !== offer) return [];
     const slash = offer.lastIndexOf('/'),
       directory = offer.slice(0, slash + 1),

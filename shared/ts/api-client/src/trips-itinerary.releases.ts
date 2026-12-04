@@ -19,8 +19,26 @@ export const tripItineraryReleases = {
   },
 } as const;
 export type TripItineraryCity = keyof typeof tripItineraryReleases;
-export function tripItineraryDataOffer(destinationId: string): string | null {
-  return destinationId === 'moscow' || destinationId === 'saint-petersburg'
-    ? tripItineraryReleases[destinationId].offer
-    : null;
+
+export const saintPetersburgItineraryV2 = {
+  ...tripItineraryReleases['saint-petersburg'],
+  version: '2',
+  hash: '90687ca80b09bad874399c680d1a913e681156c40e83ccd2dc10806351fa15f9',
+  offer: '/trips-data/saint-petersburg-outdoor/2/saint-petersburg-v1.manifest.json',
+} as const;
+
+export function findTripItineraryRelease(city: TripItineraryCity, version: unknown, hash: unknown) {
+  const legacy = tripItineraryReleases[city];
+  if (legacy.version === version && legacy.hash === hash) return legacy;
+  const current = saintPetersburgItineraryV2;
+  return city === 'saint-petersburg' && current.version === version && current.hash === hash ? current : null;
+}
+
+export function tripItineraryDataOffer(
+  destinationId: string,
+  advertised?: { datasetVersion: string; datasetHash: string },
+): string | null {
+  if (destinationId !== 'moscow' && destinationId !== 'saint-petersburg') return null;
+  if (!advertised) return tripItineraryReleases[destinationId].offer;
+  return findTripItineraryRelease(destinationId, advertised.datasetVersion, advertised.datasetHash)?.offer ?? null;
 }

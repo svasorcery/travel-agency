@@ -1,3 +1,5 @@
+using Travel.Modules.Trips.Core.Itineraries;
+
 namespace Travel.Modules.Trips.Infrastructure.Itineraries;
 
 // Trusted caller-owned release identity. Never infer this descriptor from the runtime directory.
@@ -11,6 +13,12 @@ public sealed class CuratedItineraryRelease
         new("moscow-outdoor", "1", ReviewedV1ManifestSha256);
     public static CuratedItineraryRelease ReviewedSaintPetersburgV1 { get; } =
         new("saint-petersburg-outdoor", "1", SaintPetersburgV1ManifestSha256);
+    public static CuratedItineraryRelease ReviewedSaintPetersburgV2 { get; } =
+        new(
+            SaintPetersburgOutdoorV2.DatasetId,
+            SaintPetersburgOutdoorV2.Version,
+            SaintPetersburgOutdoorV2.ManifestHash
+        );
     public string DatasetId { get; }
     public string Version { get; }
     public string ManifestSha256 { get; }

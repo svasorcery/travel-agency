@@ -2,13 +2,31 @@ import '@angular/compiler';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as client from './index';
-import { tripItineraryReleases } from './trips-itinerary.releases';
+import { saintPetersburgItineraryV2, tripItineraryReleases } from './trips-itinerary.releases';
 
 const fixture = (name: string) =>
   JSON.parse(
     readFileSync(new URL(`../../../../tests/fixtures/trips-itinerary-v2/${name}.json`, import.meta.url), 'utf8'),
   );
 describe('explicit Trips v2 strict wire', () => {
+  it('accepts the exact reviewed Petersburg map v2 and rejects mixed release identities', () => {
+    const v1 = fixture('ready-saint-petersburg');
+    const v2 = {
+      ...v1,
+      datasetVersion: '2',
+      datasetHash: '90687ca80b09bad874399c680d1a913e681156c40e83ccd2dc10806351fa15f9',
+      releaseValidUntil: '2026-12-29T04:15:27.0000000Z',
+    };
+    expect(client.decodeTripItineraryAvailabilityV2(JSON.stringify(v2))).toEqual(v2);
+    expect(client.tripItineraryDataOffer('saint-petersburg', v2)).toBe(saintPetersburgItineraryV2.offer);
+    expect(client.tripItineraryDataOffer('saint-petersburg', v1)).toBe(tripItineraryReleases['saint-petersburg'].offer);
+    expect(() =>
+      client.decodeTripItineraryAvailabilityV2(JSON.stringify({ ...v2, datasetHash: v1.datasetHash })),
+    ).toThrow(client.TripsItineraryContractError);
+    expect(() => client.decodeTripItineraryAvailabilityV2(JSON.stringify({ ...v2, datasetVersion: '1' }))).toThrow(
+      client.TripsItineraryContractError,
+    );
+  });
   it.each(['moscow', 'saint-petersburg'] as const)(
     'decodes bounded fictional vectors for %s under its exact release tuple',
     (city) => {
@@ -65,11 +83,15 @@ describe('explicit Trips v2 strict wire', () => {
       );
     },
   );
-  it('pins both public wire hashes to their actual offered source bytes', () => {
-    for (const [city, release] of Object.entries(tripItineraryReleases)) {
+  it('pins each public wire hash to its actual offered source bytes', () => {
+    const releases = [
+      ...Object.entries(tripItineraryReleases),
+      ['saint-petersburg', saintPetersburgItineraryV2] as const,
+    ];
+    for (const [city, release] of releases) {
       const bytes = readFileSync(
         new URL(
-          `../../../../modules/trips/Travel.Modules.Trips.Infrastructure/Itineraries/Data/${release.datasetId}/1/${city}-v1.json`,
+          `../../../../modules/trips/Travel.Modules.Trips.Infrastructure/Itineraries/Data/${release.datasetId}/${release.version}/${city}-v1.json`,
           import.meta.url,
         ),
       );

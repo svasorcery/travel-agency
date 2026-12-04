@@ -18,16 +18,18 @@ function city(destination = 'moscow') {
   need(destination === 'moscow' || destination === 'saint-petersburg', 'unsupported-destination');
   const spb = destination === 'saint-petersburg';
   const datasetId = `${destination}-outdoor`,
+    version = spb ? '2' : '1',
     manifest = `${destination}-v1.manifest.json`,
     payload = `${destination}-v1.json`;
   return {
     destination,
     datasetId,
+    version,
     manifest,
     payload,
     sourceUrl: spb ? 'https://download.bbbike.org/osm/bbbike/SanktPetersburg/SanktPetersburg.osm.gz' : SOURCE_URL,
-    pin: spb ? '3417fad216eaa25f2e0f85c8abd932b080220347cf85134f9f5a763900542a4d' : CURRENT_MANIFEST_SHA,
-    directory: join(ROOT, 'modules/trips/Travel.Modules.Trips.Infrastructure/Itineraries/Data', datasetId, '1'),
+    pin: spb ? '222a6b48126efee5cd354c56763fb0523e967f53b75d8ac2c25c080240f6f089' : CURRENT_MANIFEST_SHA,
+    directory: join(ROOT, 'modules/trips/Travel.Modules.Trips.Infrastructure/Itineraries/Data', datasetId, version),
     caps: {
       ...COMMON_CAPS,
       [manifest]: 2048,
@@ -83,13 +85,13 @@ export async function readCurrent(directory, destination = 'moscow') {
   need(
     result.manifestSha256 === profile.pin &&
       result.manifest.datasetId === profile.datasetId &&
-      result.manifest.version === '1',
-    'reviewed-v1-pin-mismatch',
+      result.manifest.version === profile.version,
+    'reviewed-package-pin-mismatch',
   );
   const input = JSON.parse(result.files['input-manifest.json']),
     payload = JSON.parse(result.files[profile.payload]);
-  need(input.sourceUrl === profile.sourceUrl && payload.version === '1', 'invalid-reviewed-source');
-  return { ...result, version: '1', input, payload };
+  need(input.sourceUrl === profile.sourceUrl && payload.version === profile.version, 'invalid-reviewed-source');
+  return { ...result, version: profile.version, input, payload };
 }
 
 export function publication(response, now) {
@@ -412,7 +414,10 @@ export function newSourceBytes(input, previous, at, destination = 'moscow') {
 export async function prepare({ version, output, destination = 'moscow', preparationProfile }, deps = {}) {
   const profile = city(destination);
   deps = { ...deps, destination };
-  need(typeof version === 'string' && /^[1-9]\d{0,8}$/.test(version) && Number(version) > 1, 'new-version-required');
+  need(
+    typeof version === 'string' && /^[1-9]\d{0,8}$/.test(version) && Number(version) > Number(profile.version),
+    'new-version-required',
+  );
   const target = await outputPath(output, deps.root ?? ROOT),
     current = await readCurrent(undefined, destination);
   const profileBytes = destination === 'saint-petersburg' ? await boundedInput(preparationProfile, 65536) : undefined;
@@ -553,7 +558,7 @@ export async function reproduceCurrent({ osm, output, destination = 'moscow' }, 
     status: 'reproduced-current',
     candidatePrepared: false,
     destinationId: destination,
-    version: '1',
+    version: current.version,
     asOfUtc: current.payload.buildAsOfUtc,
     input: current.input,
     inventorySha256: sha(current.files['inventory.json']),
@@ -564,7 +569,7 @@ export async function reproduceCurrent({ osm, output, destination = 'moscow' }, 
         inventory: current.files['inventory.json'],
         inputManifest: current.files['input-manifest.json'],
         asOf: current.payload.buildAsOfUtc,
-        version: '1',
+        version: current.version,
         destination,
         preparationProfile: current.files['preparation-profile.json'],
         expectedFiles: current.files,

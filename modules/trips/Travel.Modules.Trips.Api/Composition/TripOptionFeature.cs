@@ -65,11 +65,7 @@ public sealed record TripOptionFeature(bool Enabled)
         if (saving)
             builder.Services.AddSingleton<SavedOptionPreviewReadiness>();
         var release = december
-            ? CuratedItineraryRelease.ForCandidateVerification(
-                CuratedItineraryRelease.ReviewedSaintPetersburgV1.DatasetId,
-                DecemberTestingCatalogue.DatasetVersion,
-                DecemberTestingCatalogue.ManifestHash
-            )
+            ? CuratedItineraryRelease.ReviewedSaintPetersburgV2
             : CuratedItineraryRelease.ReviewedSaintPetersburgV1;
         builder.Services.AddSingleton(
             new TripOptionScenario(

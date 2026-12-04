@@ -148,10 +148,7 @@ public sealed class TripOptionHttpTests
             root = root.Parent;
         var package = System.IO.Path.Combine(
             root.ShouldNotBeNull().FullName,
-            "tests",
-            "fixtures",
-            "trips-december-testing",
-            "map-v2"
+            "modules/trips/Travel.Modules.Trips.Infrastructure/Itineraries/Data/saint-petersburg-outdoor/2"
         );
         await using var fixture = await TripsHttpFixture.Start(
             itinerary: true,

@@ -21,6 +21,84 @@ public sealed class TripsPackageLifecycleTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task Published_Petersburg_v2_switch_and_withdrawal_preserve_the_legacy_plan_and_keys()
+    {
+        var clock = new Clock { Now = DateTimeOffset.Parse("2026-10-27T12:00:00Z") };
+        await using var fixture = new TripsHostFixture(
+            clock: clock,
+            installedItineraryPackages: true
+        );
+        await fixture.StartAsync(Ct);
+        await AssertAvailability(HttpStatusCode.OK, "1", SaintPetersburgOutdoorV1.PayloadHash);
+
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "Travel.slnx")))
+            root = root.Parent;
+        var old = await File.ReadAllTextAsync(
+            Path.Combine(
+                root.ShouldNotBeNull().FullName,
+                "tests/fixtures/trips-m1-legacy-codec/legacy-saint-petersburg.detail.json"
+            ),
+            Ct
+        );
+        var id = await fixture.SeedLegacyAsync(old, Ct);
+        var row = await Snapshot(fixture, id);
+        var keys = fixture.KeyHashes();
+
+        clock.Now = DateTimeOffset.Parse("2026-12-04T12:00:00Z");
+        fixture.UsePetersburgMapV2 = true;
+        await fixture.RestartAsync();
+        await AssertAvailability(HttpStatusCode.OK, "2", SaintPetersburgOutdoorV2.PayloadHash);
+        await AssertUnchanged();
+
+        var fresh = await Create(fixture.Client, "2026-12-05", "saint-petersburg");
+        var candidate = await Candidate(fixture.Client, fresh, useV2: true);
+        candidate["datasetVersion"]!.GetValue<string>().ShouldBe("2");
+        candidate["datasetHash"]!.GetValue<string>().ShouldBe(SaintPetersburgOutdoorV2.PayloadHash);
+        candidate["derivedDataOffer"]!
+            .GetValue<string>()
+            .ShouldBe(SaintPetersburgOutdoorV2.DataUrl);
+        candidate["days"]![0]!["blocks"]!.AsArray().ShouldNotBeEmpty();
+
+        fixture.WithdrawPetersburgMap = true;
+        await fixture.RestartAsync();
+        await AssertAvailability(HttpStatusCode.ServiceUnavailable);
+        using var request = CandidateRequest(fresh, useV2: true);
+        using var withdrawn = await fixture.Client.SendAsync(request, Ct);
+        withdrawn.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+        await AssertUnchanged();
+
+        async Task AssertAvailability(
+            HttpStatusCode status,
+            string? version = null,
+            string? hash = null
+        )
+        {
+            using var request = new HttpRequestMessage(
+                HttpMethod.Get,
+                "/api/trips/itinerary-availability?destinationId=saint-petersburg"
+            );
+            request.Headers.Add("X-Trips-Itinerary-Version", "2");
+            using var response = await fixture.Client.SendAsync(request, Ct);
+            response.StatusCode.ShouldBe(status);
+            if (version is null)
+                return;
+            var ready = JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!;
+            ready["datasetVersion"]!.GetValue<string>().ShouldBe(version);
+            ready["datasetHash"]!.GetValue<string>().ShouldBe(hash);
+        }
+
+        async Task AssertUnchanged()
+        {
+            using var response = await fixture.Client.GetAsync("/api/trips/" + id, Ct);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            (await response.Content.ReadAsStringAsync(Ct)).ShouldBe(old);
+            (await Snapshot(fixture, id)).ShouldBe(row);
+            fixture.KeyHashes().ShouldBe(keys);
+        }
+    }
+
+    [Fact]
     public async Task Both_base_codec_plans_survive_SPb_release_failures_and_Host_restart_with_exact_keys()
     {
         using var packages = new PackageSelection("saint-petersburg");
@@ -239,7 +317,11 @@ public sealed class TripsPackageLifecycleTests
         }
     }
 
-    private static async Task<JsonNode> Create(HttpClient client, string date = "2026-10-25")
+    private static async Task<JsonNode> Create(
+        HttpClient client,
+        string date = "2026-10-25",
+        string city = "moscow"
+    )
     {
         using var response = await client.PostAsJsonAsync(
             "/api/trips",
@@ -248,7 +330,7 @@ public sealed class TripsPackageLifecycleTests
                 title = "FICTIONAL package lifecycle",
                 brief = new
                 {
-                    destinationId = "moscow",
+                    destinationId = city,
                     originId = (string?)null,
                     startDate = date,
                     endDate = date,
@@ -265,9 +347,21 @@ public sealed class TripsPackageLifecycleTests
         return JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!;
     }
 
-    private static async Task<JsonNode> Candidate(HttpClient client, JsonNode plan)
+    private static async Task<JsonNode> Candidate(
+        HttpClient client,
+        JsonNode plan,
+        bool useV2 = false
+    )
     {
-        using var request = new HttpRequestMessage(
+        using var request = CandidateRequest(plan, useV2);
+        using var response = await client.SendAsync(request, Ct);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        return JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!;
+    }
+
+    private static HttpRequestMessage CandidateRequest(JsonNode plan, bool useV2)
+    {
+        var request = new HttpRequestMessage(
             HttpMethod.Post,
             "/api/trips/" + plan["tripId"]!.GetValue<string>() + "/itinerary-candidate"
         )
@@ -275,9 +369,9 @@ public sealed class TripsPackageLifecycleTests
             Content = JsonContent.Create(new { }),
         };
         request.Headers.TryAddWithoutValidation("If-Match", "\"1\"");
-        using var response = await client.SendAsync(request, Ct);
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        return JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!;
+        if (useV2)
+            request.Headers.Add("X-Trips-Itinerary-Version", "2");
+        return request;
     }
 
     private static HttpRequestMessage Write(Guid id, string revision, JsonNode body)

@@ -26,5 +26,5 @@ tools/vendor/minimatch-10.2.5/** -text
 openspec/changes/archive/2026-11-25-trips-saint-petersburg-trip-option/receipts/**/*.json -text whitespace=cr-at-eol
 openspec/changes/archive/2026-11-27-trips-save-option-as-plan/receipts/**/*.json -text whitespace=cr-at-eol
 
-# The December comparison fixture is verified against the exact upstream build bytes.
-tests/fixtures/trips-december-testing/map-v2/** -text whitespace=cr-at-eol
+# The released Petersburg v2 offer is verified against its exact build bytes.
+modules/trips/Travel.Modules.Trips.Infrastructure/Itineraries/Data/saint-petersburg-outdoor/2/** -text whitespace=cr-at-eol

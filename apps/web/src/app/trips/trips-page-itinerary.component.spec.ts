@@ -5,6 +5,7 @@ import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import {
   decodeTripPlan,
+  saintPetersburgItineraryV2,
   type TripPlan,
   TripsApiService,
   TripsFlightLinksApiService,
@@ -186,6 +187,29 @@ describe('Trips page actual itinerary state/client integration', () => {
       ).toEqual(names.map((name) => '/trips-data/' + city + '-outdoor/1/' + name));
     },
   );
+  it('links the announced Petersburg v2 package in availability and in the preview', async () => {
+    const city = 'saint-petersburg';
+    const p = foundation();
+    p.brief.destinationId = city;
+    p.brief.originId = 'moscow';
+    p.destination = { ...p.destination, destinationId: city, displayName: 'Санкт-Петербург' };
+    const s = await setup(p);
+    const { offer, version, hash } = saintPetersburgItineraryV2;
+    const identity = { datasetVersion: version, datasetHash: hash };
+    s.http
+      .expectOne('/api/trips/itinerary-availability?destinationId=saint-petersburg')
+      .flush(bytes({ ...petersburgReady, ...identity }));
+    await s.fixture.whenStable();
+    expect(s.root.querySelector('#itinerary-data-credit a[download]')?.getAttribute('href')).toBe(offer);
+
+    const v2 = { ...structuredClone(petersburgCandidate), ...identity, derivedDataOffer: offer };
+    for (const day of v2.days)
+      for (const block of day.blocks)
+        block.note = block.note.replace('saint-petersburg-outdoor/1;', 'saint-petersburg-outdoor/2;');
+    await generate(s, v2);
+    expect(s.root.querySelector('.preview-sources a[download]')?.getAttribute('href')).toBe(offer);
+    expect(s.root.querySelectorAll('.preview-sources a[download]')).toHaveLength(7);
+  });
   afterEach(() => {
     try {
       TestBed.inject(HttpTestingController).verify();
