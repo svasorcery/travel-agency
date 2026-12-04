@@ -17,6 +17,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
+  saintPetersburgItineraryV2,
   type TripBlock,
   type TripBrief,
   type TripCurrency,
@@ -91,12 +92,22 @@ export class TripsPageComponent {
     projectTripHotelCalendar(this.state.buffer()?.days ?? [], this.hotelLink.confirmed()),
   );
   readonly itinerary = inject(TripsItineraryStateService);
-  readonly itineraryDataOffer = computed(() => {
+  readonly itineraryDataOffers = computed(() => {
     const city = this.state.baseline()?.destination.destinationId ?? '';
+    const legacy = tripItineraryDataOffer(city);
+    if (!legacy) return [];
+    if (city !== 'saint-petersburg') return [{ url: legacy, label: 'Данные и условия использования' }];
+
     const availability = this.itinerary.availability();
-    const active =
-      availability.kind === 'ready' && availability.value.destinationId === city ? availability.value : undefined;
-    return tripItineraryDataOffer(city, active?.candidateVersion === 2 ? active : undefined);
+    if (availability.kind === 'ready' && availability.value.destinationId === city) {
+      const release = availability.value;
+      const url = tripItineraryDataOffer(city, release);
+      return url ? [{ url, label: `Данные пакета v${release.datasetVersion}` }] : [];
+    }
+    return [
+      { url: legacy, label: 'Данные пакета v1' },
+      { url: saintPetersburgItineraryV2.offer, label: 'Данные пакета v2' },
+    ];
   });
   readonly auth = this.state.auth;
   readonly availability = this.state.availability;

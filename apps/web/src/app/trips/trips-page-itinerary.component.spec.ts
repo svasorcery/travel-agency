@@ -210,6 +210,29 @@ describe('Trips page actual itinerary state/client integration', () => {
     expect(s.root.querySelector('.preview-sources a[download]')?.getAttribute('href')).toBe(offer);
     expect(s.root.querySelectorAll('.preview-sources a[download]')).toHaveLength(7);
   });
+  it('labels both Petersburg offers when availability has not identified an active package', async () => {
+    const city = 'saint-petersburg';
+    const p = foundation();
+    p.brief.destinationId = city;
+    p.brief.originId = 'moscow';
+    p.destination = { ...p.destination, destinationId: city, displayName: 'Санкт-Петербург' };
+    const s = await setup(p);
+    s.http
+      .expectOne('/api/trips/itinerary-availability?destinationId=saint-petersburg')
+      .flush(bytes({ type: 'about:blank', title: 'unavailable', status: 503, code: 'Trips.ItineraryUnavailable' }), {
+        status: 503,
+        statusText: 'Service Unavailable',
+      });
+    await s.fixture.whenStable();
+    const links = [...s.root.querySelectorAll('#itinerary-data-credit a[download]')].map((link) => [
+      link.textContent?.trim(),
+      link.getAttribute('href'),
+    ]);
+    expect(links).toEqual([
+      ['Данные пакета v1', '/trips-data/saint-petersburg-outdoor/1/saint-petersburg-v1.manifest.json'],
+      ['Данные пакета v2', saintPetersburgItineraryV2.offer],
+    ]);
+  });
   afterEach(() => {
     try {
       TestBed.inject(HttpTestingController).verify();

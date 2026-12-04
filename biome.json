@@ -40,6 +40,7 @@
     {
       "includes": [
         "modules/trips/Travel.Modules.Trips.Infrastructure/Itineraries/Data/**",
+        "apps/web/public/trips-data/saint-petersburg-outdoor/2/saint-petersburg-v2.manifest.json",
         "openspec/changes/archive/2026-10-22-trips-m2-moscow-itinerary/quality-cases.json",
         "tests/fixtures/trips-itinerary-v1/**/*.json",
         "tests/fixtures/trips-itinerary-v2/**/*.json",

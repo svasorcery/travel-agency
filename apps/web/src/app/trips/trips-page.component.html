@@ -373,8 +373,16 @@
               @if (itinerary.availability().kind !== 'checking') {
                 <button class="secondary" type="button" (click)="refreshItineraryAvailability()" [disabled]="itinerary.pending() !== null">Проверить доступность предложений</button>
               }
-              @if (itineraryDataOffer(); as offer) {
-                <p id="itinerary-data-credit" class="save-status">Общие источники прогулочных предложений: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> · <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener noreferrer">ODbL</a>. <a href="{{ offer }}" download>Данные и условия использования</a>. Эти сведения об источниках отделены от редактируемых заметок.</p>
+              @let offers = itineraryDataOffers();
+              @if (offers.length) {
+                <p id="itinerary-data-credit" class="save-status">
+                  Общие источники прогулочных предложений: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> · <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener noreferrer">ODbL</a>.
+                  @for (offer of offers; track offer.url) {
+                    @if (!$first) { · }
+                    <a [href]="offer.url" download>{{ offer.label }}</a>
+                  }
+                  . Эти сведения об источниках отделены от редактируемых заметок.
+                </p>
               }
               @if (itinerary.preview(); as preview) {
                 <section id="itinerary-preview" class="itinerary-preview" aria-labelledby="itinerary-preview-title">

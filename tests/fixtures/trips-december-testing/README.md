@@ -21,5 +21,8 @@ The build was verified at `2026-12-02T15:23:49.346Z` and the package validity en
 and containing directory identify the dataset version.
 
 The December launcher stages its own copy of this versioned package.
+The web build also serves the historical December URL ending in
+`saint-petersburg-v2.manifest.json`. Its bytes match the versioned package
+manifest so existing comparison snapshots keep working.
 The underlying extract from BBBike is mutable. For byte-identical rebuilding,
 use a retained extract matching the recorded SHA-256.

@@ -28,3 +28,4 @@ openspec/changes/archive/2026-11-27-trips-save-option-as-plan/receipts/**/*.json
 
 # The released Petersburg v2 offer is verified against its exact build bytes.
 modules/trips/Travel.Modules.Trips.Infrastructure/Itineraries/Data/saint-petersburg-outdoor/2/** -text whitespace=cr-at-eol
+apps/web/public/trips-data/saint-petersburg-outdoor/2/saint-petersburg-v2.manifest.json -text whitespace=cr-at-eol

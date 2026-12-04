@@ -240,6 +240,10 @@ export async function readDecemberPackage(directory = DECEMBER_PACKAGE) {
 async function stageDecemberPackage(state, files) {
   const runtime = path.join(state.stateDir, 'december-package');
   const web = path.join(state.stateDir, 'web/trips-data/saint-petersburg-outdoor/2');
+  const historicalManifest = await readFile(path.join(web, 'saint-petersburg-v2.manifest.json'));
+  if (!historicalManifest.equals(files['saint-petersburg-v1.manifest.json'])) {
+    throw new Error('Built historical December manifest does not match the reviewed package.');
+  }
   await mkdir(runtime);
   for (const [name, bytes] of Object.entries(files)) {
     if (!(await readFile(path.join(web, name))).equals(bytes)) {
@@ -247,10 +251,6 @@ async function stageDecemberPackage(state, files) {
     }
     await writeFile(path.join(runtime, name), bytes, { flag: 'wx' });
   }
-  // The reader's v1 file format is unchanged. The public link identifies release v2.
-  await writeFile(path.join(web, 'saint-petersburg-v2.manifest.json'), files['saint-petersburg-v1.manifest.json'], {
-    flag: 'wx',
-  });
 }
 
 export async function validateOwnedPath(stateDir, repoRoot = REPO_ROOT, recursive = false) {
