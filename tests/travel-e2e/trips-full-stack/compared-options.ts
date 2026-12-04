@@ -152,6 +152,12 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
         .digest('hex'),
     ).toBe('222a6b48126efee5cd354c56763fb0523e967f53b75d8ac2c25c080240f6f089');
     expect(late.preview.option?.hotel.checkInAt.slice(11, 16)).toBe('23:05');
+    expect(early.preview.option?.days.map((day) => [day.windowStart, day.windowEnd])).toEqual([
+      ['14:53', '17:05'],
+      ['10:45', '17:16'],
+      ['10:16', '11:35'],
+    ]);
+    expect(early.preview.option).toMatchObject({ hotelToWalkMinutes: 53, walkToHotelMinutes: 55 });
     await expect(page.locator('#trip-option-example')).toContainText('Снимок цен и расписаний');
   }
   expect(early.preview.option?.days[0].stops.length).toBeGreaterThan(0);
@@ -178,7 +184,7 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   await expect(compactSummaries).toBeVisible();
   await expect(compactSummaries.getByRole('heading')).toHaveText([morning, evening]);
   await expect(compactSummaries.locator('dl')).toContainText([
-    december ? /32\s532\s₽.*Первая точка в 14:20/s : /30\s000\s₽.*Первая точка в 14:20/s,
+    december ? /32\s532\s₽.*Первая точка в 14:53/s : /30\s000\s₽.*Первая точка в 14:20/s,
     december ? /33\s732\s₽.*Прогулки в плане нет/s : /24\s000\s₽.*Прогулки в плане нет/s,
   ]);
   expect(

@@ -139,6 +139,53 @@ public sealed class TripOptionHttpTests
     }
 
     [Fact]
+    public async Task December_comparison_reserves_the_walks_from_and_back_to_the_hotel()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (
+            root is not null && !File.Exists(System.IO.Path.Combine(root.FullName, "Travel.slnx"))
+        )
+            root = root.Parent;
+        var package = System.IO.Path.Combine(
+            root.ShouldNotBeNull().FullName,
+            "tests",
+            "fixtures",
+            "trips-december-testing",
+            "map-v2"
+        );
+        await using var fixture = await TripsHttpFixture.Start(
+            itinerary: true,
+            environment: "Testing",
+            optionPreview: true,
+            optionProfile: "spb-december-testing",
+            optionComparison: true,
+            optionCatalogue: "D",
+            decemberPackageDirectory: package
+        );
+        var brief = Brief.Replace("2026-10-28", "2026-12-15").Replace("2026-10-30", "2026-12-17");
+        using var response = await fixture.Client.PostAsync(Comparison, Body(brief), Ct);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(Ct));
+        var items = json.RootElement.GetProperty("items");
+        items.GetArrayLength().ShouldBe(2);
+        var morning = items[0].GetProperty("preview").GetProperty("option");
+        var days = morning.GetProperty("days");
+        days[0].GetProperty("windowStart").GetString().ShouldBe("14:53");
+        days[0].GetProperty("windowEnd").GetString().ShouldBe("17:05");
+        days[0].GetProperty("stops")[0].GetProperty("start").GetString().ShouldBe("14:53");
+        days[1].GetProperty("windowStart").GetString().ShouldBe("10:45");
+        days[2].GetProperty("windowEnd").GetString().ShouldBe("11:35");
+        morning.GetProperty("hotelToWalkMinutes").GetInt32().ShouldBe(53);
+        morning.GetProperty("walkToHotelMinutes").GetInt32().ShouldBe(55);
+        var evening = items[1].GetProperty("preview").GetProperty("option");
+        evening
+            .GetProperty("days")[0]
+            .GetProperty("emptyReason")
+            .GetString()
+            .ShouldBe("noWalkingWindow");
+    }
+
+    [Fact]
     public async Task Comparison_reads_one_walking_snapshot_only_for_an_in_scope_brief()
     {
         using var package = new CuratedSaintPetersburgFactsTests.Package();

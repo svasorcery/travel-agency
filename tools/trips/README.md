@@ -182,10 +182,17 @@ The launcher checks the package manifest and all file digests before provisionin
 the owned stack. Use `--package /absolute/directory/builds/first` to validate and run
 an independently retained copy of the exact same package. Catalogue D uses the offers
 observed on 2 December for two adults for 15–17 December. Chromium checks the
-32,532 and 33,732 RUB subtotals, the v2
-manifest link, the explicitly selected evening trip and its protected snapshot
+32,532 and 33,732 RUB subtotals, the v2 manifest link, the 14:53 morning
+option's first stop and the hotel-walk allowances, and the explicitly selected
+evening trip and its protected snapshot
 after a full restart. The run uses the captured offer time for planning and the
 real clock for login and selection expiry.
+
+The December hotel walks use mapped distances between Nevsky Prospect 69
+and each v2 outdoor stop, rounded up to 10 m from the November 29 snapshot.
+The profile converts these distances at 45 m/min and reserves the appropriate
+time in each direction. These are map estimates. The December profile does not
+measure queueing, crossing waits, weather or temporary closures.
 
 ## Stop, resume and restart
 

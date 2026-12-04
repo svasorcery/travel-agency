@@ -5,7 +5,8 @@ namespace Travel.Modules.Trips.Core.Options;
 internal sealed class OptionWalks(
     TripBrief brief,
     ValidatedItineraryFacts facts,
-    DateTimeOffset asOf
+    DateTimeOffset asOf,
+    bool december = false
 )
 {
     private readonly Dictionary<string, ItineraryEvidence> evidence = facts.Evidence.ToDictionary(
@@ -50,7 +51,9 @@ internal sealed class OptionWalks(
         CancellationToken token
     )
     {
-        if (window.IsEmpty)
+        var minimum = OptionHotelWalks.MinimumMinutes(december);
+        var bestWindow = new StopWindow(window.Start + minimum, window.End - minimum);
+        if (bestWindow.IsEmpty)
             return new(date, null, null, [], 0, "noWalkingWindow");
         var limits = OptionSchedule.Pace(brief.Pace);
         // Resolve evidence for this trip date once; all path expansions reuse these lookups.
@@ -75,17 +78,24 @@ internal sealed class OptionWalks(
             bestWalk = 0,
             bestDuration = 0;
         foreach (var first in eligible.Keys.Order(StringComparer.Ordinal))
-            Visit(first, null, window.Start, 0);
+            if (OptionHotelWalks.Minutes(first, december) is { } approach)
+                Visit(first, null, window.Start + approach, window.Start + approach, 0);
         return new(
             date,
-            window.StartText,
-            window.EndText,
+            bestWindow.StartText,
+            bestWindow.EndText,
             best,
             bestDuration,
             best.Length == 0 ? "noEligibleStops" : null
         );
 
-        void Visit(string id, ItineraryWalkEdge? incoming, int earliest, int walking)
+        void Visit(
+            string id,
+            ItineraryWalkEdge? incoming,
+            int earliest,
+            int programmeStart,
+            int walking
+        )
         {
             token.ThrowIfCancellationRequested();
             if (!eligible.TryGetValue(id, out var intervals) || path.Any(s => s.Id == id))
@@ -102,7 +112,7 @@ internal sealed class OptionWalks(
                 start = Math.Max(start, open.StartMinute);
             }
             var end = start + poi.DwellMinutes;
-            var duration = end - window.Start;
+            var duration = end - programmeStart;
             if (end > window.End || duration > limits.Duration || walking > limits.Walk)
                 return;
             path.Add(
@@ -122,15 +132,23 @@ internal sealed class OptionWalks(
             );
             // DFS visits stable POI-ID sequences in lexical order; retain the first exact tie.
             if (
-                coverage > bestCoverage
-                || coverage == bestCoverage
-                    && (path.Count > best.Length || path.Count == best.Length && walking < bestWalk)
+                OptionHotelWalks.Minutes(id, december) is { } back
+                && end + back <= window.End
+                && (
+                    coverage > bestCoverage
+                    || coverage == bestCoverage
+                        && (
+                            path.Count > best.Length
+                            || path.Count == best.Length && walking < bestWalk
+                        )
+                )
             )
             {
                 best = path.ToArray();
                 bestCoverage = coverage;
                 bestWalk = walking;
                 bestDuration = duration;
+                bestWindow = new(programmeStart, window.End - back);
             }
             if (path.Count < limits.Stops)
                 foreach (var edge in outgoing[id])
@@ -139,6 +157,7 @@ internal sealed class OptionWalks(
                             edge.ToPoiId,
                             edge,
                             end + edge.MaximumMinutes,
+                            programmeStart,
                             walking + edge.MaximumMinutes
                         );
             path.RemoveAt(path.Count - 1);
