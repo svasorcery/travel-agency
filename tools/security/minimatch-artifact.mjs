@@ -227,36 +227,38 @@ export function verifyMinimatchManifest(manifest, proof) {
   if (manifest.devDependencies?.minimatch !== e.resolved || manifest.overrides?.minimatch !== '$minimatch')
     throw new Error('Canonical minimatch dependency/override drift');
 }
-export function expectedRegistryMinimatchLock(proof) {
+export function expectedRegistryMinimatchLocks(proof) {
   requireMinimatchProof(proof);
-  return {
-    node: 'node_modules/glob/node_modules/minimatch',
-    version: '11.0.8',
-    resolved: 'https://registry.npmjs.org/minimatch/-/minimatch-11.0.8.tgz',
-    integrity: 'sha512-nFQuYSTVrGvysVBps5Ih+0BdnYFN/Cj3C816r6+p7yK+FHrVLGE4O4N9AFwykrlNlvM2HYt+Rad1Uiro6h88Ig==',
-  };
+  return ['node_modules/glob/node_modules/minimatch', 'node_modules/commitizen/node_modules/minimatch'].map((node) => ({
+    node,
+    version: '11.0.10',
+    resolved: 'https://registry.npmjs.org/minimatch/-/minimatch-11.0.10.tgz',
+    integrity: 'sha512-L3/cjhQ5E6lft0VCp/2mO3Ic74RnutKy3rz7iGwp/6w1hKcO262g2rbfacFyw6eBig5OdI0nu5PpuA0/WQs9Tw==',
+  }));
 }
 export function verifyMinimatchLock(lock, proof) {
   const e = expectedMinimatchLock(proof);
   const copies = Object.entries(lock.packages ?? {}).filter(
     ([name, p]) => /(^|\/)node_modules\/minimatch$/i.test(name) || p.name === 'minimatch',
   );
-  const fixed = expectedRegistryMinimatchLock(proof);
+  const fixed = expectedRegistryMinimatchLocks(proof);
   if (
     !keysEqual(
       copies.map(([path]) => path),
-      [e.node, fixed.node],
+      [e.node, ...fixed.map(({ node }) => node)],
     )
   )
     throw new Error('Missing or extra locked minimatch copy');
-  const registry = lock.packages[fixed.node];
-  if (
-    registry.link ||
-    registry.version !== fixed.version ||
-    registry.resolved !== fixed.resolved ||
-    registry.integrity !== fixed.integrity
-  )
-    throw new Error('Registry minimatch copy drift');
+  for (const { node, version, resolved, integrity } of fixed) {
+    const registry = lock.packages[node];
+    if (
+      registry.link ||
+      registry.version !== version ||
+      registry.resolved !== resolved ||
+      registry.integrity !== integrity
+    )
+      throw new Error(`Registry minimatch copy drift: ${node}`);
+  }
   const p = lock.packages[e.node];
   if (p.link || p.version !== e.version || p.resolved !== e.resolved || p.integrity !== e.integrity)
     throw new Error('Locked minimatch artifact drift');
@@ -296,20 +298,22 @@ export async function verifyInstalledMinimatch(proof, lock) {
       }
   }
   const paths = [...copies];
-  const registry = expectedRegistryMinimatchLock(proof);
+  const registries = expectedRegistryMinimatchLocks(proof);
   if (
     !keysEqual(
       paths.map((path) => relative(root, path).replaceAll('\\', '/')),
-      [expected.node, registry.node],
+      [expected.node, ...registries.map(({ node }) => node)],
     )
   )
     throw new Error('Missing, extra or aliased installed minimatch copy');
   verifyFiles(await sourceFiles(root, join(root, expected.node)), proof.provenance.artifact.files, PATCH_FILES);
-  const registryMeta = JSON.parse(
-    await readFile(await assertPhysical(root, join(root, registry.node, 'package.json')), 'utf8'),
-  );
-  if (registryMeta.name !== 'minimatch' || registryMeta.version !== registry.version)
-    throw new Error('Installed registry minimatch drift');
+  for (const { node, version } of registries) {
+    const registryMeta = JSON.parse(
+      await readFile(await assertPhysical(root, join(root, node, 'package.json')), 'utf8'),
+    );
+    if (registryMeta.name !== 'minimatch' || registryMeta.version !== version)
+      throw new Error(`Installed registry minimatch drift: ${node}`);
+  }
 
-  return { scope: 'root', status: 'verified-installed-backport', copies: 2, patchRevision: 2 };
+  return { scope: 'root', status: 'verified-installed-backport', copies: paths.length, patchRevision: 2 };
 }

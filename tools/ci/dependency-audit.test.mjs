@@ -6,7 +6,7 @@ import { expectedBracesLock, verifyBracesArtifact } from '../security/braces-art
 import { expectedDeepmergeLock, verifyDeepmergeArtifact } from '../security/deepmerge-artifact.mjs';
 import {
   expectedMinimatchLock,
-  expectedRegistryMinimatchLock,
+  expectedRegistryMinimatchLocks,
   verifyMinimatchArtifact,
 } from '../security/minimatch-artifact.mjs';
 import { verifyTarStreamArtifact, verifyTarStreamLock } from '../security/tar-stream-artifact.mjs';
@@ -324,12 +324,9 @@ function mixedFixture() {
   const f = deepFixture(),
     e = expectedMinimatchLock(miniProof);
   f.lock.packages[e.node] = { version: e.version, resolved: e.resolved, integrity: e.integrity };
-  const registry = expectedRegistryMinimatchLock(miniProof);
-  f.lock.packages[registry.node] = {
-    version: registry.version,
-    resolved: registry.resolved,
-    integrity: registry.integrity,
-  };
+  for (const { node, version, resolved, integrity } of expectedRegistryMinimatchLocks(miniProof)) {
+    f.lock.packages[node] = { version, resolved, integrity };
+  }
   f.lock.packages['node_modules/fork-ts-checker-webpack-plugin'].dependencies.minimatch = '^3.0.4';
   f.report.vulnerabilities.minimatch = {
     name: 'minimatch',

@@ -93,6 +93,17 @@ test('Commitizen finds the nearest retained configuration through glob sync', as
   });
 });
 
+test('Commitizen and its configured adapter share the same installed copy', () => {
+  const adapterName = require('../../package.json').config.commitizen.path;
+  const commitizenEntry = require.resolve('commitizen');
+  const adapterEntry = require.resolve(adapterName);
+  const fromCommitizen = createRequire(commitizenEntry);
+  const fromAdapter = createRequire(adapterEntry);
+  assert.equal(fromCommitizen.resolve(adapterName), adapterEntry);
+  assert.equal(fromAdapter.resolve('commitizen'), commitizenEntry);
+  assert.equal(typeof require(adapterName).prompter, 'function');
+});
+
 test('legacy default and defaults helpers preserve matching options alongside modern named exports', async () => {
   const cjs = require('minimatch');
   const esm = await import('minimatch');

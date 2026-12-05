@@ -12,8 +12,10 @@ const root = resolve('.');
 const proof = await verifyMinimatchArtifact(root);
 const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
 
-test('installed proof verifies the local backport and the exact glob registry copy', async () => {
-  assert.equal((await verifyInstalledMinimatch(proof, lock)).patchRevision, 2);
+test('installed proof verifies the local backport and both exact registry copies', async () => {
+  const installed = await verifyInstalledMinimatch(proof, lock);
+  assert.equal(installed.patchRevision, 2);
+  assert.equal(installed.copies, 3);
 });
 
 test('backport lock gate refuses substituted archives, unverified proof and extra copies', () => {
@@ -30,6 +32,9 @@ test('backport lock gate refuses substituted archives, unverified proof and extr
     },
     (copy) => {
       copy.packages['node_modules/glob/node_modules/minimatch'].version = '11.0.0';
+    },
+    (copy) => {
+      copy.packages['node_modules/commitizen/node_modules/minimatch'].integrity = 'sha512-YQ==';
     },
     (copy) => {
       copy.packages['node_modules/consumer/node_modules/minimatch'] = copy.packages['node_modules/minimatch'];
