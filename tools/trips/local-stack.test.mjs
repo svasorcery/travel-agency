@@ -248,6 +248,15 @@ test('December reads the complete checked-in v2 package without a local override
   ]);
 });
 
+test('ordinary web assets include the exact historical December manifest URL', async () => {
+  const files = await implementation.readDecemberPackage();
+  const publicAlias = new URL(
+    '../../apps/web/public/trips-data/saint-petersburg-outdoor/2/saint-petersburg-v2.manifest.json',
+    import.meta.url,
+  );
+  assert.deepEqual(await readFile(publicAlias), files['saint-petersburg-v1.manifest.json']);
+});
+
 test('comparison receipt requires a measured original POST, a working cold control and a read-only reopen', async (t) => {
   const profile = 'compare-spb-options';
   const owned = { ...(await completionWorkspace(t, profile)), optionCatalogue: 'B', ruleBasedBrief: true };

@@ -71,6 +71,7 @@ A dedicated offline helper SHALL consume a pinned local OSM XML/gzip snapshot an
 #### Scenario: Bound source indexing separately from the retained graph
 - **WHEN** the offline input contains many non-pedestrian nodes or irrelevant tags
 - **THEN** the temporary coordinate index is capped at750000records,the eligible graph remains capped at100000nodes/50000ways,and the200MiBcompressed/2GiBexpanded/five-minute caps remain. A sampled1GiBprocess budget and measured peak are checked before release;irrelevant tags never hide deny/conditional tags or enter runtime.
+
 ### Requirement: Immutable dataset release identity
 A released dataset ID/version SHALL bind exact UTF-8 LF payload bytes through a separate SHA256 manifest, with no self-referential digest. Payload and manifest SHALL be bounded to256KiB and2KiB. Changed facts, rights or validity SHALL require a new version. Human evaluation SHALL bind the built dataset and policy before any evaluation output is observed.
 
@@ -414,3 +415,15 @@ Saint Petersburg SHALL have separately bound data, mechanical evaluation and fac
 #### Scenario: Frozen quality inputs
 - **WHEN** SPb mechanical evaluation begins
 - **THEN** twelve real-package cases and twelve separate structural/negative cases, expected outcomes, thresholds, policy/package hashes and clocks are bound before outputs are observed; human A/B forms remain blank.
+
+### Requirement: Select the reviewed Petersburg v2 package in Testing
+
+The ordinary Petersburg itinerary flow SHALL select the exact reviewed v2 package when explicitly enabled in Testing. Availability, candidate metadata and data downloads SHALL agree on the dataset version and payload hash. The existing Petersburg v1 identity and derived-data URL SHALL remain readable.
+
+#### Scenario: Testing uses the exact v2 identity
+- **WHEN** an enabled Testing Host selects Petersburg v2 and the owner requests the supported itinerary protocol
+- **THEN** availability and newly generated candidates identify the v2 package, and the client offers its immutable data URL.
+
+#### Scenario: Historical plan after switch and withdrawal
+- **WHEN** the owner reopens a saved v1 plan after the Host switches to v2, restarts or withdraws Petersburg generation
+- **THEN** the original plan, protected row and keys remain readable and equal, and a withdrawn source refuses new generation.

@@ -17,6 +17,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
+  saintPetersburgItineraryV2,
   type TripBlock,
   type TripBrief,
   type TripCurrency,
@@ -90,10 +91,24 @@ export class TripsPageComponent {
   readonly hotelInCalendar = computed(() =>
     projectTripHotelCalendar(this.state.buffer()?.days ?? [], this.hotelLink.confirmed()),
   );
-  readonly itineraryDataOffer = computed(() =>
-    tripItineraryDataOffer(this.state.baseline()?.destination.destinationId ?? ''),
-  );
   readonly itinerary = inject(TripsItineraryStateService);
+  readonly itineraryDataOffers = computed(() => {
+    const city = this.state.baseline()?.destination.destinationId ?? '';
+    const legacy = tripItineraryDataOffer(city);
+    if (!legacy) return [];
+    if (city !== 'saint-petersburg') return [{ url: legacy, label: 'Данные и условия использования' }];
+
+    const availability = this.itinerary.availability();
+    if (availability.kind === 'ready' && availability.value.destinationId === city) {
+      const release = availability.value;
+      const url = tripItineraryDataOffer(city, release);
+      return url ? [{ url, label: `Данные пакета v${release.datasetVersion}` }] : [];
+    }
+    return [
+      { url: legacy, label: 'Данные пакета v1' },
+      { url: saintPetersburgItineraryV2.offer, label: 'Данные пакета v2' },
+    ];
+  });
   readonly auth = this.state.auth;
   readonly availability = this.state.availability;
   readonly optionPreview = viewChild(TripsOptionPreviewComponent);
@@ -165,7 +180,7 @@ export class TripsPageComponent {
   readonly dataFiles = computed(() => {
     const preview = this.computedPreview();
     if (!preview) return [];
-    const offer = tripItineraryDataOffer(preview.destinationId);
+    const offer = tripItineraryDataOffer(preview.destinationId, preview.candidateVersion === 2 ? preview : undefined);
     if (!offer || preview.derivedDataOffer !== offer) return [];
     const slash = offer.lastIndexOf('/'),
       directory = offer.slice(0, slash + 1),

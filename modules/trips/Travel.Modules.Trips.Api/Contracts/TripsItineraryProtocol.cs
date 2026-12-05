@@ -51,17 +51,21 @@ public static class TripsItineraryProtocol
         var city = facts.Destination.DestinationId;
         return facts.Destination.TimeZone == "Europe/Moscow"
             && facts.Destination.CatalogueVersion == "1"
-            && facts.Version == "1"
             && (
                 city == "moscow"
                     && facts.DatasetId == "moscow-outdoor"
+                    && facts.Version == "1"
                     && facts.DatasetHash == MoscowHash
                     && facts.ModelSource.ProfileVersion == "profile-v1"
                     && facts.ModelSource.SourceUrl
                         == "https://download.bbbike.org/osm/bbbike/Moscow/Moscow.osm.gz"
                 || city == "saint-petersburg"
                     && facts.DatasetId == SaintPetersburgOutdoorV1.DatasetId
-                    && facts.DatasetHash == SaintPetersburgHash
+                    && (facts.Version, facts.DatasetHash)
+                        is
+                            (SaintPetersburgOutdoorV1.Version, SaintPetersburgHash)
+                            or
+                            (SaintPetersburgOutdoorV2.Version, SaintPetersburgOutdoorV2.PayloadHash)
                     && facts.ModelSource.ProfileVersion == "spb-outdoor-profile-v1"
                     && facts.ModelSource.SourceUrl
                         == "https://download.bbbike.org/osm/bbbike/SanktPetersburg/SanktPetersburg.osm.gz"
@@ -69,7 +73,11 @@ public static class TripsItineraryProtocol
     }
 
     public static string Offer(ValidatedItineraryFacts facts) =>
-        facts.Destination.DestinationId == "saint-petersburg"
-            ? SaintPetersburgOffer
-            : ItineraryCandidateResponseEncoder.DerivedDataOffer;
+        (facts.Destination.DestinationId, facts.Version) switch
+        {
+            ("saint-petersburg", SaintPetersburgOutdoorV2.Version) =>
+                SaintPetersburgOutdoorV2.DataUrl,
+            ("saint-petersburg", _) => SaintPetersburgOffer,
+            _ => ItineraryCandidateResponseEncoder.DerivedDataOffer,
+        };
 }

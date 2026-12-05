@@ -5,8 +5,8 @@ Run from the repository root with Node 22+ and .NET SDK 10. On Windows use
 it never selects a runtime release, provisions a stack or updates saved trips.
 
 The default remains Moscow. Add `--destination saint-petersburg` to operate on
-the separately pinned Saint Petersburg v1 package (20 POI, 62 directed paths,
-expiry **2026-11-24T04:08:52Z**). Its only source URL is the fixed BBBike
+the separately pinned Saint Petersburg v2 package (20 POI, 62 directed paths,
+expiry **2026-12-29T04:15:27Z**). Its only source URL is the fixed BBBike
 `SanktPetersburg/SanktPetersburg.osm.gz` endpoint. Unknown cities fail; there is no
 cross-city fallback. The seven-file SPb offer includes its bounded
 `preparation-profile.json`; Moscow keeps its original six files and expiry.
@@ -16,7 +16,7 @@ npm run trips:data -- check --destination saint-petersburg
 npm run trips:data -- reproduce-current --destination saint-petersburg --osm /absolute/retained/source.osm.gz --output /absolute/checkout/TestResults/spb-reproduction
 ```
 
-For a subsequent SPb snapshot, `prepare --destination saint-petersburg --version 2`
+For a subsequent SPb snapshot, `prepare --destination saint-petersburg --version 3`
 also requires `--preparation-profile /absolute/reviewed-profile.json`. Review the
 excluded ways against that exact new snapshot and bind its SHA256 first. The tool
 never rebinds the old exclusions to new bytes or renews POI identity dates.
@@ -36,7 +36,7 @@ the pre-release state through explicit fictional dependencies, not a runtime byp
 For manual offline validation use the existing `package-check` with
 `--destination saint-petersburg`; omission preserves Moscow compatibility. The
 explicit candidate-verification descriptor does not select the runtime release;
-normal constructors and composition retain immutable reviewed v1 pins.
+normal constructors and composition use explicit immutable reviewed pins.
 
 ## Check publication and expiry
 
@@ -119,9 +119,16 @@ manifest SHA256 and UTC `--as-of`; it only reads files and validates at that ins
 It does not load stack state, Host, a database or protection keys. Its
 `validated-not-released` result is not human review or release permission.
 
-## Later release PR
+## Petersburg v2 and subsequent release PRs
 
-An actual v2 release remains deferred. A later PR must retain v1 unchanged and
+Petersburg v2 is offered alongside the historic v1 files. In an enabled Testing
+Host, set `Trips__Itinerary__Destinations__saint-petersburg__UseMapV2=true` to
+select it for the ordinary itinerary flow. Set
+`Trips__Itinerary__Destinations__saint-petersburg__Withdrawn=true` to withdraw
+new Petersburg generation while keeping stored plans readable. The Testing
+flag is independent of the December offers and their frozen date.
+
+A later release PR must retain earlier offers unchanged and
 review the new source, rights/attribution, path/anchor changes, coverage, expiry,
 two-build identity and resource measurements. Update the trusted release descriptor,
 composition/data copy path, public assets, API/client/UI derived-data links and this
@@ -144,7 +151,7 @@ with fictional test identities/transports and a synthetic next package identity.
 Application/source time changes while owned key validity keeps wall time. It
 checks full saved JSON and protected-row equality after version change, expiry,
 corruption and Host restart, then successful explicit manual editing. It does not
-release a v2 or claim new map/human quality. Existing real-Keycloak full-stack CI
+claim human route quality. Existing real-Keycloak full-stack CI
 continues unchanged. The accepted contract is
 [trip-data-package-maintenance](../../openspec/specs/trip-data-package-maintenance/spec.md).
 All 8 tasks and PR73/final/post-merge receipts are retained in

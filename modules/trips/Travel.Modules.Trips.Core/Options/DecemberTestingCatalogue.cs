@@ -1,3 +1,5 @@
+using Travel.Modules.Trips.Core.Itineraries;
+
 namespace Travel.Modules.Trips.Core.Options;
 
 public static class DecemberTestingCatalogue
@@ -5,12 +7,12 @@ public static class DecemberTestingCatalogue
     public const string Profile = "spb-december-testing";
     public const string ComparisonProfile = "compare-spb-december-2026";
     public const string Version = "D";
-    public const string DatasetVersion = "2";
+    public const string DatasetVersion = SaintPetersburgOutdoorV2.Version;
     internal const string HotelId = "nevsky-forum-deluxe";
-    public const string ManifestHash =
-        "222a6b48126efee5cd354c56763fb0523e967f53b75d8ac2c25c080240f6f089";
-    public const string PayloadHash =
-        "90687ca80b09bad874399c680d1a913e681156c40e83ccd2dc10806351fa15f9";
+    public const string ManifestHash = SaintPetersburgOutdoorV2.ManifestHash;
+    public const string PayloadHash = SaintPetersburgOutdoorV2.PayloadHash;
+
+    // The local December comparison already exposes this historical offer URL.
     public const string DataUrl =
         "/trips-data/saint-petersburg-outdoor/2/saint-petersburg-v2.manifest.json";
 

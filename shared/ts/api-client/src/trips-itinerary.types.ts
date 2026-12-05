@@ -114,7 +114,8 @@ export type TripItineraryComputed = {
   attribution: string;
   derivedDataOffer:
     | '/trips-data/moscow-outdoor/1/moscow-v1.manifest.json'
-    | '/trips-data/saint-petersburg-outdoor/1/saint-petersburg-v1.manifest.json';
+    | '/trips-data/saint-petersburg-outdoor/1/saint-petersburg-v1.manifest.json'
+    | '/trips-data/saint-petersburg-outdoor/2/saint-petersburg-v1.manifest.json';
   coverage: 'filled' | 'partial';
   coveredInterests: string[];
   unmetInterests: string[];

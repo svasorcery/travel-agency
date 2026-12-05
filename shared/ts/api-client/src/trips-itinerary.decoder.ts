@@ -1,5 +1,5 @@
 import { tripDate, tripRevision } from './trips.decoder';
-import { tripItineraryReleases } from './trips-itinerary.releases';
+import { findTripItineraryRelease, tripItineraryReleases } from './trips-itinerary.releases';
 import type {
   TripItineraryAvailability,
   TripItineraryAvailabilityResult,
@@ -199,13 +199,9 @@ function identity(r: Record<string, unknown>, protocol: 1 | 2) {
   requireValue(r['policyVersion'] === 'bounded-beam-v1');
   utc(r['releaseValidUntil']);
   requireValue(city === 'moscow' || city === 'saint-petersburg');
-  const release = tripItineraryReleases[city];
-  if (protocol === 2)
-    requireValue(
-      r['datasetId'] === release.datasetId &&
-        r['datasetVersion'] === release.version &&
-        r['datasetHash'] === release.hash,
-    );
+  if (protocol === 1) return tripItineraryReleases[city];
+  const release = findTripItineraryRelease(city, r['datasetVersion'], r['datasetHash']);
+  requireValue(release !== null && r['datasetId'] === release.datasetId);
   return release;
 }
 export function decodeTripItineraryAvailability(raw: TripItineraryRaw): TripItineraryAvailability {
