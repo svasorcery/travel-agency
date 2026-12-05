@@ -76,8 +76,8 @@
     "ajv": "^8.0.0",
     "angular-eslint": "^21.2.0",
     "autoprefixer": "^10.4.0",
-    "commitizen": "^4.3.2",
-    "cz-conventional-changelog": "^3.3.0",
+    "commitizen": "5.0.1",
+    "cz-conventional-changelog": "4.0.0",
     "deepmerge": "file:tools/vendor/deepmerge-4.3.1-travel.1.tgz",
     "eslint": "^9.8.0",
     "eslint-config-prettier": "^10.0.0",
@@ -129,7 +129,7 @@
       "follow-redirects": "1.16.2",
       "smol-toml": "1.9.0"
     },
-    "cross-spawn": "7.1.0",
+    "cross-spawn": "7.1.2",
     "webpack-dev-middleware": "7.4.6",
     "http-proxy-middleware@^2": "2.0.12",
     "http-proxy-middleware@^3": "3.0.11",
@@ -149,9 +149,15 @@
       "body-parser": "1.20.9"
     },
     "deepmerge": "$deepmerge",
-    "glob@>=9": {
+    "commitizen": {
+      "cz-conventional-changelog": "$cz-conventional-changelog"
+    },
+    "glob@>=9 <15": {
       ".": "14.0.6",
-      "minimatch": "11.0.8"
+      "minimatch": "11.0.10"
+    },
+    "glob@15.0.0": {
+      "minimatch": "11.0.10"
     },
     "minimatch": "$minimatch"
   },

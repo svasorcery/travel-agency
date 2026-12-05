@@ -174,7 +174,7 @@ export async function readOpenSpecInventory(input) {
   const pkg = await json('tools/openspec/package.json');
   const lock = await json('tools/openspec/package-lock.json');
   const rootPkg = await json('package.json');
-  const crossSpawnVersion = '7.1.0';
+  const crossSpawnVersion = '7.1.2';
   if (
     pkg &&
     (!exactKeys(pkg.dependencies, [PIN.name, 'braces']) ||

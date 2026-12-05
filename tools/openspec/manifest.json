@@ -11,7 +11,7 @@
   "tool": "codex",
   "adapterVersion": 1,
   "workflows": ["propose", "explore", "apply", "update", "sync", "archive"],
-  "runtimeDigest": "41a5a2c085c310588963cc031d5fbfa45bd4b1d0e4489baae55d80e22e99ae28",
+  "runtimeDigest": "bb8f19f4fd4e656b01ee25dd48d74a5a763d1cf3a6852cb2c65476cd8a4f0ca3",
   "skills": {
     "openspec-apply-change": {
       "upstreamHash": "a3bf9564ae7195a19bb157c637f3d64468ce2cfba8b609c4bcb524325f27cd29",

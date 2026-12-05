@@ -67,38 +67,10 @@
           },
           "reviewedVia": ["package:braces"]
         },
-        "commitizen": {
-          "severity": "high",
-          "nodes": {
-            "node_modules/commitizen": "4.3.2"
-          },
-          "reviewedVia": ["package:cz-conventional-changelog", "package:find-node-modules"]
-        },
-        "cz-conventional-changelog": {
-          "severity": "high",
-          "nodes": {
-            "node_modules/cz-conventional-changelog": "3.3.0"
-          },
-          "reviewedVia": ["package:commitizen"]
-        },
         "fast-glob": {
           "severity": "high",
           "nodes": {
             "node_modules/fast-glob": "3.3.3"
-          },
-          "reviewedVia": ["package:micromatch"]
-        },
-        "find-node-modules": {
-          "severity": "high",
-          "nodes": {
-            "node_modules/find-node-modules": "2.1.3"
-          },
-          "reviewedVia": ["package:findup-sync"]
-        },
-        "findup-sync": {
-          "severity": "high",
-          "nodes": {
-            "node_modules/findup-sync": "4.0.0"
           },
           "reviewedVia": ["package:micromatch"]
         },
@@ -521,20 +493,6 @@
           "package:eslint"
         ]
       },
-      "commitizen": {
-        "severity": "moderate",
-        "nodes": {
-          "node_modules/commitizen": "4.3.2"
-        },
-        "reviewedVia": ["package:cz-conventional-changelog", "package:glob"]
-      },
-      "cz-conventional-changelog": {
-        "severity": "moderate",
-        "nodes": {
-          "node_modules/cz-conventional-changelog": "3.3.0"
-        },
-        "reviewedVia": ["package:commitizen"]
-      },
       "eslint": {
         "severity": "moderate",
         "nodes": {
@@ -567,13 +525,6 @@
           "node_modules/fork-ts-checker-webpack-plugin": "9.1.0"
         },
         "reviewedVia": ["package:deepmerge", "package:minimatch"]
-      },
-      "glob": {
-        "severity": "moderate",
-        "nodes": {
-          "node_modules/commitizen/node_modules/glob": "7.2.3"
-        },
-        "reviewedVia": ["package:minimatch"]
       },
       "ignore-walk": {
         "severity": "moderate",
