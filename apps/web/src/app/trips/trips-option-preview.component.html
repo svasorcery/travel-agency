@@ -11,6 +11,9 @@
         dateLabel(example.asOfUtc)
       }}</time>
       (UTC). Даты примера: {{ example.startDate }} — {{ example.endDate }}.
+      @if (weekendExample(); as weekend) {
+        Также доступны выходные · {{ weekend.label }}
+      }
     </p>
     <button
       type="button"

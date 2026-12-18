@@ -95,7 +95,7 @@ public sealed class TripOptionService(
                     asOf,
                     scenario.IsDecemberTesting
                         ? DecemberTestingCatalogue.For(brief.Value.Adults)
-                        : FictionalOptionCatalogue.For(version, brief.Value.Adults),
+                        : FictionalOptionCatalogue.For(version, brief.Value),
                     comparing || scenario.IsDecemberTesting,
                     token
                 );

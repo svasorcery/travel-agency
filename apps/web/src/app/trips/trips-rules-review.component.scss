@@ -1,35 +1,148 @@
 :host {
   display: block;
+  --ink: #174e43;
+  --line: #bbcfc8;
 }
+
 section {
-  margin-block: 1rem;
+  margin-block: 1.2rem;
+  overflow-wrap: anywhere;
+}
+h3, h4, #trip-rules-question {
+  display: block;
+  font-weight: 650;
+  font-size: 1.125rem;
+}
+p {
+  margin: 0.4rem 0;
+  line-height: 1.45;
+}
+.intro, #trip-rules-hint, #trip-rules-status, .fields p {
+  font-size: 0.9rem;
+  color: #395b52;
 }
 fieldset {
   min-width: 0;
-  margin-block: 0.8rem;
-  padding: 0.8rem;
-  border: 1px solid currentColor;
-  border-radius: 0.3rem;
+  border: 0;
+  padding: 0;
+  margin: 0;
 }
-textarea {
+legend {
+  font-weight: 650;
+  padding: 0;
+}
+.prompt {
+  padding: 1rem;
+  margin-block: 0.85rem;
+  border-radius: 0.65rem;
+  background: #e7f2ef;
+}
+textarea, input:not([type='checkbox']), select {
   display: block;
   box-sizing: border-box;
-  width: min(100%, 46rem);
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  font: inherit;
+  color: inherit;
+  border: 1px solid #799a90;
+  border-radius: 6px;
+  background: white;
 }
-button,
-label {
-  margin: 0.25rem;
+textarea {
+  resize: vertical;
+  margin: 0.7rem 0;
 }
-button[aria-pressed='true'] {
-  outline: 2px solid currentColor;
-  font-weight: 700;
+button {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  padding: 0.5rem 0.7rem;
+  min-height: 42px;
+  max-width: 100%;
+  white-space: normal;
+  font-weight: 550;
+  font-size: 0.875rem;
+  margin: 0.25rem 0.3rem 0.25rem 0;
+  cursor: pointer;
 }
-q {
-  overflow-wrap: anywhere;
+button:hover:enabled, button[aria-pressed='true'] {
+  background: #d3ebe4;
+  border-color: var(--ink);
+}
+button.primary, #trip-rules-mode {
+  background: var(--ink);
+  color: white;
+  &:hover:enabled {
+    background: #103c33;
+  }
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+:focus-visible {
+  outline: 3px solid #127463;
+  outline-offset: 3px;
+}
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: 1rem;
+  margin-block: 1rem;
+  > button {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+  fieldset {
+    padding: 0.35rem 0.85rem 0.75rem;
+    background: white;
+    border-radius: 0.5rem;
+    border: 1px solid var(--line);
+  }
+  legend {
+    padding-inline: 0.3rem;
+  }
+  .problem {
+    border-color: #aa642d;
+  }
+  [data-rule-problem] {
+    color: #874417;
+  }
+  .selection {
+    color: var(--ink);
+    font-weight: 650;
+  }
+  label {
+    display: block;
+    margin-block: 0.5rem;
+  }
+}
+dl {
+  margin-block: 0.5rem;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.45rem 1rem;
+  font-size: 0.9rem;
 }
 dt {
   font-weight: 600;
 }
 dd {
-  margin: 0 0 0.5rem;
+  margin: 0;
+}
+
+.conditions, .fields .conditions {
+  color: var(--ink);
+  font-weight: 600;
+}
+#trip-condition-conflict {
+  margin-block: 0.75rem;
+  padding: 0.6rem 0.9rem;
+  border-left: 3px solid #aa642d;
+  background: #fff8ec;
+  #trip-rules-hint {
+    color: #693914;
+    font-weight: 550;
+  }
 }

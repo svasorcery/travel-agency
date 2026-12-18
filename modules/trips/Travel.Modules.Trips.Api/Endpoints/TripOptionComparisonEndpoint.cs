@@ -47,8 +47,12 @@ public sealed class TripOptionComparisonEndpoint
                         ? DecemberTestingCatalogue.ComparisonProfile
                         : "compare-spb-options",
                     scenario.GetUtcNow(),
-                    scenario.ExampleStart,
-                    scenario.ExampleEnd,
+                    scenario.IsDecemberTesting
+                        ? scenario.ExampleStart
+                        : FictionalOptionCatalogue.WeekendStart,
+                    scenario.IsDecemberTesting
+                        ? scenario.ExampleEnd
+                        : FictionalOptionCatalogue.WeekendEnd,
                     scenario.DataMode,
                     scenario.ComparisonVersion
                 )

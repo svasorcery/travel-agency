@@ -1795,6 +1795,12 @@ export async function requireCompletedBrowserProfile(state, { manualStaysRollbac
     const phases = receipt?.boundaries;
     if (
       Object.entries(expected).some(([k, v]) => receipt?.[k] !== v) ||
+      (profile === 'compare-spb-options' &&
+        (receipt.catalogue !== 'C' ||
+          receipt.weekendRetained !== true ||
+          json(receipt.travelDates) !== json(['2026-10-31', '2026-11-01']) ||
+          json(receipt.subtotals) !== json(['24000.00', '18000.00']) ||
+          receipt.chosenArrival !== '20:00')) ||
       (profile === DECEMBER_PROFILE &&
         (receipt.catalogue !== 'D' ||
           receipt.mapVersion !== '2' ||
@@ -1808,13 +1814,14 @@ export async function requireCompletedBrowserProfile(state, { manualStaysRollbac
     )
       throw refuse();
     const expectedComparisons = [0, 1, 1, 0, 1, 1, 1];
+    const expectedParses = profile === DECEMBER_PROFILE ? 1 : 7;
     for (const [i, phase] of phases.entries()) {
       const observed = phase.observer;
       if (
         observed.comparisons !== expectedComparisons[i] ||
         observed.previews !== 0 ||
         observed.saves !== (i === 2 ? 1 : 0) ||
-        observed.parses !== (i <= 2 ? 1 : 0) ||
+        observed.parses !== (i <= 2 ? expectedParses : 0) ||
         phase.plans !== (i < 2 ? 0 : 1) ||
         phase.receipts !== phase.plans
       )
@@ -2288,7 +2295,8 @@ async function main(args) {
   const inspectIndex = rest.indexOf('--inspect');
   const inspect = inspectIndex >= 0;
   if (inspect) {
-    if (command !== 'e2e' || profile !== 'spb-option') throw new Error('--inspect requires e2e --profile spb-option.');
+    if (command !== 'e2e' || !['spb-option', 'compare-spb-options'].includes(profile))
+      throw new Error('--inspect requires e2e --profile spb-option or compare-spb-options.');
     rest.splice(inspectIndex, 1);
   }
   let savedMode;
@@ -2342,7 +2350,7 @@ async function main(args) {
       for (const version of inspect ? ['A'] : ['A', 'B']) await e2e(profile, smallSubnets, version, inspect);
     } else {
       const decemberPackage = profile === DECEMBER_PROFILE ? await readDecemberPackage(packageDirectory) : undefined;
-      await e2e(profile, smallSubnets, undefined, false, decemberPackage);
+      await e2e(profile, smallSubnets, undefined, inspect, decemberPackage);
     }
     return;
   }
