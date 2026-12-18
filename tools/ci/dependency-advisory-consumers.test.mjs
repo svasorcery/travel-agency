@@ -12,6 +12,36 @@ const require = createRequire(import.meta.url);
 const exec = promisify(execFile);
 const spartan = createRequire(require.resolve('@spartan-ng/cli/package.json'));
 
+// The consumers resolve different css-select majors. Check the actual CJS
+// resolution and selector behaviour with the ESM-only css-what update.
+test('HTML and CSS tooling still matches grouped and nested selectors', async () => {
+  const selector = 'section > a[data-trip]:not(.hidden)';
+  const markup = '<section><a data-trip>visible</a><a class="hidden" data-trip>hidden</a></section>';
+  const document = require('node-html-parser').parse(markup);
+  assert.deepEqual(
+    document.querySelectorAll(selector).map((element) => element.text),
+    ['visible'],
+  );
+
+  const Selector = require('renderkid/lib/renderKid/styles/rule/Selector');
+  const { parseDocument } = require('htmlparser2');
+  const elements = parseDocument(markup).children[0].children;
+  const rule = new Selector(selector);
+  assert.deepEqual(
+    elements.map((element) => rule.matches(element)),
+    [true, false],
+  );
+
+  const Beasties = require('beasties');
+  const rendered = await new Beasties({ logLevel: 'silent' }).process(
+    '<html><head><style>section > a[data-trip],.unused{color:red}.absent{color:blue}</style></head><body>' +
+      markup +
+      '</body></html>',
+  );
+  assert.match(rendered, /color:red/);
+  assert.doesNotMatch(rendered, /color:blue/);
+});
+
 // GHSA-m5mm-p8h7-m29v: inspect the string only; never evaluate it or render HTML.
 test('Webpack copy consumer escapes a script-close prefix at the end of a function source', () => {
   const copy = createRequire(require.resolve('copy-webpack-plugin/package.json'));
