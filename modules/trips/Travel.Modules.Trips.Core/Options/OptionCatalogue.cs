@@ -44,6 +44,64 @@ public static class FictionalOptionCatalogue
 {
     public const string ComparisonVersion = "C";
 
+    public static readonly DateOnly WeekendStart = new(2026, 10, 31);
+    public static readonly DateOnly WeekendEnd = WeekendStart.AddDays(1);
+
+    // Keep each request inside the planner's bounded inventory. Other dates
+    // still require an exact match against the original weekday offers.
+    public static OptionCatalogue For(string version, TripBrief brief) =>
+        brief.StartDate == WeekendStart && brief.EndDate == WeekendEnd
+            ? Weekend(version, brief.Adults)
+            : For(version, brief.Adults);
+
+    private static OptionCatalogue Weekend(string version, int adults)
+    {
+        if (adults is not (1 or 2))
+            return new(version, [], []);
+
+        // Sunday checkout at noon leaves a walking window even for a late arrival.
+        var inbound = new OptionLeg(
+            "LED",
+            "SVO",
+            Local(WeekendEnd, 18, 0),
+            Local(WeekendEnd, 19, 30)
+        );
+        var morning = new FlightOffer(
+            "RT5",
+            adults,
+            Out(WeekendStart, 7),
+            inbound,
+            [Fare(adults == 2 ? "18000" : "9000")]
+        );
+        var evening = new FlightOffer(
+            "RT6",
+            adults,
+            Out(WeekendStart, 18),
+            inbound,
+            [Fare(adults == 2 ? "12000" : "6000")]
+        );
+        var room = new StayOffer(
+            "H4",
+            "Невский двор",
+            "saint-petersburg",
+            adults,
+            2,
+            [WeekendStart],
+            new(14, 0),
+            new(22, 0),
+            new(6, 0),
+            new(12, 0),
+            [Room("6000"), new("includedTax", OptionChargeKind.Included, null)]
+        );
+        return version switch
+        {
+            "A" => new(version, [morning], [room]),
+            "B" => new(version, [evening], [room]),
+            ComparisonVersion => new(version, [morning, evening], [room]),
+            _ => throw new ArgumentOutOfRangeException(nameof(version)),
+        };
+    }
+
     public static OptionCatalogue For(string version, int adults)
     {
         if (version is not ("A" or "B" or ComparisonVersion))

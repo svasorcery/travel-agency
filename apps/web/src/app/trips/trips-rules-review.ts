@@ -61,14 +61,15 @@ export function formatRow(row: RuleRow, brief: BriefPatch): string {
     return brief.totalBudget ? brief.totalBudget + ' ' + brief.currency : 'Без ограничения · ' + brief.currency;
   return label(brief[row]);
 }
-export function inspectRow(row: RuleRow, candidate: TripRulesCandidate, text: string) {
+export function inspectRow(row: RuleRow, candidate?: TripRulesCandidate, text = '') {
   const keys = rowKeys(row);
-  const fields = keys.map((key) => candidate.fields[key]);
-  const issues = candidate.issues.filter((i) =>
-    row === 'budget' ? i.code === 'unsupportedMoney' : i.slots.some((k) => keys.includes(k)),
-  );
+  const fields = candidate ? keys.map((key) => candidate.fields[key]) : [];
+  const issues =
+    candidate?.issues.filter((i) =>
+      row === 'budget' ? i.code === 'unsupportedMoney' : i.slots.some((k) => keys.includes(k)),
+    ) ?? [];
   const proposal =
-    fields.length && fields.every((f) => f.state === 'extracted') && !issues.length
+    candidate && fields.length && fields.every((f) => f.state === 'extracted') && !issues.length
       ? (Object.fromEntries(keys.map((key) => [key, candidate.fields[key].value])) as BriefPatch)
       : null;
   const blocked = issues.length > 0 || fields.some((field) => field.state !== 'extracted' && field.state !== 'missing');
@@ -76,9 +77,17 @@ export function inspectRow(row: RuleRow, candidate: TripRulesCandidate, text: st
     blocked && (row === 'originId' || row === 'destinationId' || issues.some((i) => i.code === 'unsupportedChildren'));
   const spans = [...fields.flatMap((f) => f.evidence), ...issues.flatMap((i) => i.evidence)];
   const quotes = [...new Set(spans.map((s) => text.slice(s.start, s.end)))];
-  const states = [...new Set(fields.map((f) => stateLabels[f.state]))].join(', ');
+  const weekendOnly =
+    row === 'dates' &&
+    issues.length === 1 &&
+    issues[0].code === 'unsupportedDateExpression' &&
+    quotes.length === 1 &&
+    /^(?:на )?выходные$/iu.test(quotes[0].trim());
+  const states = weekendOnly
+    ? 'Выходные · точные даты выбираете вы'
+    : [...new Set(fields.map((f) => stateLabels[f.state]))].join(', ');
   const alternatives = fields.flatMap((f) => f.alternatives.map(label));
-  return { row, proposal, blocked, requiresChange, quotes, states, alternatives };
+  return { row, proposal, blocked, requiresChange, quotes, states: states || 'Не указано', alternatives };
 }
 export function rowProblem(row: RuleRow, patch: BriefPatch, profile: TripOptionAvailability): string | null {
   switch (row) {

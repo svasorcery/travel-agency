@@ -172,7 +172,13 @@
           </div>
           @if (briefDraft(); as brief) {
             @if (optionPreview()?.availability(); as profile) {
-              <app-trips-rules-review [draft]="brief" [profile]="profile" [applyReview]="applyRuleReview" />
+              <app-trips-rules-review
+                [draft]="brief"
+                [profile]="profile"
+                [weekendExample]="optionPreview()?.weekendExample()"
+                [applyReview]="applyRuleReview"
+                (confirmed)="focusOptionAction()"
+              />
             }
             @if (!rules()?.active()) {
               <app-trips-brief-review [draft]="brief" [blocked]="itinerary.pending() !== null || railOpen() || state.optionSave.phase() !== null" (transferred)="transferBrief($event)" />

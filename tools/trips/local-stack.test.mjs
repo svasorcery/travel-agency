@@ -37,6 +37,23 @@ test('spb-option interrupts its browser child and always completes owned cleanup
   }
 });
 
+test('only the fictional preview and comparison accept interactive inspection and require a terminal', async () => {
+  for (const profile of ['spb-option', 'compare-spb-options', 'compare-spb-december-2026', 'saved-spb-option']) {
+    const child = await implementation.run(
+      process.execPath,
+      ['tools/trips/local-stack.mjs', 'e2e', '--profile', profile, '--small-subnets', '--inspect'],
+      { allowFailure: true, timeout: 10000 },
+    );
+    assert.equal(child.code, 1);
+    assert.match(
+      child.stderr,
+      ['spb-option', 'compare-spb-options'].includes(profile)
+        ? /requires a local interactive terminal/
+        : /--inspect requires e2e --profile/,
+    );
+  }
+});
+
 async function completionWorkspace(t, profile = 'moscow') {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'trips-completion-')));
   const owned = {
@@ -272,7 +289,7 @@ test('comparison receipt requires a measured original POST, a working cold contr
     previews: 0,
   };
   const boundaries = [0, 1, 1, 0, 1, 1, 1].map((comparisons, i) => ({
-    observer: { ...observer, comparisons, saves: i === 2 ? 1 : 0, parses: i < 3 ? 1 : 0, reads: i >= 5 ? 1 : 0 },
+    observer: { ...observer, comparisons, saves: i === 2 ? 1 : 0, parses: i < 3 ? 7 : 0, reads: i >= 5 ? 1 : 0 },
     ledgerWrites: 0,
     commercialRecords: 0,
     logLeaks: 0,
@@ -284,6 +301,11 @@ test('comparison receipt requires a measured original POST, a working cold contr
     status: 'passed',
     stackId: id,
     profile,
+    catalogue: 'C',
+    weekendRetained: true,
+    travelDates: ['2026-10-31', '2026-11-01'],
+    subtotals: ['24000.00', '18000.00'],
+    chosenArrival: '20:00',
     cardsMatched: 2,
     narrowViewport: 390,
     chosenSnapshotMatched: true,
@@ -317,6 +339,10 @@ test('comparison receipt requires a measured original POST, a working cold contr
     { coldHostComparisons: undefined },
     { coldHostControl: 0 },
     { browserComparisons: 2 },
+    { weekendRetained: false },
+    { travelDates: ['2026-10-28', '2026-10-30'] },
+    { subtotals: ['30000.00', '24000.00'] },
+    { boundaries: boundaries.map((b) => ({ ...b, observer: { ...b.observer, parses: 1 } })) },
     { selectedTokenSent: false },
     { foreignStatus: 200 },
     ...[0, 1, 3, 4, 5].map((i) => ({
@@ -334,6 +360,8 @@ test('comparison receipt requires a measured original POST, a working cold contr
   const decemberReceipt = {
     ...receipt,
     profile: decemberProfile,
+    weekendRetained: undefined,
+    boundaries: boundaries.map((b) => ({ ...b, observer: { ...b.observer, parses: b.observer.parses ? 1 : 0 } })),
     catalogue: 'D',
     mapVersion: '2',
     travelDates: ['2026-12-15', '2026-12-17'],

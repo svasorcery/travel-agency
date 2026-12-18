@@ -168,6 +168,7 @@ export async function parsePhrase(
   );
   const raw = JSON.stringify(body);
   expect(texts.needles.some((s) => raw.includes(s))).toBe(false);
+  await expect(page.locator('#trip-rules-text')).toHaveValue('');
   await expect(page.locator('#trip-rules-review')).toBeVisible();
   expect([counts.parses, counts.previews, counts.saves, counts.leaks]).toEqual([
     before.parses + 1,
@@ -189,10 +190,86 @@ export async function reviewFull(
   await privateBrowser(page, texts);
   await expect(page.locator('#trip-option-preview')).toBeDisabled();
   await page.locator('#trip-rules-use-all').click();
+  // The untagged single-preview flow previously confirmed one adult for the weekend.
+  if (!tagged) {
+    await expect(page.locator('#trip-rules-confirm')).toBeDisabled();
+    await page.locator('[data-rule-row="adults"] [data-choice="phrase"]').click();
+  }
   await page.locator('#trip-rules-confirm').click();
   await expect(page.locator('#trip-option-preview')).toBeEnabled();
   await privateBrowser(page, texts, true);
   expect(counts.previews).toBe(initial);
+}
+
+export async function reviewInTurns(
+  page: Page,
+  texts: Phrases & Record<'wish' | 'departure' | 'period' | 'partyConflict' | 'single' | 'correction', string>,
+  counts: ReturnType<typeof watchRuleRequests>,
+) {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await enterRules(page);
+  const question = page.locator('#trip-rules-question');
+  const compare = page.locator('#trip-option-compare');
+  const confirm = page.locator('#trip-rules-confirm');
+  const turn = async (text: string) => {
+    await parsePhrase(page, text, texts, counts);
+    await expect(compare).toBeDisabled();
+    await expect(page.locator('#trip-option-preview')).toBeDisabled();
+  };
+  await turn(texts.refused);
+  await expect(confirm).toBeDisabled();
+  await page.locator('#trip-rules-reset').click();
+  await expect(page.locator('#trip-rules-review')).toHaveCount(0);
+  await privateBrowser(page, texts, true);
+  await turn(texts.wish);
+  await expect(question).toContainText('Откуда');
+  await turn(texts.departure);
+  await expect(question).toContainText('Когда');
+  await page.locator('[data-rule-row="originId"] [data-choice="phrase"]').click();
+  await page.locator('#trip-rules-transfer').click();
+  await turn(texts.period);
+  await expect(question).toContainText('выходные');
+  const conflict = page.locator('#trip-condition-conflict');
+  await expect(conflict).toContainText(/среда.*пятница/);
+  await expect(confirm).toBeDisabled();
+  await page.locator('#trip-rules-use-all').click();
+  await expect(page.locator('[data-rule-row="dates"] [aria-pressed=true]')).toHaveCount(0);
+  await expect(confirm).toBeDisabled();
+  await expect(compare).toBeDisabled();
+  await page.locator('#trip-condition-revise').click();
+  await expect(conflict).toHaveCount(0);
+  const weekend = page.locator('#trip-rules-weekend');
+  await expect(weekend).toContainText(/31 октября.*1 ноября.*2026/);
+  await expect(page.locator('#trip-start')).toHaveValue('');
+  await weekend.click();
+  await expect(page.locator('#trip-start')).toHaveValue('');
+  await expect(page.locator('#trip-rules-edit-startDate')).toHaveValue('2026-10-31');
+  await expect(page.locator('#trip-rules-edit-endDate')).toHaveValue('2026-11-01');
+  await expect(question).toContainText('Сколько взрослых');
+  await turn(texts.partyConflict);
+  await expect(question).toContainText('Сколько взрослых');
+  await expect(confirm).toBeDisabled();
+  await turn(texts.single);
+  await expect(page.locator('[data-rule-row="adults"]')).toContainText('Распознано · 1');
+  await turn(texts.correction);
+  await expect(page.locator('[data-rule-row="adults"]')).toContainText('Распознано · 2');
+  await expect(page.locator('[data-rule-row="originId"]')).toContainText('Москва (из фразы)');
+  await privateBrowser(page, texts);
+  const fits = await page
+    .locator('app-trips-rules-review')
+    .evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth);
+  expect(fits).toBe(true);
+  await page.locator('#trip-rules-use-all').click();
+  await expect(confirm).toBeEnabled();
+  await expect(compare).toBeDisabled();
+  await confirm.click();
+  await expect(compare).toBeEnabled();
+  await expect(compare).toBeFocused();
+  await expect(page.locator('.prompt .conditions')).toContainText('на выходные');
+  await expect(page.locator('#trip-start')).toHaveValue('2026-10-31');
+  await expect(page.locator('#trip-end')).toHaveValue('2026-11-01');
+  await privateBrowser(page, texts, true);
+  expect(counts).toEqual({ parses: 7, previews: 0, saves: 0, leaks: 0 });
 }
 
 export async function verifyClarifications(
@@ -216,6 +293,9 @@ export async function verifyClarifications(
   await page.locator('#trip-rules-edit-startDate').fill('2026-10-28');
   await page.locator('#trip-rules-edit-endDate').fill('2026-10-30');
   await choice('adults', 'form').click();
+  await expect(confirm).toBeDisabled();
+  await expect(page.locator('#trip-condition-conflict')).toContainText(/среда.*пятница/);
+  await page.locator('#trip-condition-release').click();
   await confirm.click();
   await expect(select).toBeEnabled();
   expect(counts.previews).toBe(0);

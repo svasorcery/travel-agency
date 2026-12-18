@@ -33,6 +33,7 @@ import {
 } from './trip-option-comparison';
 import { TripOptionComparisonExpensesComponent } from './trip-option-comparison-expenses.component';
 import { TripOptionComparisonSummaryComponent } from './trip-option-comparison-summary.component';
+import { rowProblem } from './trips-rules-review';
 import { TripsStateService } from './trips-state.service';
 
 type PreviewState = {
@@ -76,6 +77,29 @@ export class TripsOptionPreviewComponent {
   readonly comparisonAvailability = computed(() => {
     const offer = this.comparisonOffer();
     return offer?.parent === this.availability() ? offer?.value : null;
+  });
+  readonly weekendExample = computed(() => {
+    const preview = this.availability();
+    const comparison = this.comparisonAvailability();
+    if (
+      preview?.profileId !== 'spb-option' ||
+      comparison?.profileId !== 'compare-spb-options' ||
+      Date.parse(preview.asOfUtc) !== Date.parse(comparison.asOfUtc)
+    )
+      return null;
+    const { startDate, endDate } = comparison;
+    const saturday = new Date(startDate + 'T00:00:00Z');
+    const sunday = new Date(endDate + 'T00:00:00Z');
+    if (saturday.getUTCDay() !== 6 || sunday.getUTCDay() !== 0 || rowProblem('dates', { startDate, endDate }, preview))
+      return null;
+    const format = (day: Date, year: boolean) =>
+      day.toLocaleDateString('ru-RU', {
+        day: 'numeric',
+        month: 'long',
+        year: year ? 'numeric' : undefined,
+        timeZone: 'UTC',
+      });
+    return { startDate, endDate, label: format(saturday, false) + ' — ' + format(sunday, true) };
   });
   readonly labels = optionLabels;
   readonly comparedOptions = computed(

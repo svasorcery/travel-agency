@@ -11,38 +11,140 @@
         Разобрать по правилам
       </button>
     } @else {
-      <p>
-        Фразу обработает собственный Trips Host по локальным правилам.
-        Историческое демо охватывает перелёт из Москвы в Санкт-Петербург и
-        обратно, одну комнату и прогулки. Фраза нужна только для сверки.
+      <p class="intro">
+        Trips Host разбирает каждое сообщение по локальным правилам. Форма запоминает распознанные условия до сброса.
+        В историческом демо доступны перелёт туда и обратно, одна комната и прогулки. Проверьте, все ли пожелания учтены.
       </p>
-      <button
-        type="button"
-        id="trip-rules-manual"
-        (click)="changeMode(false)"
-        [disabled]="!!editor.optionSave.phase()"
-      >
-        Вернуться к ручному вводу
-      </button>
-      <fieldset [disabled]="!!editor.optionSave.phase()">
-        <legend>Пожелания к поездке</legend>
-        <label for="trip-rules-text">Опишите поездку одной фразой</label>
+      <fieldset class="prompt" [disabled]="!!editor.optionSave.phase()">
+        <label id="trip-rules-question" for="trip-rules-text" aria-live="polite">
+          @if (conflict(); as issue) {
+            @if (issue.condition.kind === 'weekend') {
+              Вы хотели поехать на выходные. Как поступим?
+            } @else {
+              Как учесть условие «{{ issue.condition.label }}»?
+            }
+          } @else if (question(); as item) {
+            {{ questions[item.row] }}
+          } @else if (review() || confirmation()) {
+            {{ confirmation() ? 'Поля подтверждены' : 'Проверьте параметры поездки' }}
+          } @else {
+            Какую поездку вы хотите?
+          }
+        </label>
+        @if (conditionLabels()) {
+          <p class="conditions">Ваши условия · {{ conditionLabels() }}</p>
+        }
+        @if (conflict(); as issue) {
+          <div class="conflict" id="trip-condition-conflict" role="alert">
+            <p id="trip-rules-hint">{{ issue.message }}</p>
+            @if (issue.condition.row === 'dates' && review()) {
+              <button type="button" id="trip-condition-revise" [disabled]="locked()" (click)="reviseDates(issue.condition)">
+                Указать другие даты
+              </button>
+            }
+            @if (issue.condition.row === 'budget' && issue.condition.kind === 'ceiling' && review()) {
+              <p>Проверьте сумму в разделе «Общий бюджет». Цена всей поездки заранее неизвестна.</p>
+            }
+            <button type="button" id="trip-condition-release" [disabled]="locked()" (click)="release(issue.condition)">
+              @if (issue.condition.kind === 'weekend') {
+                Оставить эти даты и отказаться от выходных
+              } @else {
+                Продолжить без условия «{{ issue.condition.label }}»
+              }
+            </button>
+          </div>
+        } @else {
+          <p id="trip-rules-hint">
+            @switch (question()?.row) {
+              @case ('dates') {
+                @if (suggestedWeekend()) {
+                  В демо есть поездка с субботы по воскресенье. Выберите эти выходные или укажите свои даты с годом.
+                } @else if (weekendRequested()) {
+                  Укажите даты с годом, включая субботу и воскресенье.
+                } @else {
+                  Укажите обе даты с годом. В примере есть поездка с {{ profile().startDate }} по {{ profile().endDate }}.
+                }
+              }
+              @case ('adults') { Можно выбрать одного или двух взрослых без детей. }
+              @case ('originId') { В этом примере вылет только из Москвы. }
+              @case ('destinationId') { В этом примере можно поехать в Санкт-Петербург. }
+              @case ('budget') { Укажите сумму и валюту в разделе «Общий бюджет» или выберите «Без бюджета». }
+              @default {
+                @if (review() || confirmation()) {
+                  Для правки напишите, например, «Исправь, двое взрослых».
+                } @else {
+                  Например, «Из Москвы в Питер на выходные, хочу посмотреть архитектуру».
+                }
+              }
+            }
+          </p>
+          @if (question(); as q) {
+            @if ((q.prior && q.proposal) || q.alternatives.length) {
+              <p class="conflict">
+                @if (q.prior && q.proposal) {
+                  Раньше — {{ q.prior }}. Сейчас — {{ format(q.row, q.proposal) }}.
+                } @else if (q.alternatives.length) {
+                  Варианты — {{ q.alternatives.join(', ') }}.
+                }
+                Выберите одно значение.
+              </p>
+            }
+            @if (!locked()) {
+              <div class="actions">
+                @switch (q.row) {
+                  @case ('originId') {
+                    <button type="button" (click)="answer(q.row, { originId: 'moscow' })">Из Москвы</button>
+                  }
+                  @case ('destinationId') {
+                    <button type="button" (click)="answer(q.row, { destinationId: 'saint-petersburg' })">В Санкт-Петербург</button>
+                  }
+                  @case ('dates') {
+                    @if (suggestedWeekend(); as weekend) {
+                      <button type="button" id="trip-rules-weekend"
+                        (click)="answer('dates', { startDate: weekend.startDate, endDate: weekend.endDate })">
+                        Выбрать выходные · {{ weekend.label }}
+                      </button>
+                    } @else if (!weekendRequested()) {
+                      <button type="button" (click)="answer(q.row, { startDate: profile().startDate, endDate: profile().endDate })">
+                        Взять даты примера · {{ profile().startDate }} — {{ profile().endDate }}
+                      </button>
+                    }
+                  }
+                  @case ('adults') {
+                    <button type="button" (click)="answer(q.row, { adults: 1 })">Один взрослый</button>
+                    <button type="button" (click)="answer(q.row, { adults: 2 })">Двое взрослых</button>
+                  }
+                  @case ('budget') {
+                    <button type="button" (click)="choose('budget', 'none')">Без бюджета</button>
+                  }
+                }
+              </div>
+            }
+          }
+        }
         <textarea
           id="trip-rules-text"
+          aria-describedby="trip-rules-hint trip-rules-status"
           autocomplete="off"
           spellcheck="false"
-          rows="3"
+          rows="2"
+          [placeholder]="review() || confirmation() ? 'Ответ или поправка' : 'Опишите поездку по-русски'"
           [value]="text()"
           (input)="changeText($any($event.target).value)"
         ></textarea>
-        <button
-          type="button"
-          id="trip-rules-parse"
-          [disabled]="!!pending() || !text().trim()"
-          (click)="parse()"
-        >
-          Разобрать
-        </button>
+        <div class="actions">
+          <button type="button" class="primary" id="trip-rules-parse"
+            [disabled]="!!pending() || stale() || !text().trim()" (click)="parse()">
+            {{ review() ? 'Уточнить' : 'Разобрать' }}
+          </button>
+          @if (text()) {
+            <button type="button" id="trip-rules-cancel" (click)="changeText('')">Отменить ввод</button>
+          }
+          @if (review() || confirmation()) {
+            <button type="button" id="trip-rules-reset" (click)="changeMode(true)">Начать разбор заново</button>
+          }
+          <button type="button" id="trip-rules-manual" [disabled]="!!editor.optionSave.phase()" (click)="changeMode(false)">Вернуться к ручному вводу</button>
+        </div>
       </fieldset>
       <p id="trip-rules-status" role="status" aria-live="polite">
         {{ message() }}
@@ -50,7 +152,7 @@
       @if (review()) {
         <section id="trip-rules-review" aria-label="Сверка полей">
           <h4>Сверьте поля поездки</h4>
-          @if (notices().length) {
+          @if (review()?.notice) {
             <p>Упомянутые действия и бронирования в демо не выполняются.</p>
           }
           @if (stale()) {
@@ -59,7 +161,7 @@
               Сверить текущую форму
             </button>
           }
-          <fieldset [disabled]="stale() || !!editor.optionSave.phase()">
+          <fieldset class="fields" [disabled]="locked()">
             <legend>Какие значения использовать</legend>
             <button
               id="trip-rules-use-all"
@@ -67,16 +169,21 @@
               [disabled]="!hasSuggestions()"
               (click)="useAll()"
             >
-              Выбрать все значения из фразы
+              Выбрать распознанные без конфликтов
             </button>
             @for (item of rows(); track item.row) {
-              <fieldset [attr.data-rule-row]="item.row">
+              <fieldset [attr.data-rule-row]="item.row" [class.problem]="item.problem">
                 <legend>{{ rowNames[item.row] }}</legend>
                 <p>
                   В форме — {{ format(item.row, item.current) }} ({{
                     source(item.source)
                   }}).
                 </p>
+                @for (condition of conditions(); track condition) {
+                  @if (item.row === condition.row) {
+                    <p class="conditions">Условие · {{ condition.label }}</p>
+                  }
+                }
                 @if (item.row === 'budget') {
                   <p>Сумму и валюту можно указать вручную.</p>
                 } @else {
@@ -99,6 +206,9 @@
                   <p>
                     Возможные значения — {{ item.alternatives.join(', ') }}.
                   </p>
+                }
+                @if (item.prior && !item.choice) {
+                  <button type="button" data-choice="previous" (click)="keepPrevious(item.row)">Оставить прежнее · {{ item.prior }}</button>
                 }
                 @if (item.proposal) {
                   <button
@@ -148,7 +258,7 @@
                         >Город отправления
                         <select
                           id="trip-rules-edit-originId"
-                          [value]="edits().originId?.originId ?? ''"
+                          [value]="review()?.fields?.originId?.edit?.originId ?? ''"
                           (change)="
                             edit('originId', {
                               originId: $any($event.target).value,
@@ -167,7 +277,7 @@
                         >Новое назначение
                         <select
                           id="trip-rules-edit-destinationId"
-                          [value]="edits().destinationId?.destinationId ?? ''"
+                          [value]="review()?.fields?.destinationId?.edit?.destinationId ?? ''"
                           (change)="
                             edit('destinationId', {
                               destinationId: $any($event.target).value,
@@ -215,7 +325,7 @@
                           type="number"
                           min="1"
                           max="2"
-                          [value]="edits().adults?.adults ?? ''"
+                          [value]="review()?.fields?.adults?.edit?.adults ?? ''"
                           (input)="
                             edit('adults', {
                               adults: $any($event.target).valueAsNumber,
@@ -241,7 +351,7 @@
                         >Темп
                         <select
                           id="trip-rules-edit-pace"
-                          [value]="edits().pace?.pace ?? ''"
+                          [value]="review()?.fields?.pace?.edit?.pace ?? ''"
                           (change)="
                             edit('pace', { pace: $any($event.target).value })
                           "
@@ -286,13 +396,12 @@
                     }
                   }
                 }
-                <p>
-                  Для подбора — {{ format(item.row, item.patch) }} ({{
-                    source(item.selectedSource)
-                  }}).
-                </p>
                 @if (item.problem) {
                   <p data-rule-problem>{{ item.problem }}</p>
+                } @else if (item.needsSelection) {
+                  <p>Выберите, какое значение использовать.</p>
+                } @else if (item.choice) {
+                  <p class="selection">{{ format(item.row, item.patch) }} · {{ source(item.selectedSource) }}</p>
                 }
               </fieldset>
             }
@@ -306,6 +415,7 @@
             </button>
             <button
               type="button"
+              class="primary"
               id="trip-rules-confirm"
               [disabled]="!canConfirm()"
               (click)="transfer(true)"
@@ -344,4 +454,6 @@
       }
     }
   </section>
+} @else if (unavailable()) {
+  <p role="status">Разбор больше недоступен. Можно продолжить вручную. Введённые поля остались в форме.</p>
 }

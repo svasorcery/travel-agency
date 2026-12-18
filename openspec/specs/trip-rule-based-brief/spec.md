@@ -95,3 +95,93 @@ The source phrase SHALL be processed transiently in the browser and first-party 
 
 - **WHEN** the demo exercises a success, a clarification, an unsupported request and a processing error with fictional identifiable test text
 - **THEN** processing records show zero model/bus dispatches, supplier calls, accounting reservations/charges, model tokens and USD spent. The marker is absent from durable/browser/observability outputs. Completing or discarding review, signing out or leaving the page clears the source and evidence from the UI.
+
+### Requirement: Clarify the same local trip over multiple turns
+
+Local rules SHALL ask one focused Russian question at a time about missing or ambiguous required route, inclusive dates and adult count, or a blocking issue. Subsequent answers SHALL update the same transient review, preserve unrelated decisions and keep the evidence for each field tied to its source. Defaults SHALL NOT silently answer questions. Unmentioned interests, pace, title and optional money SHALL NOT require a question.
+
+#### Scenario: An incomplete weekend request
+
+- **WHEN** a traveler starts with «В Питер на выходные», supplies «Из Москвы», exact dates and then «двое взрослых»
+- **THEN** the destination survives, each answered question gives way to the next, the date pair stays together and the summary shows the proposed trip for explicit review.
+
+#### Scenario: Correction, contradiction and manual edits
+
+- **WHEN** a traveler explicitly corrects a prior proposal or gives incompatible counts or ranges without a clear correction
+- **THEN** the correction replaces only that proposal while competing values require a field-specific choice. Unrelated accepted fields, manually corrected values and exact money survive. No text overwrites a manual decision without explicit acceptance.
+
+#### Scenario: Unrecognised or unsupported answer
+
+- **WHEN** an answer cannot resolve the question or requests an unsupported city or party
+- **THEN** the issue stays visible with a repair path. Earlier valid fields survive and no unsupported default enables comparison.
+
+### Requirement: Contain clarification within the current creation session
+
+Each free-text turn SHALL require explicit submission to local rules and disclose only that turn. Editing, clarifying and confirming SHALL have zero comparison, preview, save and booking side effects. Only the current confirmed structured brief SHALL enable comparison in local mode. Restart and return to manual entry SHALL discard the conversation while preserving the form.
+
+#### Scenario: Compare and save after clarification
+
+- **WHEN** the traveler confirms the completed review, explicitly compares and chooses one of two options
+- **THEN** one comparison receives only structured fields. Only a separate save submits the chosen selection. A subsequent edit before saving invalidates the previous result and requires fresh confirmation.
+
+#### Scenario: Try the fictional comparison interactively
+
+- **WHEN** a developer starts the disposable fictional comparison profile with interactive inspection
+- **THEN** the same local clarification, comparison and save actions are available until the developer closes the demo. Closing the workspace removes its test plans. Inspection supplies no automated acceptance result.
+
+#### Scenario: Interrupted or unavailable turn
+
+- **WHEN** an answer fails, times out or the local capability disappears
+- **THEN** the manual form remains usable and there is no automatic retry or model fallback. A recoverable failure allows another attempt without losing prior decisions.
+
+#### Scenario: Obsolete reply or departure
+
+- **WHEN** input or the form changes even if reverted, the traveler restarts, cancels, leaves creation or changes owner during a turn
+- **THEN** obsolete replies cannot alter fields or authorize comparison. Restart, cancellation and session exit remove private questions, evidence and answers.
+
+### Requirement: Preserve conditions when a value is clarified
+
+Local review SHALL keep recognised trip conditions separate from the current values. New messages, quick picks, partial transfer, manual edits and reconfirmation SHALL recheck applicable conditions. Conflicting fields SHALL stay out of bulk selection and transfer. No general confirmation, preview, comparison or save of a stale option SHALL bypass a conflict.
+
+#### Scenario: Weekend followed by weekdays
+
+- **WHEN** a traveler requests a weekend and supplies 28–30 October 2026 in another turn or selects those demo dates
+- **THEN** the review identifies the Wednesday–Friday mismatch, keeps the route and asks to change dates or explicitly give up the weekend. Selecting the example alone does not grant that decision.
+
+#### Scenario: Compatible dates are not a lasting waiver
+
+- **WHEN** dates include Saturday and Sunday, then a later manual edit changes the trip to weekdays
+- **THEN** the weekend becomes a conflict again, even after previous confirmation. Compatible dates do not guarantee any offer.
+
+#### Scenario: More than one condition
+
+- **WHEN** a duration, calendar condition, party restriction, manual money limit or excluded preference is followed by incompatible values
+- **THEN** each supported condition is checked separately. Resolving one leaves the others in effect, and a correction to a different field cannot withdraw them.
+
+### Requirement: Make unverified constraints explicit in the private review
+
+The system SHALL disclose when recognised requirements cannot be checked by the fictional profile. Continuing without an unmet requirement SHALL require a specific decision. Conditions SHALL stay transient and leave no transcript or additional fields in option or save requests.
+
+#### Scenario: Inexpressible requirements
+
+- **WHEN** a traveler requests no stops, limited walking or travel with a child
+- **THEN** ordinary dates, an adult count and a pace alone cannot make those requests disappear. The traveler can explicitly drop each condition or return to manual planning.
+
+#### Scenario: Session boundaries and side effects
+
+- **WHEN** a turn is cancelled or obsolete, or the traveler restarts, leaves local mode or changes account
+- **THEN** a late reply adds no conditions. Leaving the session clears them. No resolution starts a search, booking, or save.
+
+### Requirement: Explicit compatible weekend example
+
+In the enabled fictional comparison profile the local review SHALL offer the advertised Saturday–Sunday pair as an explicit answer to a weekend date question. The suggestion SHALL NOT transfer dates, remove conditions or request options without the corresponding user action.
+
+#### Scenario: From a weekend wish to comparison
+
+- **WHEN** the traveler starts with «Хочу в Питер на выходные», supplies Moscow, chooses the proposed weekend and confirms the party
+- **THEN** the weekend condition remains active and the valid fields can be confirmed. Only a separate comparison requests both options.
+
+#### Scenario: Weekdays are still a conflict
+
+- **WHEN** the traveler supplies Wednesday–Friday despite the weekend request
+- **THEN** confirmation remains blocked until the dates change or the traveler explicitly withdraws the condition. Choosing different dates can return to the weekend example.

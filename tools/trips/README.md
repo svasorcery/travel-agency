@@ -88,8 +88,8 @@ From an interactive terminal in the repository root, start the disposable Testin
 node tools/trips/local-stack.mjs e2e --profile spb-option --inspect
 ```
 
-For local rules, choose **Разобрать по правилам** in a new plan. Only **Разобрать**
-sends the phrase to your own Trips Host. Try «Из Москвы в Питер с 28 по 30 октября
+For local rules, choose **Разобрать по правилам** in a new plan. **Разобрать** sends the first phrase
+to your own Trips Host. **Уточнить** sends each subsequent answer separately. Try «Из Москвы в Питер с 28 по 30 октября
 2026 года, двое взрослых. Хочется посмотреть архитектуру, гулять в спокойном темпе».
 Review the suggested fields, select the ones to transfer and confirm. Budget stays
 editable in the form. **Подобрать вариант** requests one fictional option. On the
@@ -158,13 +158,42 @@ hashes and fictional trip facts. The existing `spb-option --inspect` remains dis
 
 ### Compare two Petersburg journeys and reopen the saved choice
 
-Run the disposable browser profile from the repository root.
+Run this command in an interactive terminal from the repository root to try the
+whole journey yourself.
 
 ```sh
-node tools/trips/local-stack.mjs e2e --profile compare-spb-options --small-subnets
+node tools/trips/local-stack.mjs e2e --profile compare-spb-options --small-subnets --inspect
 ```
 
-Chromium signs in to the local Keycloak, reviews the fictional brief, compares the morning and evening arrivals, and saves the evening card with the keyboard. The test checks both cards against the response captured from the single comparison POST and verifies the selected ticket at the save request. PostgreSQL must contain one plan, one encrypted snapshot and one receipt.
+Open the printed loopback URL and sign in with a fictional account from the
+printed credentials file. Keep the terminal open while using the demo. Enter
+or Ctrl+C closes it and removes this disposable workspace, including its plans.
+Omit `--inspect` to run the automated Chromium test instead.
+
+In this fictional October profile, choose **Разобрать по правилам** on a new plan.
+Start with «Хочу в Питер на выходные». Answer «Москва», then click **Выбрать
+выходные** for Saturday 31 October through Sunday 1 November 2026. You can also
+type «С 31 октября 2026 по 1 ноября 2026». Try «Двое взрослых. Интересует
+архитектура, гулять в спокойном темпе». Choose **Выбрать распознанные без
+конфликтов**, **Подтвердить поля поездки** and **Сравнить варианты**.
+
+For two adults the 09:00 arrival costs 24,000 RUB including one hotel night.
+The 20:00 arrival costs 18,000 RUB. Both return at 18:00 on Sunday and allow
+a morning walk. The earlier arrival also allows a Saturday walk. Choose a card
+and press **Сохранить поездку** separately. Reopen it from **Сохранённые**.
+
+The original 28–30 October offers remain available for weekday requests.
+Those dates conflict with a weekend request. **Указать другие даты** keeps
+the weekend condition and lets you choose the weekend example.
+
+The local vocabulary is finite. Review any constraints shown, including
+dates, party, budget caps and exclusions. Requirements the demo cannot verify
+(such as no connections or limited walking) require an individual decision.
+Enter money manually. A cap cannot guarantee the final price. Resetting the
+review clears conditions and keeps fields already transferred to the form.
+
+Chromium signs in to the local Keycloak, rejects an unsupported request, resets
+and reviews the fictional brief in six turns (seven parses in total). It rejects the weekday conflict, chooses the weekend without withdrawing the condition, compares the morning and evening arrivals, and saves the evening card with the keyboard. The test checks both cards against the response captured from the single comparison POST and verifies the selected ticket at the save request. PostgreSQL must contain one plan, one encrypted snapshot and one receipt.
 
 The launcher stops the services and starts them on the same volume and keys with parsing, preview, comparison and saving disabled. A fresh browser session sends one deliberately rejected comparison POST to verify both counters, then opens the saved plan from the personal list. The launcher checks the zero additional writes and comparisons during the read, the historical facts and the second owner's 404. The sanitized receipts in `TestResults/trips-local-stack/evidence` contain counts and stage outcomes. This profile uses loopback ports 4206 and 8186 and cleans up its own stack.
 

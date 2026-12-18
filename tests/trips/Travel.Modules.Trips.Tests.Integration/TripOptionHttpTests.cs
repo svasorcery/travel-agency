@@ -182,6 +182,55 @@ public sealed class TripOptionHttpTests
             .ShouldBe("noWalkingWindow");
     }
 
+    [Theory]
+    [InlineData("A", "RT5")]
+    [InlineData("B", "RT6")]
+    public async Task Weekend_discovery_preview_and_comparison_agree_on_one_night(
+        string version,
+        string expectedFlight
+    )
+    {
+        await using var fixture = await Start(version);
+        using var discovery = JsonDocument.Parse(
+            await fixture.Client.GetByteArrayAsync(Comparison + "/availability", Ct)
+        );
+        var metadata = discovery.RootElement;
+        metadata.GetProperty("startDate").GetString().ShouldBe("2026-10-31");
+        metadata.GetProperty("endDate").GetString().ShouldBe("2026-11-01");
+        metadata.GetProperty("dataMode").GetString().ShouldBe("fictional");
+        var weekend = Brief.Replace("2026-10-28", "2026-10-31").Replace("2026-10-30", "2026-11-01");
+        using var preview = await fixture.Client.PostAsync(Path, Body(weekend), Ct);
+        using var single = JsonDocument.Parse(await preview.Content.ReadAsByteArrayAsync(Ct));
+        var option = single.RootElement.GetProperty("option");
+        option.GetProperty("flight").GetProperty("id").GetString().ShouldBe(expectedFlight);
+        option.GetProperty("hotel").GetProperty("nights").GetInt32().ShouldBe(1);
+
+        using var response = await fixture.Client.PostAsync(Comparison, Body(weekend), Ct);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Headers.CacheControl!.NoStore.ShouldBeTrue();
+        using var pair = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(Ct));
+        var items = pair.RootElement.GetProperty("items");
+        items.GetArrayLength().ShouldBe(2);
+        foreach (var item in items.EnumerateArray())
+        {
+            var card = item.GetProperty("preview").GetProperty("option");
+            var days = card.GetProperty("days");
+            days.GetArrayLength().ShouldBe(2);
+            days[0].GetProperty("date").GetString().ShouldBe("2026-10-31");
+            days[1].GetProperty("date").GetString().ShouldBe("2026-11-01");
+            days[1].GetProperty("stops").GetArrayLength().ShouldBeGreaterThan(0);
+        }
+
+        using var adjacent = await fixture.Client.PostAsync(
+            Comparison,
+            Body(weekend.Replace("2026-11-01", "2026-11-02")),
+            Ct
+        );
+        using var absent = JsonDocument.Parse(await adjacent.Content.ReadAsByteArrayAsync(Ct));
+        absent.RootElement.GetProperty("outcome").GetString().ShouldBe("noMatch");
+        absent.RootElement.GetProperty("items").GetArrayLength().ShouldBe(0);
+    }
+
     [Fact]
     public async Task Comparison_reads_one_walking_snapshot_only_for_an_in_scope_brief()
     {

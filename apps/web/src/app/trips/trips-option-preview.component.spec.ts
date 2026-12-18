@@ -212,13 +212,19 @@ async function setup() {
   expect(availability.request.headers.get('Authorization')).toBe('Bearer access');
   const action = () => root.querySelector<HTMLButtonElement>('#trip-option-preview');
   const result = () => root.querySelector<HTMLElement>('#trip-option-result');
-  async function enable(rules = false, compare = false) {
+  async function enable(
+    rules = false,
+    compare = false,
+    comparisonDates: Partial<Record<'startDate' | 'endDate' | 'asOfUtc', string>> = {},
+  ) {
     availability.flush(JSON.stringify(discovery));
     await render();
     const local = http.expectOne('/api/trips/rule-based-brief/availability');
     const comparisons = http.expectOne('/api/trips/option-comparison/availability');
     if (compare)
-      comparisons.flush(JSON.stringify({ ...discovery, profileId: 'compare-spb-options', catalogueVersion: 'C' }));
+      comparisons.flush(
+        JSON.stringify({ ...discovery, ...comparisonDates, profileId: 'compare-spb-options', catalogueVersion: 'C' }),
+      );
     else comparisons.flush('', { status: 404, statusText: 'Not Found' });
     if (rules) local.flush(JSON.stringify({ mode: 'rules', rulesVersion: 1, profileId: 'spb-option' }));
     else local.flush('', { status: 404, statusText: 'Not Found' });
@@ -999,6 +1005,345 @@ async function verifiedRules(comparison = false) {
   return s;
 }
 describe('Local rules on the new trip form', () => {
+  it('clarifies one trip, ignores unrecognised answers and compares only after explicit confirmation', async () => {
+    const s = await setup();
+    await s.enable(true, true);
+    const question = () => s.root.querySelector('#trip-rules-question')?.textContent;
+    const source = 'В Питер на выходные';
+    const city = extracted('saint-petersburg', source, 'Питер');
+    const weekend = { ...extracted(null, source, 'на выходные'), state: 'unsupported' };
+    await (await parseLocal(s, source)).answer({ destinationId: city, startDate: weekend, endDate: weekend }, [
+      { code: 'unsupportedDateExpression', slots: ['startDate', 'endDate'], evidence: weekend.evidence },
+    ]);
+    expect(question()).toContain('Откуда');
+    const bare = { ...extracted(null, 'Москва', 'Москва'), state: 'unsupported' };
+    await (await parseLocal(s, 'Москва')).answer({ destinationId: bare }, [
+      { code: 'unsupportedDestination', slots: ['destinationId'], evidence: bare.evidence },
+    ]);
+    expect(question()).toContain('Когда');
+    choose(s, 'originId', 'phrase');
+    await s.render();
+    button(s, 'trip-rules-transfer').click();
+    await s.render();
+    expect(s.page.briefDraft()?.originId).toBe('moscow');
+    await (await parseLocal(s, 'Пока не знаю')).answer({});
+    expect(question()).toContain('Когда');
+    const dates = 'с 28 по 30 октября 2026';
+    await (await parseLocal(s, dates)).answer({
+      startDate: extracted(brief.startDate, dates, dates),
+      endDate: extracted(brief.endDate, dates, dates),
+    });
+    expect(question()).toContain('выходные');
+    expect(s.root.querySelector('#trip-condition-conflict')?.textContent).toMatch(/среда.*пятница/);
+    button(s, 'trip-rules-use-all').click();
+    await s.render();
+    expect(s.root.querySelector('[data-rule-row=dates] [aria-pressed=true]')).toBeNull();
+    expect(button(s, 'trip-rules-confirm').disabled).toBe(true);
+    s.page.rules()?.transfer(true);
+    s.page.optionPreview()?.select(true);
+    s.http.expectNone(comparisonUrl);
+    expect(s.page.briefDraft()?.startDate).toBe('');
+    button(s, 'trip-condition-release').click();
+    await s.render();
+    expect(question()).toContain('Сколько взрослых');
+    button(s, 'trip-rules-use-all').click();
+    await s.render();
+    expect(button(s, 'trip-rules-confirm').disabled).toBe(true);
+    await (await parseLocal(s, '2')).answer({});
+    expect(s.root.querySelector('[data-rule-row=destinationId]')?.textContent).toContain('Питер');
+    expect(s.root.querySelector('[data-rule-row=dates]')?.textContent).toContain(dates);
+    expect(s.root.querySelector('#trip-condition-conflict')).toBeNull();
+    button(s, 'trip-rules-use-all').click();
+    await s.render();
+    expect(button(s, 'trip-option-compare').disabled).toBe(true);
+    button(s, 'trip-rules-confirm').click();
+    await s.render();
+    s.http.expectNone(comparisonUrl);
+    const compare = await requestComparison(s);
+    expect(compare.request.body).toEqual({ brief: { ...brief, interests: [], pace: 'balanced' } });
+    expect(s.page.rules()?.unsaved()).toBe(false);
+    s.http.expectNone(url);
+    s.http.expectNone(createUrl);
+    expect(s.api.create).not.toHaveBeenCalled();
+    s.http.verify();
+  });
+
+  it('offers the discovered weekend explicitly and compares exactly the confirmed pair', async () => {
+    const s = await setup();
+    const dates = { startDate: '2026-10-31', endDate: '2026-11-01' };
+    await s.enable(true, true, dates);
+    const start = 'Хочу в Питер на выходные';
+    const blocked = { ...extracted(null, start, 'выходные'), state: 'unsupported' };
+    await (await parseLocal(s, start)).answer(
+      {
+        destinationId: extracted('saint-petersburg', start, 'Питер'),
+        startDate: blocked,
+        endDate: blocked,
+      },
+      [{ code: 'unsupportedDateExpression', slots: ['startDate', 'endDate'], evidence: blocked.evidence }],
+    );
+    const flow = s.page.rules();
+    if (!flow) throw Error('Review missing');
+    flow.answer('originId', { originId: 'moscow' });
+    await s.render();
+    expect(s.page.briefDraft()?.startDate).toBe('');
+    expect(button(s, 'trip-rules-weekend').textContent).toMatch(/31 октября.*1 ноября.*2026/);
+    expect(s.root.querySelector('#trip-option-example')?.textContent).toContain('31 октября');
+    button(s, 'trip-rules-weekend').click();
+    await s.render();
+    expect(flow.weekendRequested()).toBe(true);
+    expect(flow.conflict()).toBeUndefined();
+    expect(s.page.briefDraft()?.startDate).toBe('');
+    expect(button(s, 'trip-rules-confirm').disabled).toBe(true);
+    flow.answer('adults', { adults: 2 });
+    flow.useAll();
+    await s.render();
+    button(s, 'trip-rules-confirm').click();
+    await s.render();
+    expect(flow.weekendRequested()).toBe(true);
+    expect(s.page.briefDraft()).toMatchObject(dates);
+    s.http.expectNone(comparisonUrl);
+    const compare = await requestComparison(s);
+    expect(compare.request.body).toEqual({ brief: { ...brief, ...dates, interests: [], pace: 'balanced' } });
+    s.http.verify();
+  });
+
+  it.each([
+    { enabled: false, dates: {} },
+    { enabled: true, dates: { startDate: '2026-10-31', endDate: '2026-11-01', asOfUtc: '2026-10-26T12:00:00Z' } },
+    { enabled: true, dates: { startDate: '2026-10-30', endDate: '2026-10-31' } },
+    { enabled: true, dates: { startDate: '2026-10-31', endDate: '2026-11-01' }, monthly: true },
+  ])('does not advertise a mismatched or unavailable weekend %j', async ({ enabled, dates, monthly }) => {
+    const s = await setup();
+    await s.enable(true, enabled, dates);
+    const start = monthly ? 'На выходные в декабре' : 'На выходные';
+    await (await parseLocal(s, start)).answer({});
+    s.page.rules()?.answer('originId', { originId: 'moscow' });
+    s.page.rules()?.answer('destinationId', { destinationId: 'saint-petersburg' });
+    await s.render();
+    expect(s.root.querySelector('#trip-rules-question')?.textContent).toContain('Когда');
+    expect(s.root.querySelector('#trip-rules-weekend')).toBeNull();
+    expect(s.root.querySelector('.prompt')?.textContent).not.toContain('Взять даты примера');
+    s.http.verify();
+  });
+
+  it('keeps a weekend across quick choices, transfer, confirmation, and incompatible manual edits', async () => {
+    const s = await setup();
+    await s.enable(true, true);
+    const start = 'Хочу в Питер на выходные';
+    const blocked = { ...extracted(null, start, 'выходные'), state: 'unsupported' };
+    await (await parseLocal(s, start)).answer(
+      {
+        destinationId: extracted('saint-petersburg', start, 'Питер'),
+        startDate: blocked,
+        endDate: blocked,
+      },
+      [{ code: 'unsupportedDateExpression', slots: ['startDate', 'endDate'], evidence: blocked.evidence }],
+    );
+    const flow = s.page.rules();
+    if (!flow) throw Error('Review missing');
+    flow.answer('originId', { originId: 'moscow' });
+    await s.render();
+    expect(s.root.querySelector('#trip-rules-weekend')).toBeNull();
+    flow.answer('dates', { startDate: brief.startDate, endDate: brief.endDate });
+    await s.render();
+    expect(flow.conflict()?.condition.kind).toBe('weekend');
+    flow.transfer(false);
+    await s.render();
+    expect(s.page.briefDraft()?.originId).toBe('moscow');
+    expect(s.page.briefDraft()?.startDate).toBe('');
+    expect(flow.conflict()?.condition.kind).toBe('weekend');
+    flow.answer('dates', { startDate: '2026-10-31', endDate: '2026-11-01' });
+    flow.answer('adults', { adults: 2 });
+    await s.render();
+    expect(flow.conflict()).toBeUndefined();
+    flow.transfer(false);
+    await s.render();
+    flow.transfer(true);
+    await s.render();
+    expect(button(s, 'trip-option-compare').disabled).toBe(false);
+    expect(flow.conditions().map((c) => c.kind)).toEqual(['weekend']);
+    s.page.patchBrief('startDate', brief.startDate);
+    s.page.patchBrief('endDate', brief.endDate);
+    await s.render();
+    expect(flow.conflict()?.condition.kind).toBe('weekend');
+    expect(button(s, 'trip-rules-reconfirm').disabled).toBe(true);
+    flow.reconfirm();
+    s.page.optionPreview()?.select(true);
+    s.http.expectNone(comparisonUrl);
+    expect(flow.allowed()).toBe(false);
+    flow.changeMode(true);
+    expect(flow.conditions()).toEqual([]);
+    s.http.verify();
+  });
+
+  it('revises incompatible weekday dates without removing the weekend', async () => {
+    const s = await setup();
+    await s.enable(true, true);
+    await (await parseLocal(s, phrase)).answer(historicalFields());
+    const weekend = 'Хочу на выходные';
+    const blocked = { ...extracted(null, weekend, 'выходные'), state: 'unsupported' };
+    await (await parseLocal(s, weekend)).answer({ startDate: blocked, endDate: blocked }, [
+      { code: 'unsupportedDateExpression', slots: ['startDate', 'endDate'], evidence: blocked.evidence },
+    ]);
+    const flow = s.page.rules();
+    expect(flow?.conflict()?.message).toContain('среда');
+    button(s, 'trip-condition-revise').click();
+    await s.render();
+    expect(flow?.weekendRequested()).toBe(true);
+    expect(button(s, 'trip-rules-confirm').disabled).toBe(true);
+    const dates = 'с 31 октября 2026 по 1 ноября 2026';
+    await (await parseLocal(s, dates)).answer({
+      startDate: extracted('2026-10-31', dates, '31 октября 2026'),
+      endDate: extracted('2026-11-01', dates, '1 ноября 2026'),
+    });
+    flow?.useAll();
+    await s.render();
+    expect(flow?.canConfirm()).toBe(true);
+    expect(flow?.weekendRequested()).toBe(true);
+    expect(flow?.conflict()).toBeUndefined();
+    s.http.verify();
+  });
+
+  it('preserves each uncheckable wish until its own decision and clears on owner change', async () => {
+    const s = await setup();
+    await s.enable(true, true);
+    const text = 'С ребёнком. Только прямой рейс, не хочу много ходить';
+    const child = { ...extracted(null, text, 'ребёнком'), state: 'unsupported' };
+    await (await parseLocal(s, text)).answer({ adults: child }, [
+      { code: 'unsupportedChildren', slots: ['adults'], evidence: child.evidence },
+    ]);
+    await (await parseLocal(s, phrase)).answer(historicalFields());
+    const flow = s.page.rules();
+    if (!flow) throw Error('Review missing');
+    const original = flow.conflict()?.condition;
+    if (!original) throw Error('Missing conflict');
+    flow.useAll();
+    flow.transfer(false);
+    await s.render();
+    expect(s.page.briefDraft()?.adults).toBe(1);
+    expect(flow.conditions()).toHaveLength(3);
+    button(s, 'trip-condition-release').click();
+    await s.render();
+    flow.release(original);
+    expect(flow.conditions()).toHaveLength(2);
+    expect(flow.canConfirm()).toBe(false);
+    expect(button(s, 'trip-option-compare').disabled).toBe(true);
+    const req = await parseLocal(s, 'без пересадок');
+    s.auth.status.set({ kind: 'authenticated', userId: 'owner-b' });
+    await s.render();
+    expect(req.req.cancelled).toBe(true);
+    expect(flow.conditions()).toEqual([]);
+    expect(flow.review()).toBeNull();
+    s.http.expectNone(comparisonUrl);
+    s.http.expectNone(createUrl);
+  });
+
+  it('does not silently waive a numeric ceiling with no currency, even on a previously confirmed brief', async () => {
+    const s = await verifiedRules(true);
+    const flow = s.page.rules();
+    await (await parseLocal(s, 'Не дороже 50 тысяч')).answer({});
+    expect(flow?.conflict()?.condition.kind).toBe('ceiling');
+    flow?.choose('budget', 'none');
+    expect(flow?.canConfirm()).toBe(false);
+    flow?.answer('budget', { totalBudget: '50000.01', currency: 'RUB' });
+    expect(flow?.canConfirm()).toBe(false);
+    flow?.edit('budget', { totalBudget: '50000.00' });
+    expect(flow?.canConfirm()).toBe(true);
+    flow?.transfer(true);
+    await s.render();
+    const compare = await requestComparison(s);
+    expect(compare.request.body).toEqual({ brief: { ...brief, totalBudget: '50000.00' } });
+    s.http.verify();
+  });
+
+  it('invalidates compared cards and requires a field choice before replacing a confirmed value', async () => {
+    const s = await verifiedRules(true);
+    (await requestComparison(s)).flush(JSON.stringify(comparisonExample()));
+    await s.render();
+    const update = 'Один взрослый';
+    await (await parseLocal(s, update)).answer({ adults: extracted(1, update, update) });
+    expect(s.root.querySelector('#trip-option-save')).toBeNull();
+    expect(s.page.briefDraft()).toEqual(brief);
+    expect(s.root.querySelector('[data-rule-row=adults] [data-choice=previous]')?.textContent).toContain('2');
+    button(s, 'trip-rules-use-all').click();
+    await s.render();
+    expect(button(s, 'trip-rules-confirm').disabled).toBe(true);
+    choose(s, 'adults', 'phrase');
+    await s.render();
+    button(s, 'trip-rules-confirm').click();
+    await s.render();
+    expect(s.page.briefDraft()).toEqual({ ...brief, adults: 1 });
+    expect(s.root.querySelector('#trip-option-save')).toBeNull();
+    s.http.verify();
+  });
+
+  it('retains the manual answer, partial choices and exact money over a failed turn and a retry', async () => {
+    const s = await setup();
+    await s.enable(true, true);
+    s.page.patchBrief('totalBudget', '30000.50');
+    await s.render();
+    await (await parseLocal(s, phrase)).answer(historicalFields());
+    button(s, 'trip-rules-use-all').click();
+    await s.render();
+    s.page.rules()!.answer('adults', { adults: 1 });
+    await s.render();
+    const update = 'Исправь, двое взрослых';
+    const { req } = await parseLocal(s, update);
+    expect(button(s, 'trip-rules-confirm').disabled).toBe(true);
+    req.flush('', { status: 504, statusText: 'timeout' });
+    await s.render();
+    s.http.expectNone(localUrl);
+    expect(button(s, 'trip-option-compare').disabled).toBe(true);
+    await (await parseLocal(s, update)).answer({ adults: extracted(2, update, 'двое взрослых') });
+    choose(s, 'adults', 'previous');
+    await s.render();
+    button(s, 'trip-rules-confirm').click();
+    await s.render();
+    expect(s.page.briefDraft()).toEqual({ ...brief, adults: 1, totalBudget: '30000.50' });
+    s.http.verify();
+  });
+
+  it.each(['edit', 'cancel', 'reset', 'manual', 'owner', 'pagehide', 'disabled', 'form'] as const)(
+    'rejects a pending follow-up after %s without implicit requests',
+    async (kind) => {
+      const s = await setup();
+      await s.enable(true, true);
+      await (await parseLocal(s, phrase)).answer(historicalFields());
+      const flow = s.page.rules()!;
+      const { req } = await parseLocal(s, 'Правка группы');
+      if (kind === 'edit') {
+        flow.changeText('другое');
+        flow.changeText('Правка группы');
+      }
+      if (kind === 'cancel') button(s, 'trip-rules-cancel').click();
+      if (kind === 'reset') button(s, 'trip-rules-reset').click();
+      if (kind === 'manual') button(s, 'trip-rules-manual').click();
+      if (kind === 'owner') s.auth.status.set({ kind: 'authenticated', userId: 'owner-b' });
+      if (kind === 'pagehide') window.dispatchEvent(new Event('pagehide'));
+      if (kind === 'disabled') req.flush('', { status: 404, statusText: 'gone' });
+      if (kind === 'form') {
+        s.page.patchBrief('adults', 2);
+        s.page.patchBrief('adults', 1);
+      }
+      await s.render();
+      if (kind !== 'disabled') expect(req.cancelled).toBe(true);
+      if (kind === 'edit' || kind === 'cancel' || kind === 'form') {
+        expect(flow.review()?.fields.adults?.evidence?.proposal).toEqual({ adults: 2 });
+        expect(button(s, 'trip-option-compare').disabled).toBe(true);
+      } else {
+        expect(flow.review()).toBeNull();
+        expect(flow.text()).toBe('');
+      }
+      if (kind === 'disabled') expect(s.root.textContent).toContain('Разбор больше недоступен');
+      expect(flow.confirmation()).toBeNull();
+      s.http.expectNone(localUrl);
+      s.http.expectNone(comparisonUrl);
+      s.http.expectNone(url);
+      s.http.expectNone(createUrl);
+    },
+  );
+
   it.each([429, 504, 503])(
     'shows bounded HTTP %i and returns to manual entry without retry or private state',
     async (code) => {
@@ -1123,6 +1468,7 @@ describe('Local rules on the new trip form', () => {
     const s = await setup();
     await s.enable(true);
     await s.fill();
+    s.page.patchBrief('destinationId', 'saint-petersburg');
     s.page.patchBrief('interests', []);
     s.page.patchBrief('totalBudget', '25000');
     await s.render();

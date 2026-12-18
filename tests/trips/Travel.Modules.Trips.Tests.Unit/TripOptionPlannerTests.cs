@@ -81,6 +81,55 @@ public sealed class TripOptionPlannerTests
         overnight.Alternative.ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData(2, "24000.00", "18000.00")]
+    [InlineData(1, "15000.00", "12000.00")]
+    public void Weekend_round_trips_keep_the_whole_stay_and_a_Sunday_walk(
+        int adults,
+        string morningTotal,
+        string eveningTotal
+    )
+    {
+        var saturday = new DateOnly(2026, 10, 31);
+        var sunday = saturday.AddDays(1);
+        var input = Input with { StartDate = saturday, EndDate = sunday, Adults = adults };
+        var catalogue = FictionalOptionCatalogue.For("C", TripBrief.Create(input).Value);
+        var result = Compare(catalogue, input);
+        var early = result.First.Option.ShouldNotBeNull();
+        var late = result.Alternative.ShouldNotBeNull().Option.ShouldNotBeNull();
+        early.Flight.Id.ShouldBe("RT5");
+        late.Flight.Id.ShouldBe("RT6");
+        early.Days[0].Stops.ShouldNotBeEmpty();
+        late.Days[0].EmptyReason.ShouldBe("noWalkingWindow");
+        early.Price.KnownSubtotal.ShouldBe(morningTotal);
+        late.Price.KnownSubtotal.ShouldBe(eveningTotal);
+        foreach (var card in new[] { early, late })
+        {
+            card.Days.Select(day => day.Date).ShouldBe([saturday, sunday]);
+            card.Days[1].Stops.ShouldNotBeEmpty();
+            card.Flight.Adults.ShouldBe(adults);
+            card.Flight.Inbound.DepartsAt.ShouldBe(
+                new DateTimeOffset(2026, 11, 1, 18, 0, 0, TimeSpan.FromHours(3))
+            );
+            card.Hotel.Id.ShouldBe("H4");
+            card.Hotel.Adults.ShouldBe(adults);
+            card.Hotel.Nights.ShouldBe(1);
+            card.Hotel.CheckOutAt.Hour.ShouldBe(12);
+            card.Price.FlightAndStayComplete.ShouldBeTrue();
+        }
+
+        var capped = Compare(catalogue, input with { TotalBudget = eveningTotal });
+        capped.First.Option!.Flight.Id.ShouldBe("RT6");
+        capped.Alternative.ShouldBeNull();
+        Compare(catalogue, input with { TotalBudget = "1" })
+            .First.Reasons.ShouldBe(["budgetExceeded"]);
+        Compare(catalogue, Input).First.Outcome.ShouldBe("noMatch");
+        var reversed = catalogue with { Flights = catalogue.Flights.Reverse().ToArray() };
+        JsonSerializer
+            .Serialize(Compare(reversed, input))
+            .ShouldBe(JsonSerializer.Serialize(result));
+    }
+
     [Fact]
     public void Comparison_skips_ID_and_line_order_duplicates_before_explaining_and_ranking()
     {

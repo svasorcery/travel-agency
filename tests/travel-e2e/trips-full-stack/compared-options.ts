@@ -3,7 +3,14 @@ import { type BrowserContext, expect, type Locator, type Page } from '@playwrigh
 import type { TripOptionPreview } from '@travel/api-client';
 import { observeOptionComparisonResponse, observeSavedOptionResponse } from './candidate-response';
 import { observeResponse } from './response-observation';
-import { checkedBoundaries, parsePath, privateBrowser, reviewFull, watchRuleRequests } from './rule-based-brief';
+import {
+  checkedBoundaries,
+  parsePath,
+  privateBrowser,
+  reviewFull,
+  reviewInTurns,
+  watchRuleRequests,
+} from './rule-based-brief';
 import type { Stage } from './safe-reporter';
 
 type Session = { page: Page; context: BrowserContext; token: string | null };
@@ -56,7 +63,7 @@ async function rendered(card: Locator, preview: TripOptionPreview, catalogue: 'C
   const hotel = card.locator('[data-option-hotel]');
   await expect(hotel).toContainText(option.hotel.name);
   await expect(hotel).toContainText(option.hotel.id);
-  await expect(hotel).toContainText(option.hotel.nights + ' ночи');
+  await expect(hotel).toContainText(option.hotel.nights === 1 ? '1 ночь' : '2 ночи');
   await expect(card.locator('[data-option-day]')).toHaveCount(option.days.length);
   for (const day of option.days) {
     const block = card.locator(`[data-option-day="${day.date}"]`);
@@ -114,10 +121,13 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   const owner = await open(0, (p) => watchTripWrites(p, state.webPort, activePosts));
   const page = owner.page;
   const requests = watchRuleRequests(page, texts);
-  await reviewFull(page, texts, requests, true);
+  if (december) await reviewFull(page, texts, requests, true);
+  else await reviewInTurns(page, texts, requests);
+  const parses = december ? 1 : 7;
+  const parsePosts = Array<string>(parses).fill('POST ' + parsePath);
   const before = await boundary();
-  expect(before.observer).toMatchObject({ parses: 1, comparisons: 0, previews: 0, saves: 0 });
-  expect(activePosts).toEqual(['POST ' + parsePath]);
+  expect(before.observer).toMatchObject({ parses, comparisons: 0, previews: 0, saves: 0 });
+  expect(activePosts).toEqual([...parsePosts]);
   mark('compare-cards');
   await page.setViewportSize({ width: 390, height: 844 });
   const narrowViewport = page.viewportSize()?.width;
@@ -127,14 +137,28 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   );
   expect(captured.response.headers()['cache-control']).toContain('no-store');
   const brief = captured.response.request().postDataJSON().brief;
+  if (!december)
+    expect(captured.response.request().postDataJSON()).toEqual({
+      brief: {
+        originId: 'moscow',
+        destinationId: 'saint-petersburg',
+        startDate: '2026-10-31',
+        endDate: '2026-11-01',
+        adults: 2,
+        interests: ['architecture'],
+        pace: 'relaxed',
+        currency: 'RUB',
+        totalBudget: null,
+      },
+    });
   expect(captured.body.outcome).toBe('options');
   expect(captured.body.reasons).toEqual([]);
   expect(captured.body.items).toHaveLength(2);
   const [early, late] = captured.body.items;
   expect(early.preview.option?.flight.outbound.arrivesAt.slice(11, 16)).toBe(december ? '07:35' : '09:00');
   expect(late.preview.option?.flight.outbound.arrivesAt.slice(11, 16)).toBe(december ? '21:35' : '20:00');
-  expect(early.preview.option?.price.knownSubtotal).toBe(december ? '32532.00' : '30000.00');
-  expect(late.preview.option?.price.knownSubtotal).toBe(december ? '33732.00' : '24000.00');
+  expect(early.preview.option?.price.knownSubtotal).toBe(december ? '32532.00' : '24000.00');
+  expect(late.preview.option?.price.knownSubtotal).toBe(december ? '33732.00' : '18000.00');
   if (december) {
     expect(brief).toMatchObject({ startDate: '2026-12-15', endDate: '2026-12-17', adults: 2 });
     for (const item of [early, late]) {
@@ -159,6 +183,16 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
     ]);
     expect(early.preview.option).toMatchObject({ hotelToWalkMinutes: 53, walkToHotelMinutes: 55 });
     await expect(page.locator('#trip-option-example')).toContainText('Снимок цен и расписаний');
+  } else {
+    await expect(page.locator('.prompt .conditions')).toContainText('на выходные');
+    expect(early.preview.option?.flight.id).toBe('RT5');
+    expect(late.preview.option?.flight.id).toBe('RT6');
+    for (const { preview } of [early, late]) {
+      expect(preview.option?.hotel).toMatchObject({ id: 'H4', nights: 1, adults: 2 });
+      expect(preview.option?.days.map((day) => day.date)).toEqual(['2026-10-31', '2026-11-01']);
+      expect(preview.option?.flight.inbound.departsAt.slice(0, 16)).toBe('2026-11-01T18:00');
+      expect(preview.option?.days[1].stops.length).toBeGreaterThan(0);
+    }
   }
   expect(early.preview.option?.days[0].stops.length).toBeGreaterThan(0);
   expect(late.preview.option?.days[0].stops).toHaveLength(0);
@@ -184,8 +218,8 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   await expect(compactSummaries).toBeVisible();
   await expect(compactSummaries.getByRole('heading')).toHaveText([morning, evening]);
   await expect(compactSummaries.locator('dl')).toContainText([
-    december ? /32\s532\s₽.*Первая точка в 14:53/s : /30\s000\s₽.*Первая точка в 14:20/s,
-    december ? /33\s732\s₽.*Прогулки в плане нет/s : /24\s000\s₽.*Прогулки в плане нет/s,
+    december ? /32\s532\s₽.*Первая точка в 14:53/s : /24\s000\s₽.*Первая точка в 14:20/s,
+    december ? /33\s732\s₽.*Прогулки в плане нет/s : /18\s000\s₽.*Прогулки в плане нет/s,
   ]);
   expect(
     await compactSummaries.evaluate(
@@ -249,11 +283,11 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   await expect(lateControl).toBeFocused();
   await expect(lateControl).toBeChecked();
   await expect(earlyControl).not.toBeChecked();
-  expect(activePosts).toEqual(['POST ' + parsePath, 'POST ' + comparison]);
+  expect(activePosts).toEqual([...parsePosts, 'POST ' + comparison]);
   const compared = await boundary();
   expect(compared.observer).toMatchObject({
     comparisons: before.observer.comparisons + 1,
-    parses: 1,
+    parses,
     previews: 0,
     saves: 0,
   });
@@ -276,7 +310,7 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   ).toBe(true);
   if (december) expect(body.expenseEstimates).toEqual({ meals: '4500.00', transfers: '0.00' });
   await expect(page.locator('#trip-saved-option')).toBeVisible();
-  expect(activePosts).toEqual(['POST ' + parsePath, 'POST ' + comparison, 'POST ' + save]);
+  expect(activePosts).toEqual([...parsePosts, 'POST ' + comparison, 'POST ' + save]);
   expect(requests.leaks).toBe(0);
   await checkPrivateStorage(owner);
   const stored = await counts(id);
@@ -296,7 +330,7 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   });
   const originalPlan = await captureDatabaseSnapshot(state, id);
   const afterSave = await boundary();
-  expect(afterSave.observer).toMatchObject({ comparisons: 1, parses: 1, previews: 0, saves: 1 });
+  expect(afterSave.observer).toMatchObject({ comparisons: 1, parses, previews: 0, saves: 1 });
   await owner.context.close();
   mark('complete-service-restart');
   const restart = await switchSavedVerification(state, 'history');
@@ -392,6 +426,13 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   const result = {
     schemaVersion: 1,
     profile: state.e2eProfile,
+    ...(!december && {
+      catalogue: 'C',
+      weekendRetained: true,
+      travelDates: [brief.startDate, brief.endDate],
+      subtotals: captured.body.items.map((item) => item.preview.option?.price.knownSubtotal),
+      chosenArrival: late.preview.option?.flight.outbound.arrivesAt.slice(11, 16),
+    }),
     ...(december && {
       catalogue: 'D',
       mapVersion: '2',

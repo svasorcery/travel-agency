@@ -302,7 +302,10 @@ export class TripsPageComponent {
   }
   private hasUnsavedChanges(): boolean {
     return (
-      this.state.dirty() || this.briefDirty() || !!this.rules()?.text() || this.briefReview()?.flow.unsaved() === true
+      this.state.dirty() ||
+      this.briefDirty() ||
+      !!this.rules()?.unsaved() ||
+      this.briefReview()?.flow.unsaved() === true
     );
   }
   canLeave(): boolean {
@@ -333,6 +336,10 @@ export class TripsPageComponent {
   }
   @HostListener('window:pagehide') clearOptionOperation(): void {
     this.state.optionSave.clear();
+  }
+  focusOptionAction(): void {
+    const target = this.optionPreview()?.comparisonAvailability() ? 'trip-option-compare' : 'trip-option-preview';
+    this.focus(target, ++this.focusIntent, () => !!this.rules()?.active() && this.allowOption());
   }
   async openSavedOption(id: string): Promise<void> {
     this.openingSavedOption = true;
@@ -369,6 +376,7 @@ export class TripsPageComponent {
     if (this.state.optionSave.phase()) return;
     const b = this.briefDraft();
     if (b) {
+      this.rules()?.markManual(key);
       const next = { ...b, [key]: value };
       this.state.touch(JSON.stringify(next) !== JSON.stringify(this.state.buffer()?.brief));
       this.briefDraft.set(next);
