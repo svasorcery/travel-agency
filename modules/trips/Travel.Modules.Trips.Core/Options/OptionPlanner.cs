@@ -49,7 +49,8 @@ public static class OptionPlanner
         DateTimeOffset asOfUtc,
         OptionCatalogue catalogue,
         bool comparing,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        WalkRebuild? rebuild = null
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -71,8 +72,18 @@ public static class OptionPlanner
             || catalogue.Hotels.DistinctBy(h => h.Id).Count() != catalogue.Hotels.Count
         )
             return Unavailable;
-        var flights = catalogue.Flights.Where(f => OptionSchedule.Matches(f, brief)).ToArray();
-        var hotels = catalogue.Hotels.Where(h => OptionSchedule.Matches(h, brief)).ToArray();
+        if (rebuild is not null && (!comparing || !rebuild.ValidFor(brief, facts, catalogue)))
+            return TripErrors.InvalidInput;
+        var flights = catalogue
+            .Flights.Where(f =>
+                (rebuild is null || f.Id == rebuild.FlightId) && OptionSchedule.Matches(f, brief)
+            )
+            .ToArray();
+        var hotels = catalogue
+            .Hotels.Where(h =>
+                (rebuild is null || h.Id == rebuild.HotelId) && OptionSchedule.Matches(h, brief)
+            )
+            .ToArray();
         var reasons = new List<string>();
         if (flights.Length == 0)
             reasons.Add("flightUnavailable");
@@ -101,7 +112,15 @@ public static class OptionPlanner
                 exceedsBudget = true;
                 continue;
             }
-            var days = walks.Generate(OptionSchedule.Windows(stay), cancellationToken);
+            var windows = OptionSchedule.Windows(stay);
+            var days = rebuild is null
+                ? walks.Generate(windows, cancellationToken)
+                : walks.Rebuild(windows, rebuild, cancellationToken);
+            if (days is null)
+            {
+                missingWalks = true;
+                continue;
+            }
             var stops = days.SelectMany(d => d.Stops).ToArray();
             if (stops.Length == 0)
             {
@@ -177,7 +196,8 @@ public static class OptionPlanner
                 candidate.Flight,
                 candidate.Hotel,
                 option,
-                cancellationToken
+                cancellationToken,
+                rebuild
             )
                 ? Response("option", [], option)
                 : null;

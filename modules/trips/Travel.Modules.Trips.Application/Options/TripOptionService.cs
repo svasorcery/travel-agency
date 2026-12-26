@@ -50,10 +50,17 @@ public sealed class TripOptionService(
         CancellationToken ct
     ) => GenerateAsync(input, true, ct);
 
+    public Task<ErrorOr<RankedTripOptions>> RebuildAsync(
+        TripBriefInput input,
+        WalkRebuild rebuild,
+        CancellationToken ct
+    ) => GenerateAsync(input, true, ct, rebuild);
+
     private async Task<ErrorOr<RankedTripOptions>> GenerateAsync(
         TripBriefInput input,
         bool comparing,
-        CancellationToken ct
+        CancellationToken ct,
+        WalkRebuild? rebuild = null
     )
     {
         TripItineraryMeasurements.Previews.Add(1);
@@ -97,7 +104,8 @@ public sealed class TripOptionService(
                         ? DecemberTestingCatalogue.For(brief.Value.Adults)
                         : FictionalOptionCatalogue.For(version, brief.Value),
                     comparing || scenario.IsDecemberTesting,
-                    token
+                    token,
+                    rebuild
                 );
                 token.ThrowIfCancellationRequested();
                 if (withdrawn() || scenario.GetUtcNow() >= facts.Value.ReleaseValidUntil)

@@ -34,6 +34,17 @@ import {
 import { TripOptionComparisonExpensesComponent } from './trip-option-comparison-expenses.component';
 import { TripOptionComparisonSummaryComponent } from './trip-option-comparison-summary.component';
 import { type Refinement, refineTrip, reviewOptions, walkDay } from './trip-option-refinement';
+import {
+  conflictMessage,
+  displayedPlaces,
+  readPlaces,
+  samePackage,
+  type WalkCard,
+  type WalkDraft,
+  type WalkSession,
+  walkRequest,
+} from './trip-walk-rebuild';
+import { TripWalkRebuildComponent } from './trip-walk-rebuild.component';
 import { rowProblem } from './trips-rules-review';
 import { TripsStateService } from './trips-state.service';
 
@@ -49,11 +60,17 @@ type PreviewState = {
   choice?: number;
   refinement?: Refinement;
   pendingRefinement?: boolean;
+  rebuild?: WalkSession;
 };
 @Component({
   selector: 'app-trips-option-preview',
   standalone: true,
-  imports: [TripOptionCardComponent, TripOptionComparisonExpensesComponent, TripOptionComparisonSummaryComponent],
+  imports: [
+    TripWalkRebuildComponent,
+    TripOptionCardComponent,
+    TripOptionComparisonExpensesComponent,
+    TripOptionComparisonSummaryComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './trips-option-preview.component.html',
   styleUrl: './trips-option-preview.component.scss',
@@ -188,6 +205,7 @@ export class TripsOptionPreviewComponent {
       const view = this.view();
       if (!view) return;
       const selections = view.comparison ? view.comparison.items.map((i) => i.selection) : [view.selection];
+      if (view.rebuild?.candidate) selections.push(view.rebuild.candidate.selection);
       const expiries = selections.flatMap((s) => (s ? [Date.parse(s.expiresAtUtc)] : []));
       if (!expiries.length) return;
       const remaining = Math.min(...expiries) - Date.now();
@@ -203,7 +221,15 @@ export class TripsOptionPreviewComponent {
   select(compare = false): void {
     const discovery = compare ? this.comparisonAvailability() : this.availability(),
       ticket = this.editor.captureBriefTicket();
-    if (!discovery || !ticket || !this.allowed() || this.view()?.busy || this.editor.optionSave.phase()) return;
+    if (
+      this.view()?.rebuild ||
+      !discovery ||
+      !ticket ||
+      !this.allowed() ||
+      this.view()?.busy ||
+      this.editor.optionSave.phase()
+    )
+      return;
     this.editor.optionSave.clear();
     this.request?.unsubscribe();
     const draft = this.draft(),
@@ -296,6 +322,180 @@ export class TripsOptionPreviewComponent {
     estimates[index] = { ...estimates[index], [kind]: value };
     this.attempt.set({ ...view, estimates });
   }
+  startWalk(preset?: WalkDraft): void {
+    const view = this.view();
+    if (
+      !view?.comparison?.items.length ||
+      view.busy ||
+      view.rebuild ||
+      (view.pendingRefinement && !preset) ||
+      this.editor.optionSave.phase()
+    )
+      return;
+    const draft = preset ?? { original: view.choice, target: view.choice ?? 0, pinned: [], excluded: [] };
+    this.attempt.set({
+      ...view,
+      pendingRefinement: false,
+      message: '',
+      rebuild: { ...draft, phase: 'edit', places: displayedPlaces(this.comparedOptions()) },
+    });
+  }
+  editWalk(draft: WalkDraft): void {
+    const view = this.view();
+    if (!view?.rebuild || view.busy || !view.comparison?.items[draft.target] || this.editor.optionSave.phase()) return;
+    const { phase, original, target, pinned, excluded, places } = view.rebuild;
+    // Keep the accepted selection in the view while the new draft is being tried.
+    const previous =
+      phase === 'accepted' && view.result?.option
+        ? { original, target, pinned, excluded, option: view.result.option }
+        : view.rebuild.previous;
+    this.attempt.set({ ...view, message: '', rebuild: { ...draft, places, previous, phase: 'edit' } });
+  }
+  private originalWalk(view: PreviewState): PreviewState {
+    const choice = view.rebuild?.original;
+    const item = choice === undefined ? undefined : view.comparison?.items[choice];
+    return {
+      ...view,
+      choice,
+      result: item?.preview ?? null,
+      selection: item?.selection ?? null,
+      message: view.comparison?.items.length === 1 ? 'Подошёл один вариант поездки.' : 'Доступны два варианта поездки.',
+      rebuild: undefined,
+      busy: false,
+    };
+  }
+  cancelWalk(): void {
+    const view = this.view();
+    if (!view?.rebuild || this.editor.optionSave.phase()) return;
+    this.request?.unsubscribe();
+    const previous = view.rebuild.previous;
+    if (previous && view.result) {
+      const { original, target, pinned, excluded } = previous;
+      const selection = view.selection && Date.parse(view.selection.expiresAtUtc) > Date.now() ? view.selection : null;
+      this.attempt.set({
+        ...view,
+        busy: false,
+        message: '',
+        selection,
+        rebuild: {
+          original,
+          target,
+          pinned,
+          excluded,
+          phase: 'accepted',
+          places: view.rebuild.places,
+          candidate: { preview: view.result, selection },
+        },
+      });
+      return;
+    }
+    this.attempt.set(this.originalWalk(view));
+  }
+  rebuildWalk(): void {
+    const view = this.view(),
+      draft = view?.rebuild,
+      discovery = this.comparisonAvailability();
+    if (
+      !view ||
+      !draft ||
+      draft.phase !== 'edit' ||
+      !discovery ||
+      view.busy ||
+      this.editor.optionSave.phase() ||
+      (!draft.pinned.length && !draft.excluded.length)
+    )
+      return;
+    const card = view.comparison?.items[draft.target],
+      option = card?.preview.option;
+    if (!card || !option) return;
+    const walk = walkRequest(option, draft, view.refinement?.days ?? []);
+    const warn = (message: string) => this.attempt.set({ ...view, rebuild: { ...draft, message } });
+    if (!walk) {
+      warn('Обязательный день прогулки вне дат поездки. Вернитесь к сравнению и уточните условие.');
+      return;
+    }
+    const epoch = this.editor.auth.identityEpoch();
+    const job: WalkSession = { ...draft, phase: 'loading', message: undefined };
+    this.request?.unsubscribe();
+    this.attempt.set({ ...view, busy: true, rebuild: job });
+    const current = () => this.view()?.rebuild === job && this.comparisonAvailability() === discovery;
+    const finish = (message?: string, candidate?: WalkCard) => {
+      const latest = this.view();
+      if (!latest || !current()) return;
+      this.attempt.set({
+        ...latest,
+        busy: false,
+        rebuild: {
+          ...job,
+          phase: candidate ? 'review' : 'edit',
+          message,
+          candidate,
+          places: candidate?.preview.option ? displayedPlaces([candidate.preview.option], job.places) : job.places,
+        },
+      });
+    };
+    this.request = from(this.editor.auth.accessToken())
+      .pipe(switchMap((token) => (current() ? this.api.rebuild(view.draft, walk, discovery, token) : EMPTY)))
+      .subscribe({
+        next: (response) => {
+          if (!current()) return;
+          if (response.outcome !== 'options') {
+            finish(
+              response.reasons.includes('noWalks')
+                ? conflictMessage(option, walk, view.draft.pace)
+                : 'Для выбранных параметров поездка недоступна. Повторите сравнение.',
+            );
+            return;
+          }
+          const candidate = response.items[0];
+          if (
+            !samePackage(card, candidate) ||
+            (candidate.selection &&
+              [...(view.comparison?.items ?? []), { selection: view.selection }].some(
+                (i) =>
+                  i.selection?.tripId === candidate.selection?.tripId ||
+                  i.selection?.selectionToken === candidate.selection?.selectionToken,
+              ))
+          ) {
+            finish('Данные перелёта, гостиницы или выбора изменились. Повторите сравнение.');
+            return;
+          }
+          finish(undefined, candidate);
+        },
+        error: (error) => {
+          if (!current()) return;
+          if (error instanceof HttpErrorResponse && error.status === 401) {
+            this.editor.auth.deny(epoch);
+            return;
+          }
+          finish(
+            error instanceof TimeoutError || error.status === 504
+              ? 'Время расчёта истекло. Попробуйте ещё раз.'
+              : error instanceof TripsContractError
+                ? 'Ответ не соответствует условиям пересборки.'
+                : 'Не удалось проверить маршрут. Попробуйте ещё раз.',
+          );
+        },
+      });
+  }
+  acceptWalk(): void {
+    const view = this.view(),
+      plan = view?.rebuild,
+      item = plan?.candidate;
+    if (!view || plan?.phase !== 'review' || !item?.selection || this.editor.optionSave.phase()) return;
+    if (Date.parse(item.selection.expiresAtUtc) <= Date.now()) {
+      this.expire(view);
+      return;
+    }
+    this.attempt.set({
+      ...view,
+      message: '',
+      rebuild: { ...plan, previous: undefined, phase: 'accepted' },
+      choice: plan.target,
+      result: item.preview,
+      selection: item.selection,
+    });
+  }
   editRefinement(field: HTMLInputElement): void {
     const view = this.view();
     if (!view?.comparison || this.editor.optionSave.phase()) return;
@@ -314,14 +514,20 @@ export class TripsOptionPreviewComponent {
   }
   refine(field: HTMLInputElement): void {
     const view = this.view();
-    if (!view?.comparison?.items.length || this.editor.optionSave.phase()) return;
+    if (!view?.comparison?.items.length || view.rebuild || this.editor.optionSave.phase()) return;
+    const preset = readPlaces(field.value, this.comparedOptions(), view.choice);
+    if (preset) {
+      field.value = '';
+      this.startWalk(preset);
+      return;
+    }
     const refinement = refineTrip(field.value, view.refinement?.days ?? []);
     field.value = '';
     this.attempt.set({ ...view, refinement, pendingRefinement: false });
   }
   releaseWalk(day: number): void {
     const view = this.view();
-    if (!view?.refinement || view.pendingRefinement || this.editor.optionSave.phase()) return;
+    if (!view?.refinement || view.rebuild || view.pendingRefinement || this.editor.optionSave.phase()) return;
     const days = view.refinement.days.filter((d) => d !== day);
     this.attempt.set({ ...view, refinement: { days, state: 'review' } });
   }
@@ -331,7 +537,14 @@ export class TripsOptionPreviewComponent {
   choose(index: number): void {
     const view = this.view(),
       item = view?.comparison?.items[index];
-    if (!view || !item?.selection || view.pendingRefinement || this.editor.optionSave.phase() || this.conflicts(index))
+    if (
+      !view ||
+      !item?.selection ||
+      view.rebuild ||
+      view.pendingRefinement ||
+      this.editor.optionSave.phase() ||
+      this.conflicts(index)
+    )
       return;
     if (Date.parse(item.selection.expiresAtUtc) <= Date.now()) {
       this.expire(view);
@@ -351,9 +564,10 @@ export class TripsOptionPreviewComponent {
     if (
       !view?.selection ||
       view.pendingRefinement ||
+      (view.rebuild && view.rebuild.phase !== 'accepted') ||
       !view.result?.option ||
       estimates === null ||
-      (view.choice !== undefined && this.conflicts(view.choice))
+      (!view.rebuild && view.choice !== undefined && this.conflicts(view.choice))
     )
       return;
     if (Date.parse(view.selection.expiresAtUtc) <= Date.now()) {
@@ -381,13 +595,16 @@ export class TripsOptionPreviewComponent {
         if (!item.selection) return item;
         const unavailable =
           result.kind === 'savingUnavailable' ||
-          index === view.choice ||
+          (!view.rebuild && index === view.choice) ||
           Date.parse(item.selection.expiresAtUtc) <= Math.max(Date.now(), result.responseTime);
         return unavailable ? { ...item, selection: null } : item;
       });
       this.attempt.set({
         ...view,
         comparison: { ...view.comparison, items },
+        rebuild: view.rebuild?.candidate
+          ? { ...view.rebuild, candidate: { ...view.rebuild.candidate, selection: null } }
+          : undefined,
         selection: null,
         message:
           result.kind === 'selectionUnavailable'
@@ -403,10 +620,19 @@ export class TripsOptionPreviewComponent {
     this.attempt.set({
       ...view,
       selection: fresh(view.selection),
+      rebuild: view.rebuild?.candidate
+        ? {
+            ...view.rebuild,
+            candidate: { ...view.rebuild.candidate, selection: fresh(view.rebuild.candidate.selection) },
+          }
+        : view.rebuild,
       comparison: comparison
         ? { ...comparison, items: comparison.items.map((i) => ({ ...i, selection: fresh(i.selection) })) }
         : undefined,
-      message: view.selection && !fresh(view.selection) ? 'Срок выбора истёк. Подберите вариант снова.' : view.message,
+      message:
+        !view.rebuild && view.selection && !fresh(view.selection)
+          ? 'Срок выбора истёк. Подберите вариант снова.'
+          : view.message,
     });
   }
   changeTitle(change: () => void): void {

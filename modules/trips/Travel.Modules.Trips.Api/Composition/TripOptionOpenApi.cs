@@ -19,7 +19,8 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
         path = path?.Replace("{tripId:guid}", "{tripId}", StringComparison.OrdinalIgnoreCase);
         var save = path == "api/trips/saved-options";
         var read = path == "api/trips/{tripId}/saved-option";
-        var comparison = path == "api/trips/option-comparison";
+        var rebuild = path == "api/trips/option-comparison/rebuild";
+        var comparison = rebuild || path == "api/trips/option-comparison";
         var comparisonDiscovery = path == "api/trips/option-comparison/availability";
         if (
             !save
@@ -54,7 +55,7 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
             {
                 OneOf =
                 [
-                    ComparisonOutcome("options", item),
+                    ComparisonOutcome("options", item, rebuild),
                     ComparisonOutcome("noMatch", item),
                     ComparisonOutcome("unsupported", item),
                 ],
@@ -86,8 +87,9 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
                 save ? "Existing private plan for the same owner and selection."
                 : read ? "Historical saved option, or null for a manual plan."
                 : preview ? "One fictional option, unsupported request, or no matching combination."
-                : comparison
-                    ? "Up to two distinct historical catalogue C options from one calculation."
+                : rebuild
+                    ? "One recalculated programme for the requested flight and stay, or no match."
+                : comparison ? "Up to two distinct historical options from one calculation."
                 : "Historical preview profile and example dates.",
             Content = new Dictionary<string, OpenApiMediaType>
             {
@@ -114,7 +116,9 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
         if (preview || comparison || save)
         {
             var body = await context.GetOrCreateSchemaAsync(
-                save ? typeof(SaveSelectionRequest) : typeof(TripOptionRequest),
+                save ? typeof(SaveSelectionRequest)
+                    : rebuild ? typeof(TripRebuildRequest)
+                    : typeof(TripOptionRequest),
                 cancellationToken: ct
             );
             body.AdditionalPropertiesAllowed = false;
@@ -123,8 +127,11 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
             operation.RequestBody = new OpenApiRequestBody
             {
                 Required = true,
-                Description = save
-                    ? "Owner-bound selection, optional title and optional whole-trip meal and transfer estimates; maximum 128 KiB."
+                Description =
+                    save
+                        ? "Owner-bound selection, optional title and optional whole-trip meal and transfer estimates; maximum 128 KiB."
+                    : rebuild
+                        ? "Brief and walk constraints. Require 1–24 distinct place IDs in total and up to 3 walking dates. Maximum 4096 UTF-8 bytes."
                     : "Current unsaved structured brief; maximum 4096 UTF-8 bytes.",
                 Content = new Dictionary<string, OpenApiMediaType>
                 {
@@ -153,7 +160,11 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
             };
     }
 
-    private static OpenApiSchema ComparisonOutcome(string outcome, IOpenApiSchema item)
+    private static OpenApiSchema ComparisonOutcome(
+        string outcome,
+        IOpenApiSchema item,
+        bool rebuild = false
+    )
     {
         var success = outcome == "options";
         return new OpenApiSchema
@@ -180,7 +191,7 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
                     Type = JsonSchemaType.Array,
                     Items = item,
                     MinItems = success ? 1 : 0,
-                    MaxItems = success ? 2 : 0,
+                    MaxItems = success ? (rebuild ? 1 : 2) : 0,
                 },
             },
         };

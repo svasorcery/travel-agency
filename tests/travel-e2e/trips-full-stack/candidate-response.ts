@@ -7,6 +7,7 @@ const scopes = {
   candidate: { method: 'POST', path: tripPath('itinerary-candidate') },
   preview: { method: 'POST', path: /^\/api\/trips\/option-preview$/ },
   comparison: { method: 'POST', path: /^\/api\/trips\/option-comparison$/ },
+  rebuild: { method: 'POST', path: /^\/api\/trips\/option-comparison\/rebuild$/ },
   rules: { method: 'POST', path: /^\/api\/trips\/rule-based-brief\/candidate$/ },
   'saved-option': { method: 'GET', path: tripPath('saved-option') },
   'workspace-update': { method: 'PUT', path: tripPath('workspace-v2') },
@@ -45,6 +46,17 @@ export function observeOptionComparisonResponse<T>(page: Page, action: () => Pro
     30_000,
     undefined,
     'comparison',
+  );
+}
+
+export function observeWalkRebuildResponse<T>(page: Page, action: () => Promise<unknown>) {
+  return observeOriginal<T>(
+    page,
+    new URL('/api/trips/option-comparison/rebuild', page.url()).href,
+    action,
+    30_000,
+    undefined,
+    'rebuild',
   );
 }
 

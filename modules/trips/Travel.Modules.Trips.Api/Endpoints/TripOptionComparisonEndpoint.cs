@@ -32,6 +32,11 @@ public sealed record TripComparisonResponse(
     IReadOnlyList<NegotiatedTripOption> Items
 );
 
+public sealed record TripRebuildRequest(TripBriefInput Brief, WalkRebuild Walk)
+{
+    public override string ToString() => nameof(TripRebuildRequest);
+}
+
 public sealed class TripOptionComparisonEndpoint
 {
     [WolverineGet(TripOptionRoutes.ComparisonAvailability)]
@@ -73,6 +78,31 @@ public sealed class TripOptionComparisonEndpoint
         if (owner.IsError)
             return TripsEndpoint.Failure(owner.FirstError);
         var result = await service.CompareAsync(body.Brief, ct);
+        if (result.IsError)
+            return TripsProblems.Error(result.FirstError);
+        return await RespondAsync(
+            result.Value,
+            body.Brief,
+            owner.Value,
+            context.RequestServices,
+            ct
+        );
+    }
+
+    [WolverinePost(TripOptionRoutes.Rebuild)]
+    [Authorize]
+    [NonTransactional]
+    public static async Task<IResult> Rebuild(
+        TripRebuildRequest body,
+        HttpContext context,
+        [FromServices] TripOptionService service,
+        CancellationToken ct
+    )
+    {
+        var owner = TripsEndpoint.Owner(context);
+        if (owner.IsError)
+            return TripsEndpoint.Failure(owner.FirstError);
+        var result = await service.RebuildAsync(body.Brief, body.Walk, ct);
         if (result.IsError)
             return TripsProblems.Error(result.FirstError);
         return await RespondAsync(

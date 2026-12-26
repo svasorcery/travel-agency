@@ -289,7 +289,14 @@ test('comparison receipt requires a measured original POST, a working cold contr
     previews: 0,
   };
   const boundaries = [0, 1, 1, 0, 1, 1, 1].map((comparisons, i) => ({
-    observer: { ...observer, comparisons, saves: i === 2 ? 1 : 0, parses: i < 3 ? 7 : 0, reads: i >= 5 ? 1 : 0 },
+    observer: {
+      ...observer,
+      comparisons,
+      rebuilds: i === 1 || i === 2 ? 2 : 0,
+      saves: i === 2 ? 1 : 0,
+      parses: i < 3 ? 7 : 0,
+      reads: i >= 5 ? 1 : 0,
+    },
     ledgerWrites: 0,
     commercialRecords: 0,
     logLeaks: 0,
@@ -303,6 +310,9 @@ test('comparison receipt requires a measured original POST, a working cold contr
     profile,
     catalogue: 'C',
     weekendRetained: true,
+    explicitRebuilds: 2,
+    conflictPreserved: true,
+    rebuiltStopsMatched: true,
     travelDates: ['2026-10-31', '2026-11-01'],
     subtotals: ['24000.00', '18000.00'],
     chosenArrival: '20:00',
@@ -340,6 +350,10 @@ test('comparison receipt requires a measured original POST, a working cold contr
     { coldHostControl: 0 },
     { browserComparisons: 2 },
     { weekendRetained: false },
+    { explicitRebuilds: 1 },
+    { conflictPreserved: false },
+    { rebuiltStopsMatched: false },
+    { boundaries: boundaries.map((b) => ({ ...b, observer: { ...b.observer, rebuilds: 0 } })) },
     { travelDates: ['2026-10-28', '2026-10-30'] },
     { subtotals: ['30000.00', '24000.00'] },
     { boundaries: boundaries.map((b) => ({ ...b, observer: { ...b.observer, parses: 1 } })) },
@@ -361,7 +375,10 @@ test('comparison receipt requires a measured original POST, a working cold contr
     ...receipt,
     profile: decemberProfile,
     weekendRetained: undefined,
-    boundaries: boundaries.map((b) => ({ ...b, observer: { ...b.observer, parses: b.observer.parses ? 1 : 0 } })),
+    boundaries: boundaries.map((b) => ({
+      ...b,
+      observer: { ...b.observer, rebuilds: 0, parses: b.observer.parses ? 1 : 0 },
+    })),
     catalogue: 'D',
     mapVersion: '2',
     travelDates: ['2026-12-15', '2026-12-17'],
@@ -599,7 +616,13 @@ test('cold realm startup has a finite extension only after Host and web are read
   assert.equal(check(180_000, true, true, true, false), 'wait');
   assert.equal(check(240_000, true, true, true, true), 'ready');
   assert.equal(check(179_999, false, false, true, true), 'ready');
+  assert.equal(check(363_751, true, true, true, false, true), 'wait');
+  assert.equal(check(372_000, true, true, true, true, true), 'ready');
   for (const flags of [
+    [480_000, true, true, true, true, true],
+    [180_000, false, true, true, true, true],
+    [180_000, true, false, true, true, true],
+    [180_000, true, true, false, true, true],
     [360_000, true, true, true, true],
     [180_000, false, true, true, true],
     [180_000, true, false, true, true],

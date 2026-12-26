@@ -903,8 +903,16 @@ export async function loopbackReadiness(state, fetchImpl = fetch) {
 
 // Only a new Keycloak container rebuilds its configuration and imports the realm.
 // It can finish later if Host and the static UI were ready in the ordinary window.
-export function startupDecision(elapsed, coldIdentity, appReadyInTime, appReady, identityReady) {
-  if (elapsed >= 180_000 && !(coldIdentity && elapsed < 360_000 && appReadyInTime && appReady)) return 'expired';
+export function startupDecision(
+  elapsed,
+  coldIdentity,
+  appReadyInTime,
+  appReady,
+  identityReady,
+  windowsComparison = false,
+) {
+  const identityLimit = windowsComparison ? 480_000 : 360_000;
+  if (elapsed >= 180_000 && !(coldIdentity && elapsed < identityLimit && appReadyInTime && appReady)) return 'expired';
   return appReady && identityReady ? 'ready' : 'wait';
 }
 
@@ -931,7 +939,14 @@ async function waitReady(state, coldIdentity = false) {
     const appReady = latest.ready && loopback.web.status >= 200 && loopback.web.status < 300;
     if (elapsed < 180_000) appReadyInTime = appReady;
     const identityReady = loopback?.discovery.status >= 200 && loopback.discovery.status < 300;
-    const decision = startupDecision(elapsed, coldIdentity, appReadyInTime, appReady, identityReady);
+    const decision = startupDecision(
+      elapsed,
+      coldIdentity,
+      appReadyInTime,
+      appReady,
+      identityReady,
+      state.windowsComparison,
+    );
     if (decision === 'ready') {
       if (state.windowsComparison)
         process.stdout.write(`Windows comparison Host, UI and Keycloak ready in ${Math.round(elapsed)} ms.\n`);
@@ -1883,6 +1898,9 @@ export async function requireCompletedBrowserProfile(state, { manualStaysRollbac
       (profile === 'compare-spb-options' &&
         (receipt.catalogue !== 'C' ||
           receipt.weekendRetained !== true ||
+          receipt.explicitRebuilds !== 2 ||
+          receipt.conflictPreserved !== true ||
+          receipt.rebuiltStopsMatched !== true ||
           json(receipt.travelDates) !== json(['2026-10-31', '2026-11-01']) ||
           json(receipt.subtotals) !== json(['24000.00', '18000.00']) ||
           receipt.chosenArrival !== '20:00')) ||
@@ -1904,6 +1922,7 @@ export async function requireCompletedBrowserProfile(state, { manualStaysRollbac
       const observed = phase.observer;
       if (
         observed.comparisons !== expectedComparisons[i] ||
+        observed.rebuilds !== (profile === 'compare-spb-options' && (i === 1 || i === 2) ? 2 : 0) ||
         observed.previews !== 0 ||
         observed.saves !== (i === 2 ? 1 : 0) ||
         observed.parses !== (i <= 2 ? expectedParses : 0) ||

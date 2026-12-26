@@ -184,6 +184,20 @@ public sealed class TripsHostTests
             .EnumerateObject()
             .Select(p => p.Name)
             .ShouldBe(["brief"]);
+        var rebuild = paths.GetProperty("/api/trips/option-comparison/rebuild").GetProperty("post");
+        Resolve(rebuild.GetProperty("requestBody"))
+            .GetProperty("properties")
+            .EnumerateObject()
+            .Select(p => p.Name)
+            .Order()
+            .ShouldBe(["brief", "walk"]);
+        Resolve(rebuild.GetProperty("responses").GetProperty("200"))
+            .GetProperty("oneOf")[0]
+            .GetProperty("properties")
+            .GetProperty("items")
+            .GetProperty("maxItems")
+            .GetInt32()
+            .ShouldBe(1);
         var variants = Resolve(comparison.GetProperty("responses").GetProperty("200"))
             .GetProperty("oneOf")
             .EnumerateArray()

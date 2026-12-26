@@ -355,6 +355,7 @@ type Boundary = {
     parses: number;
     previews: number;
     comparisons: number;
+    rebuilds: number;
     saves: number;
     reads: number;
   };

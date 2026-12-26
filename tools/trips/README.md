@@ -171,7 +171,9 @@ allows up to 420 seconds for the initial PostgreSQL TCP check, including a
 300-second health check start period. A slow read-only Docker probe can take
 up to 60 seconds and can retry within the existing readiness window. The
 Host and web UI must still be ready within 180 seconds. Only a cold Keycloak
-can take up to 360 seconds. No application request is retried by this setup.
+can take up to 480 seconds for this Windows profile, provided the Host and UI
+remain ready. Other profiles retain the 360-second cold login limit. A restart
+still has 180 seconds. No application request is retried by this setup.
 
 The Windows Host copies the published Petersburg v1 map into a 2 MiB tmpfs
 on each start, compares it with the original and removes write permissions.
@@ -216,6 +218,36 @@ The browser checks scheduled stops by weekday, not identical routes. It uses
 only the current cards. Requests and walk conditions are temporary. Starting
 a new comparison clears them. Meals and transfers remain separate estimates.
 
+To keep specific places, choose the morning card and enter «Хочу дешевле, но
+обязательно оставь Арку Главного штаба и Певческий мост». **Проверить** opens
+the place choices locally. You can also use **Закрепить или исключить места**
+and select a flight and hotel pair directly. The list comes from both cards.
+Each place can be pinned, excluded or left to the planner. Click an active
+choice again to clear it.
+
+With the evening flight, pin Зелёный мост as a third place. Press **Пересобрать
+прогулки**. Three places cannot fit the only available day at relaxed pace.
+Switch Зелёный мост to **Исключить** and try again. Both required places now
+fit on Sunday. The view shows both itineraries and the 6,000 RUB saving.
+**Принять новую программу** chooses this schedule. **Вернуться к исходному
+варианту** restores the earlier choice. Only **Сохранить поездку** writes a plan.
+A previously required Saturday walk remains a conflict until explicitly released.
+
+**Изменить условия** includes places from new proposals. For example, exclude
+Зелёный мост on the morning flight. The new walk includes Аничков мост and
+Малая Садовая. Pin the former and exclude the latter in the next edit. On
+a narrow screen, check that each proposal starts with the focused comparison
+heading and that a missed Saturday is visible.
+
+After acceptance, try another edit. If it conflicts, **Вернуться к принятой
+программе** restores the last accepted proposal and the chosen card’s
+estimates. From there **Вернуться к исходному варианту** restores the original
+comparison. No hidden calculation or save is sent. A missing or expired
+save selection does not prevent explicit recalculation. A result without
+a current selection is readable only. Expiring an older card leaves a fresh
+proposal usable. Trips rejects a proposed walk before arrival or outside
+the stay and transfer limits.
+
 The original 28–30 October offers remain available for weekday requests.
 Those dates conflict with a weekend request. **Указать другие даты** keeps
 the weekend condition and lets you choose the weekend example.
@@ -227,7 +259,7 @@ Enter money manually. A cap cannot guarantee the final price. Resetting the
 review clears conditions and keeps fields already transferred to the form.
 
 Chromium signs in to the local Keycloak, rejects an unsupported request, resets
-and reviews the fictional brief in six turns (seven parses in total). It rejects the weekday conflict, chooses the weekend without withdrawing the condition, compares the morning and evening arrivals, and saves the evening card with the keyboard. The test checks both cards against the response captured from the single comparison POST and verifies the selected ticket at the save request. PostgreSQL must contain one plan, one encrypted snapshot and one receipt.
+and reviews the fictional brief in six turns (seven parses in total). It rejects the weekday conflict, chooses the weekend without withdrawing the condition, compares the morning and evening arrivals, then requests two explicit recalculations. The first conflicts with the daily limit. The second keeps the two required places and excludes the bridge. Chromium checks the original comparison response, the two distinct rebuild responses and the new selection used for saving. PostgreSQL must contain one plan, one encrypted snapshot and one receipt.
 
 The launcher stops the services and starts them on the same volume and keys with parsing, preview, comparison and saving disabled. A fresh browser session sends one deliberately rejected comparison POST to verify both counters, then opens the saved plan from the personal list. The launcher checks the zero additional writes and comparisons during the read, the historical facts and the second owner's 404. The sanitized receipts in `TestResults/trips-local-stack/evidence` contain counts and stage outcomes. This profile uses loopback ports 4206 and 8186 and cleans up its own stack.
 

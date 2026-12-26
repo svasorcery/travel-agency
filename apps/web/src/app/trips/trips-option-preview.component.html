@@ -18,7 +18,7 @@
     <button
       type="button"
       id="trip-option-preview"
-      [disabled]="!allowed() || view()?.busy || editor.optionSave.phase() !== null"
+      [disabled]="!allowed() || view()?.busy || !!view()?.rebuild || editor.optionSave.phase() !== null"
       aria-describedby="trip-option-example"
       (click)="select()"
     >
@@ -28,7 +28,7 @@
       <button
         type="button"
         id="trip-option-compare"
-        [disabled]="!allowed() || view()?.busy || editor.optionSave.phase() !== null"
+        [disabled]="!allowed() || view()?.busy || !!view()?.rebuild || editor.optionSave.phase() !== null"
         aria-describedby="trip-option-example"
         (click)="select(true)"
       >
@@ -39,17 +39,22 @@
     @if (view(); as current) {
       @if (current.comparison; as comparison) {
         @if (comparison.items.length) {
-          @if (savingDifference(); as difference) {
+          @if (!current.rebuild && savingDifference(); as difference) {
             <p class="difference">
               {{ names()[difference.cheaper] }} · перелёт и проживание дешевле на {{ difference.amount }}.
             </p>
           }
           <fieldset class="choices" [disabled]="editor.optionSave.phase() !== null">
-            <legend>Выберите поездку</legend>
+            <legend>{{ current.rebuild ? 'Пересборка поездки' : 'Выберите поездку' }}</legend>
+            @if (current.rebuild; as plan) {
+              <app-trip-walk-rebuild [session]="plan" [options]="comparedOptions()" [draft]="current.draft"
+                [requiredDays]="current.refinement?.days ?? []" [invalidEstimates]="expenseEstimatesForSave() === null" (edit)="editWalk($event)" (rebuild)="rebuildWalk()"
+                (cancel)="cancelWalk()" (accept)="acceptWalk()" />
+            } @else {
             <section class="refine" aria-labelledby="trip-refinement-label">
               <label id="trip-refinement-label" for="trip-refinement">Что изменить в поездке?</label>
               <p id="trip-refinement-help">
-                Проверим, можно ли заплатить меньше и сохранить день прогулки. Сам маршрут может измениться.
+                Можно сохранить день прогулки или назвать места. Например, «Хочу дешевле, но оставь Арку Главного штаба и Певческий мост».
                 Уточнения действуют только в этом сравнении.
               </p>
               <div class="request">
@@ -142,6 +147,7 @@
                   </div>
                 }
               }
+              <button type="button" id="trip-walk-open" [disabled]="current.pendingRefinement" (click)="startWalk()">Закрепить или исключить места</button>
             </section>
             @if (comparison.items.length > 1) {
               <div class="mobile-comparison-summaries">
@@ -155,12 +161,14 @@
                 }
               </div>
             }
+            }
             <app-trip-option-comparison-expenses
               [options]="comparedOptions()"
               [names]="names()"
               [estimates]="current.estimates ?? []"
               (estimateChange)="updateEstimate($event.index, $event.kind, $event.value)"
             />
+            @if (!current.rebuild) {
             <div class="cards">
               @for (item of comparison.items; track $index; let i = $index) {
                 <section class="choice" [class.chosen]="current.choice === i">
@@ -188,12 +196,13 @@
                 </section>
               }
             </div>
+            }
           </fieldset>
-          @if (!editor.optionSave.phase()) {
+          @if (!editor.optionSave.phase() && (!current.rebuild || current.rebuild.phase === 'accepted')) {
             @if (current.selection && expenseEstimatesForSave() === null) {
               <p role="status">Проверьте оценки питания и трансфера в выбранном варианте.</p>
             }
-            <button type="button" id="trip-option-save" [disabled]="current.pendingRefinement || !current.selection || expenseEstimatesForSave() === null || (current.choice !== undefined && conflicts(current.choice))" (click)="save()">
+            <button type="button" id="trip-option-save" [disabled]="current.pendingRefinement || !current.selection || expenseEstimatesForSave() === null || (!current.rebuild && current.choice !== undefined && conflicts(current.choice))" (click)="save()">
               Сохранить поездку
             </button>
           }
