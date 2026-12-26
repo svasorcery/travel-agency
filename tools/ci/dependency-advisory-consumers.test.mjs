@@ -12,8 +12,8 @@ const require = createRequire(import.meta.url);
 const exec = promisify(execFile);
 const spartan = createRequire(require.resolve('@spartan-ng/cli/package.json'));
 
-// The consumers resolve different css-select majors. Check the actual CJS
-// resolution and selector behaviour with the ESM-only css-what update.
+// css-select 7 provides isTag for domutils 4. Exercise both htmlparser2
+// generations that supply nodes to the shared selector implementation.
 test('HTML and CSS tooling still matches grouped and nested selectors', async () => {
   const selector = 'section > a[data-trip]:not(.hidden)';
   const markup = '<section><a data-trip>visible</a><a class="hidden" data-trip>hidden</a></section>';
@@ -24,13 +24,15 @@ test('HTML and CSS tooling still matches grouped and nested selectors', async ()
   );
 
   const Selector = require('renderkid/lib/renderKid/styles/rule/Selector');
-  const { parseDocument } = require('htmlparser2');
-  const elements = parseDocument(markup).children[0].children;
+  const renderKid = createRequire(require.resolve('renderkid'));
   const rule = new Selector(selector);
-  assert.deepEqual(
-    elements.map((element) => rule.matches(element)),
-    [true, false],
-  );
+  for (const { parseDocument } of [require('htmlparser2'), renderKid('htmlparser2')]) {
+    const elements = parseDocument(markup).children[0].children;
+    assert.deepEqual(
+      elements.map((element) => rule.matches(element)),
+      [true, false],
+    );
+  }
 
   const Beasties = require('beasties');
   const rendered = await new Beasties({ logLevel: 'silent' }).process(
