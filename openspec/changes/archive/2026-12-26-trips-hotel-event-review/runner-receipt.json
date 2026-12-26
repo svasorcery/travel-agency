@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "id": "fbc11bf0805c0407e6f2190e66c0edf7",
+  "startedAtUtc": "2026-12-26T20:14:15.134Z",
+  "applicationAsOfUtc": null,
+  "e2eProfile": "compare-spb-december-2026",
+  "networkPrefixLength": 24,
+  "stages": {
+    "discovery": "passed",
+    "start": "passed",
+    "browser": "passed",
+    "cleanup": "passed"
+  },
+  "source": {
+    "head": "65062c6a160d0f1315dae5de2efc97a188684061",
+    "dirty": true,
+    "worktreeDeltaSha256": "999136c462ae77e59e5f8fa6d69b686c2610a16d645dcda930f86fa0dc7cdb95",
+    "fingerprintMethod": "raw-git-diff-and-sorted-untracked-bytes-v2"
+  },
+  "images": {
+    "aspnet": {
+      "reference": "mcr.microsoft.com/dotnet/aspnet@sha256:0fa044f682cb7d93a5a90401a00c626c66f7b00b86922be9441f869eae039f80",
+      "id": "sha256:0fa044f682cb7d93a5a90401a00c626c66f7b00b86922be9441f869eae039f80"
+    },
+    "postgres": {
+      "reference": "pgvector/pgvector@sha256:7ae6051efd0e60444282c27c7e141af07f322ce033300e727a49c3dd11075e38",
+      "id": "sha256:7ae6051efd0e60444282c27c7e141af07f322ce033300e727a49c3dd11075e38"
+    },
+    "keycloak": {
+      "reference": "quay.io/keycloak/keycloak@sha256:0aae0de7fca85525f727d3354df17896092de8bb26ae4c12d89c77e5df8cbce4",
+      "id": "sha256:0aae0de7fca85525f727d3354df17896092de8bb26ae4c12d89c77e5df8cbce4"
+    },
+    "redis": {
+      "reference": "redis@sha256:ac3952901c5dbd489bfd5ec41a69337894f768a6ecbbfdb9358eebe282d08a89",
+      "id": "sha256:ac3952901c5dbd489bfd5ec41a69337894f768a6ecbbfdb9358eebe282d08a89"
+    },
+    "nats": {
+      "reference": "nats@sha256:8d4a33b617f0bb535fd6abd2ed251bb1afabb0cb656c97be0adfb378e6e7591a",
+      "id": "sha256:8d4a33b617f0bb535fd6abd2ed251bb1afabb0cb656c97be0adfb378e6e7591a"
+    },
+    "caddy": {
+      "reference": "caddy@sha256:d8542f48d34a9cf4e4c11a478865229840e87e4c96ea3f439101f31a5d35f75f",
+      "id": "sha256:d8542f48d34a9cf4e4c11a478865229840e87e4c96ea3f439101f31a5d35f75f"
+    }
+  },
+  "finishedAtUtc": "2026-12-26T20:26:24.766Z",
+  "containersBeforeCleanup": [
+    {
+      "service": "host",
+      "containerId": "092765f556723d2b6ab8b552fac40966bb4edbcdcb202cbd632fb76fd82a4cc1",
+      "running": true,
+      "pid": 70084,
+      "exitCode": 0,
+      "oomKilled": false,
+      "startedAt": "2026-12-26T20:25:09.30542554Z",
+      "finishedAt": "0001-01-01T00:00:00Z"
+    },
+    {
+      "service": "ingress",
+      "containerId": "13787efd2424b600a069d30f51f3e33aa9e9f043382c3710583283b8b9af305c",
+      "running": true,
+      "pid": 70249,
+      "exitCode": 0,
+      "oomKilled": false,
+      "startedAt": "2026-12-26T20:25:10.297382136Z",
+      "finishedAt": "2026-12-26T20:24:29.893072506Z"
+    },
+    {
+      "service": "redis",
+      "containerId": "9011a56fa0efbee9bc5253baad97ed9329c2784d93d4a1487ccda68d0bf9add1",
+      "running": true,
+      "pid": 68975,
+      "exitCode": 0,
+      "oomKilled": false,
+      "startedAt": "2026-12-26T20:25:05.871259954Z",
+      "finishedAt": "2026-12-26T20:24:33.517904809Z"
+    },
+    {
+      "service": "nats",
+      "containerId": "0a5a6604ad1e8fb3bf962097a11bba1aec874591838c82e7d40df641f8047eaf",
+      "running": true,
+      "pid": 68014,
+      "exitCode": 0,
+      "oomKilled": false,
+      "startedAt": "2026-12-26T20:25:02.087177869Z",
+      "finishedAt": "2026-12-26T20:24:33.470929809Z"
+    },
+    {
+      "service": "keycloak",
+      "containerId": "0bb6ea187dd026c018a95ab7818192945de50d7fd48bcc7308229f834343996e",
+      "running": true,
+      "pid": 69547,
+      "exitCode": 0,
+      "oomKilled": false,
+      "startedAt": "2026-12-26T20:25:08.021014345Z",
+      "finishedAt": "2026-12-26T20:24:34.518157909Z"
+    },
+    {
+      "service": "postgres",
+      "containerId": "73c87b7f7706678e94c3922458d0def86a601e227e7cf1940c55510495a1d293",
+      "running": true,
+      "pid": 68535,
+      "exitCode": 0,
+      "oomKilled": false,
+      "startedAt": "2026-12-26T20:25:03.771147263Z",
+      "finishedAt": "2026-12-26T20:24:38.998838317Z"
+    }
+  ]
+}

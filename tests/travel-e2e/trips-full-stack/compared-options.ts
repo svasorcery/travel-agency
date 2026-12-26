@@ -102,6 +102,24 @@ async function rendered(card: Locator, preview: TripOptionPreview, catalogue: 'C
 const rebuildPath = comparison + '/rebuild';
 const placesRequest = 'Хочу дешевле, но обязательно оставь Арку Главного штаба и Певческий мост';
 
+async function checkDecemberReturn(page: Page) {
+  await page.locator('#trip-event-open').click();
+  await expect(page.locator('#trip-event-date')).toHaveValue('2026-12-17');
+  await page.locator('#trip-event-end').fill('12:00');
+  await page.locator('#trip-event-start').fill('11:00');
+  await page.locator('#trip-walk-submit').click();
+  const evening = page.locator('[data-event-option="1"]');
+  await expect(evening).toContainText('Аничков мост');
+  await expect(evening).toContainText('10:16–10:36');
+  await expect(evening).toContainText('Возвращение к 10:52');
+  await expect(evening).not.toContainText('Возвращение к 11:20');
+  await expect(page.locator('#trip-option-save')).toHaveCount(0);
+  await page.locator('[data-event-view="1"]').click();
+  await expect(page.locator('#walk-comparison')).toBeFocused();
+  await expect(page.locator('#walk-comparison')).toBeInViewport();
+  await page.locator('#trip-walk-cancel').click();
+}
+
 async function verifyWalkRebuild(page: Page, brief: unknown, early: Item, late: Item) {
   const request = page.locator('#trip-refinement');
   await request.fill(placesRequest);
@@ -413,19 +431,18 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   }
   expect(activePosts).toEqual([...parsePosts, 'POST ' + comparison]);
   expect(requests.leaks).toBe(0);
-  if (!december) await earlyControl.check();
+  if (december) {
+    await checkDecemberReturn(page);
+    await expect(lateControl).toBeChecked();
+  } else await earlyControl.check();
   const chosen = december ? late : await verifyWalkRebuild(page, brief, early, late);
   if (!december) privateValues.push(chosen.selection.selectionToken);
-  const expectedPosts = [
-    ...parsePosts,
-    'POST ' + comparison,
-    ...(december ? [] : ['POST ' + rebuildPath, 'POST ' + rebuildPath]),
-  ];
+  const expectedPosts = [...parsePosts, 'POST ' + comparison, 'POST ' + rebuildPath, 'POST ' + rebuildPath];
   expect(activePosts).toEqual(expectedPosts);
   const compared = await boundary();
   expect(compared.observer).toMatchObject({
     comparisons: before.observer.comparisons + 1,
-    rebuilds: december ? 0 : 2,
+    rebuilds: 2,
     parses,
     previews: 0,
     saves: 0,
@@ -571,7 +588,6 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
       travelDates: [brief.startDate, brief.endDate],
       subtotals: captured.body.items.map((item) => item.preview.option?.price.knownSubtotal),
       chosenArrival: chosen.preview.option?.flight.outbound.arrivesAt.slice(11, 16),
-      explicitRebuilds: activePosts.filter((p) => p === 'POST ' + rebuildPath).length,
       conflictPreserved: true,
       rebuiltStopsMatched: true,
     }),
@@ -582,7 +598,9 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
       subtotals: ['32532.00', '33732.00'],
       chosenArrival: '21:35',
       expensesRestoredAndEdited: true,
+      decemberReturnMatched: true,
     }),
+    explicitRebuilds: activePosts.filter((p) => p === 'POST ' + rebuildPath).length,
     stackId: state.id,
     status: 'passed',
     cardsMatched: captured.body.items.length,

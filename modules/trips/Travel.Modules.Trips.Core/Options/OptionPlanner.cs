@@ -103,7 +103,7 @@ public static class OptionPlanner
         {
             cancellationToken.ThrowIfCancellationRequested();
             var stay = OptionSchedule.Stay(flight, hotel, brief);
-            if (stay is null)
+            if (stay is null || (rebuild?.HotelEvent is { } appointment && !appointment.Fits(stay)))
                 continue;
             fitsTime = true;
             var price = OptionPricing.Calculate(brief, flight, hotel);
@@ -143,7 +143,8 @@ public static class OptionPlanner
                 OptionSchedule.ArrivalTransfer,
                 OptionSchedule.DepartureTransfer,
                 hotelWalks.ToFirst,
-                hotelWalks.FromLast
+                hotelWalks.FromLast,
+                rebuild?.HotelEvent
             );
             candidates.Add(
                 new(

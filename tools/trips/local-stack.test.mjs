@@ -377,7 +377,7 @@ test('comparison receipt requires a measured original POST, a working cold contr
     weekendRetained: undefined,
     boundaries: boundaries.map((b) => ({
       ...b,
-      observer: { ...b.observer, rebuilds: 0, parses: b.observer.parses ? 1 : 0 },
+      observer: { ...b.observer, parses: b.observer.parses ? 1 : 0 },
     })),
     catalogue: 'D',
     mapVersion: '2',
@@ -388,6 +388,11 @@ test('comparison receipt requires a measured original POST, a working cold contr
   await writeFile(decemberFile, JSON.stringify(decemberReceipt));
   await assert.rejects(() => implementation.requireCompletedBrowserProfile(december), /completion receipt/);
   await writeFile(decemberFile, JSON.stringify({ ...decemberReceipt, expensesRestoredAndEdited: true }));
+  await assert.rejects(() => implementation.requireCompletedBrowserProfile(december), /completion receipt/);
+  const completed = { ...decemberReceipt, expensesRestoredAndEdited: true, decemberReturnMatched: true };
+  await writeFile(decemberFile, JSON.stringify({ ...completed, explicitRebuilds: 0 }));
+  await assert.rejects(() => implementation.requireCompletedBrowserProfile(december), /completion receipt/);
+  await writeFile(decemberFile, JSON.stringify(completed));
   await implementation.requireCompletedBrowserProfile(december);
 });
 

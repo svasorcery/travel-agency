@@ -11,6 +11,7 @@ import {
   decodeTripOptionAvailability,
   type TripComparison,
   type TripComparisonAvailability,
+  type TripHotelEvent,
   type TripOptionAvailability,
 } from './trips-option.decoder';
 
@@ -31,6 +32,7 @@ export interface TripWalkRebuild {
   pinned: string[];
   excluded: string[];
   walkDates: string[];
+  hotelEvent?: TripHotelEvent;
 }
 
 // decodeTripComparison already checks dates, stop order and each visit within its
@@ -56,15 +58,23 @@ function fitsWalkSchedule(
   let toFirst = 0,
     fromLast = 0;
   for (const day of option.days) {
-    if (!day.stops.length) continue;
+    if (!day.stops.length && (day.date !== option.hotelEvent?.date || !day.windowStart)) continue;
     if (!day.windowStart || !day.windowEnd) return false;
-    const start = Math.max(600, day.date === hotel.checkInAt.slice(0, 10) ? checkIn : 0);
-    const end = Math.min(1080, day.date === hotel.checkOutAt.slice(0, 10) ? checkOut : 1440);
+    let start = Math.max(600, day.date === hotel.checkInAt.slice(0, 10) ? checkIn : 0);
+    let end = Math.min(1080, day.date === hotel.checkOutAt.slice(0, 10) ? checkOut : 1440);
+    const event = option.hotelEvent;
+    if (event?.date === day.date) {
+      if (day.windowEnd <= event.start) end = Math.min(end, minute(event.start));
+      else if (day.windowStart >= event.end) start = Math.max(start, minute(event.end));
+      else return false;
+    }
     const approach = minute(day.windowStart) - start;
     const back = end - minute(day.windowEnd);
     if (approach < minimum || back < minimum) return false;
-    toFirst = Math.max(toFirst, approach);
-    fromLast = Math.max(fromLast, back);
+    if (day.stops.length) {
+      toFirst = Math.max(toFirst, approach);
+      fromLast = Math.max(fromLast, back);
+    }
   }
   return december
     ? toFirst === option.hotelToWalkMinutes && fromLast === option.walkToHotelMinutes
@@ -99,7 +109,7 @@ export class TripsOptionApiService {
       timeout(5500),
       map((r): TripComparison => {
         if (r.status !== 200 || r.body === null) throw new TripsContractError();
-        const result = decodeTripComparison(r.body, brief, discovery);
+        const result = decodeTripComparison(r.body, brief, discovery, walk.hotelEvent);
         if (result.outcome !== 'options') return result;
         const option = result.items[0]?.preview.option;
         if (

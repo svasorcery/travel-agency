@@ -92,6 +92,11 @@
               {{ option.flight.inbound.departsAt.slice(11, 16) }}.
             </p>
           }
+          @if (option.hotelEvent; as event) {
+            @if (event.date === day.date) {
+              <p data-hotel-event><strong>{{event.start}}–{{event.end}}</strong> · {{event.kind === 'call' ? 'Созвон' : event.kind === 'meeting' ? 'Встреча' : 'Личное время'}} в гостинице</p>
+            }
+          }
           <p data-option-window>
             @if (day.windowStart && day.windowEnd) {
               Окно для посещений {{ day.windowStart }}–{{ day.windowEnd }}.

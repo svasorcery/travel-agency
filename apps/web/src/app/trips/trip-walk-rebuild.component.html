@@ -3,14 +3,47 @@
   <header>
     <div>
       <span class="eyebrow">Петербург · прогулки</span>
-      <h3 #heading id="walk-heading" tabindex="-1">{{ result() ? (plan.phase === 'accepted' ? 'Новая программа выбрана' : 'Что изменится') : 'Какие места оставить?' }}</h3>
+      <h3 #heading id="walk-heading" tabindex="-1">{{ plan.phase === 'accepted' ? 'Новая программа выбрана' : plan.outcomes ? 'Какой рейс подойдёт?' : result() ? 'Что изменится' : plan.hotelEvent ? 'Когда нужно быть в гостинице?' : 'Какие места оставить?' }}</h3>
     </div>
     <button type="button" class="back" id="trip-walk-cancel" (click)="returnRequested.emit()">{{ plan.previous ? 'Вернуться к принятой программе' : 'Вернуться к исходному варианту' }}</button>
   </header>
-  @if (!result()) {
+  @if (plan.hotelEvent && (plan.outcomes || result())) {
+    <p class="event-summary" data-event-summary>
+      <strong>{{eventNames[plan.hotelEvent.kind]}} в гостинице · {{plan.hotelEvent.start}}–{{plan.hotelEvent.end}}</strong>
+      <span>{{dayLabel(plan.hotelEvent.date)}} · время Петербурга</span>
+    </p>
+  }
+  @if (!result() && !plan.outcomes) {
     <p class="hint">Закреплённые места войдут в поездку один раз. День и порядок могут измениться. Исключённые места не попадут ни в один день.</p>
     <fieldset [disabled]="plan.phase === 'loading'">
-      <legend>Перелёт и проживание</legend>
+      <legend>{{plan.hotelEvent ? 'Обязательное событие' : 'Перелёт и проживание'}}</legend>
+      @if (plan.hotelEvent; as event) {
+        <div class="event-fields">
+          <label>Событие
+            <select #kind id="trip-event-kind" [value]="event.kind" (change)="setEventKind(kind.value)">
+              <option value="call">Созвон</option>
+              <option value="meeting">Встреча</option>
+              <option value="personal">Личное время</option>
+            </select>
+          </label>
+          <label>День
+            <select #date id="trip-event-date" (change)="setEvent({date:date.value})">
+              @for(day of target().days; track day.date) {
+                <option [value]="day.date" [selected]="day.date===event.date">{{dayLabel(day.date)}}</option>
+              }
+            </select>
+          </label>
+          <label>Начало<input #fromTime id="trip-event-start" type="time" form="" [value]="event.start" (input)="setEvent({start:fromTime.value})" (keydown.enter)="$event.preventDefault()"/></label>
+          <label>Окончание<input #untilTime id="trip-event-end" type="time" form="" [value]="event.end" (input)="setEvent({end:untilTime.value})" (keydown.enter)="$event.preventDefault()"/></label>
+        </div>
+        <div class="event-line"><span>Время Петербурга · с учётом дороги от гостиницы и обратно</span>
+          <button type="button" class="back" id="trip-event-remove" (click)="setEvent(null)">Убрать событие</button>
+        </div>
+        @if (issue()) {<p class="warning" role="alert">{{issue()}}</p>}
+        <strong>Какой вариант показать первым?</strong>
+      } @else {
+        <button type="button" class="back" id="trip-event-add" (click)="setEvent({})">Добавить событие в гостинице</button>
+      }
       <div class="targets">
         @for (option of options(); track $index; let i = $index) {
           <button type="button" class="target" [attr.data-walk-target]="i" [attr.aria-pressed]="plan.target === i" (click)="change(i)">
@@ -32,12 +65,33 @@
         }
       </div>
       <div class="actions">
-        <button type="button" class="primary" id="trip-walk-submit" [disabled]="!plan.pinned.length && !plan.excluded.length" (click)="rebuild.emit()">{{plan.phase==='loading'?'Проверяем маршрут…':'Пересобрать прогулки'}}</button>
+        <button type="button" class="primary" id="trip-walk-submit" [disabled]="!!issue() || (!plan.hotelEvent && !plan.pinned.length && !plan.excluded.length && !restorePair())" (click)="rebuild.emit()">{{plan.phase==='loading'?'Проверяем маршрут…':plan.hotelEvent ? (options().length === 2 ? 'Проверить оба варианта' : 'Проверить вариант') : restorePair() ? 'Показать вариант без события' : 'Пересобрать прогулки'}}</button>
         <span>Закреплено {{plan.pinned.length}} · Исключено {{plan.excluded.length}}</span>
       </div>
     </fieldset>
   } @else {
-    <div class="compare" data-walk-compare>
+    @if (eventResults(); as rows) {
+      <div class="event-results">
+        @for(row of rows; track $index; let i=$index){
+          <section class="event-option" [class.problem]="row.reason" [class.viewed]="result() && plan.target===i" [attr.data-event-option]="i">
+            <small>{{row.reason ? 'Не подходит' : 'Подходит'}}</small>
+            <strong>{{row.name}} · {{row.price}}</strong>
+            @if(row.reason) {
+              <p>{{row.reason}}</p>
+            } @else {
+              @for(stop of row.itinerary;track stop.day){
+                <p><b>{{stop.day}} · {{stop.start}}–{{stop.end}}</b><br/>{{stop.places}}@if(stop.back){<br/><span class="return-time">{{stop.back}}</span>}</p>
+              }
+              <button type="button" [attr.data-event-view]="i" [attr.aria-pressed]="plan.target===i" (click)="showProgramme(i)">{{plan.target===i?'Показан ниже':'Показать программу'}}</button>
+            }
+          </section>
+        }
+      </div>
+      <p class="hint">Перелёт и проживание за всю группу, без питания и трансфера. Прогулки рассчитаны с дорогой до гостиницы.</p>
+    }
+    @if (result()) {
+    <div #comparison id="walk-comparison" class="compare" role="region" aria-label="Сравнение программ" tabindex="-1" data-walk-compare>
+      @if (plan.previous?.hotelEvent && !plan.hotelEvent) {<p class="hint">В новой программе нет события в гостинице.</p>}
       <div class="head">
         <div><small>{{ plan.previous ? 'Принятый' : 'Исходный' }}</small><strong>{{price(original())}}</strong>{{names()[base()]}}</div>
         <div><small>Новый</small><strong>{{price(target())}}</strong>{{names()[plan.target]}}</div>
@@ -45,7 +99,7 @@
       @for(row of summary();track row.date){
         <h4>{{row.label}}</h4>
         <div class="pair">
-          <div>{{row.before}}</div>
+          <div>@if((plan.hotelEvent || plan.previous?.hotelEvent) && row.beforeStart){<span>{{row.beforeStart}}–{{row.beforeEnd}}</span>}{{row.before}}</div>
           <div [class.lost]="row.lost">
             @if(row.start){ <span>{{row.start}}–{{row.end}}</span> }
             {{row.after}}
@@ -57,9 +111,10 @@
       <p class="delta">Перелёт и проживание {{ cost.cheaper === 1 ? 'дешевле' : 'дороже' }} на {{cost.amount}}.</p>
     }
     <p class="hint">Питание и трансфер в цену не входят. Часы доступа уточните перед поездкой.</p>
+    }
     <ul class="checks">
       @for(place of places();track place.id){
-        @if(plan.pinned.includes(place.id)){<li>В маршруте · {{place.name}}</li>}
+        @if(plan.pinned.includes(place.id)){<li>{{result() ? 'В маршруте' : 'Закреплено'}} · {{place.name}}</li>}
         @if(plan.excluded.includes(place.id)){<li>Исключено · {{place.name}}</li>}
       }
     </ul>
@@ -69,10 +124,11 @@
       }
       <button type="button" id="trip-walk-edit" (click)="change(plan.target)">Изменить условия</button>
     </div>
-    @if(!plan.candidate?.selection){<p role="status">Новый вариант недоступен для сохранения. Можно изменить условия или вернуться к предыдущему варианту.</p>}
+    @if(plan.candidate && !plan.candidate.selection){<p role="status">Новый вариант недоступен для сохранения. Можно изменить условия или вернуться к предыдущему варианту.</p>}
     @else if(plan.phase==='accepted'){
       <p role="status">{{invalidEstimates()?'Проверьте оценки питания и трансфера в выбранном варианте.':'Новая программа выбрана. Сохраните поездку отдельной кнопкой ниже.'}}</p>
     }
+    @if (plan.hotelEvent && plan.candidate?.selection) {<p class="hint">При сохранении событие появится в личном календаре.</p>}
     @if (plan.candidate; as card) {
       <details>
         <summary>Расписание, переходы и расходы</summary>
@@ -81,6 +137,6 @@
     }
   }
   <div role="status" aria-live="polite">
-    @if(plan.message){<p #warning tabindex="-1" class="warning" id="trip-walk-message">{{plan.message}} Исходная поездка не изменена.</p>}
+    @if(plan.message){<p #warning tabindex="-1" class="warning" id="trip-walk-message">{{plan.message}} {{plan.previous ? 'Принятая программа не изменилась.' : 'Исходная поездка не изменена.'}}</p>}
   </div>
 </section>

@@ -111,6 +111,26 @@ const rankedReasons = [
   'equalByStableIds',
 ] as const;
 
+export interface TripHotelEvent {
+  date: string;
+  start: string;
+  end: string;
+  kind: 'call' | 'meeting' | 'personal';
+}
+
+function hotelEvent(value: unknown): TripHotelEvent {
+  const fields = tripRecord(value, ['date', 'start', 'end', 'kind']);
+  const start = time(fields['start']),
+    end = time(fields['end']);
+  if (end <= start) return fail();
+  return {
+    date: tripDate(fields['date']),
+    start,
+    end,
+    kind: oneOf(fields['kind'], ['call', 'meeting', 'personal'] as const),
+  };
+}
+
 type OptionFormat = 'preview' | 'historicalV1';
 function leg(value: unknown, format: OptionFormat) {
   const v = tripRecord(value, ['fromAirport', 'toAirport', 'departsAt', 'arrivesAt']);
@@ -174,19 +194,23 @@ function priceLine(value: unknown, format: OptionFormat) {
   };
 }
 function tripOption(value: unknown, brief: TripBrief, format: OptionFormat, comparisonCatalogue: boolean) {
-  const v = tripRecord(value, [
-    'flight',
-    'hotel',
-    'days',
-    'price',
-    'coveredInterests',
-    'unmetInterests',
-    'selectionReason',
-    'arrivalTransferMinutes',
-    'departureTransferMinutes',
-    'hotelToWalkMinutes',
-    'walkToHotelMinutes',
-  ]);
+  const v = tripRecord(
+    value,
+    [
+      'flight',
+      'hotel',
+      'days',
+      'price',
+      'coveredInterests',
+      'unmetInterests',
+      'selectionReason',
+      'arrivalTransferMinutes',
+      'departureTransferMinutes',
+      'hotelToWalkMinutes',
+      'walkToHotelMinutes',
+    ],
+    comparisonCatalogue ? ['hotelEvent'] : [],
+  );
   const f = tripRecord(v['flight'], ['id', 'adults', 'outbound', 'inbound']);
   const h = tripRecord(v['hotel'], ['id', 'name', 'adults', 'nights', 'checkInAt', 'checkOutAt']);
   const p = tripRecord(v['price'], [
@@ -199,6 +223,23 @@ function tripOption(value: unknown, brief: TripBrief, format: OptionFormat, comp
   ]);
   const dates = tripDates(brief.startDate, brief.endDate);
   const days = list(v['days'], 3, day);
+  const event = Object.hasOwn(v, 'hotelEvent') ? hotelEvent(v['hotelEvent']) : undefined;
+  if (event) {
+    const schedule = days.find((d) => d.date === event.date);
+    const checkIn = instant(h['checkInAt']),
+      checkOut = instant(h['checkOutAt']);
+    if (
+      !schedule ||
+      v['selectionReason'] !== 'singleDisplayedMatch' ||
+      event.date + 'T' + event.start < checkIn.slice(0, 16) ||
+      event.date + 'T' + event.end > checkOut.slice(0, 16) ||
+      (schedule.windowStart !== null &&
+        schedule.windowEnd !== null &&
+        schedule.windowEnd > event.start &&
+        schedule.windowStart < event.end)
+    )
+      return fail();
+  }
   const knownSubtotal = tripMoney(p['knownSubtotal'], true);
   if (
     days.length !== dates.length ||
@@ -234,6 +275,7 @@ function tripOption(value: unknown, brief: TripBrief, format: OptionFormat, comp
       : oneOf(v['selectionReason'], [...rankedReasons, 'onlyCompatibleOption'] as const),
     arrivalTransferMinutes: number(v['arrivalTransferMinutes'], 1440),
     departureTransferMinutes: number(v['departureTransferMinutes'], 1440),
+    ...(event ? { hotelEvent: event } : {}),
     hotelToWalkMinutes: number(v['hotelToWalkMinutes'], 1440),
     walkToHotelMinutes: number(v['walkToHotelMinutes'], 1440),
     price: {
@@ -314,8 +356,17 @@ function currentPreview(
   value: unknown,
   brief: TripBrief,
   discovery: TripOptionAvailability | TripComparisonAvailability,
+  expectedEvent?: TripHotelEvent,
 ) {
   const preview = previewFacts(value, brief, 'preview');
+  const actual = preview.option?.hotelEvent;
+  if (
+    actual?.date !== expectedEvent?.date ||
+    actual?.start !== expectedEvent?.start ||
+    actual?.end !== expectedEvent?.end ||
+    actual?.kind !== expectedEvent?.kind
+  )
+    return fail();
   const captured =
     discovery.profileId === 'spb-december-testing' || discovery.profileId === 'compare-spb-december-2026';
   const release = captured ? december : tripItineraryReleases['saint-petersburg'];
@@ -356,10 +407,11 @@ function optionEnvelope(
   value: unknown,
   brief: TripBrief,
   discovery: TripOptionAvailability | TripComparisonAvailability,
+  expectedEvent?: TripHotelEvent,
 ): { preview: TripOptionPreview; selection: TripOptionSelection | null } {
   const envelope = tripRecord(value, ['preview', 'selection']);
   tripBound(envelope['preview'], 32 * 1024);
-  const preview = currentPreview(envelope['preview'], brief, discovery);
+  const preview = currentPreview(envelope['preview'], brief, discovery, expectedEvent);
   if (envelope['selection'] === null) return { preview, selection: null };
   const s = tripRecord(envelope['selection'], ['tripId', 'expiresAtUtc', 'selectionToken']);
   const token = s['selectionToken'];
@@ -376,13 +428,18 @@ function optionEnvelope(
     selection: { tripId: tripGuid(s['tripId']), expiresAtUtc: instant(s['expiresAtUtc'], true), selectionToken: token },
   };
 }
-export function decodeTripComparison(raw: string, brief: TripBrief, discovery: TripComparisonAvailability) {
+export function decodeTripComparison(
+  raw: string,
+  brief: TripBrief,
+  discovery: TripComparisonAvailability,
+  expectedEvent?: TripHotelEvent,
+) {
   const v = tripRecord(parseTripsJson(raw, 128 * 1024), ['outcome', 'reasons', 'items']);
   const outcome = oneOf(v['outcome'], ['options', 'noMatch', 'unsupported'] as const);
   const reasons = list(v['reasons'], 8, (r) =>
     outcome === 'unsupported' ? oneOf(r, unsupportedReasons) : oneOf(r, noMatchReasons),
   );
-  const items = list(v['items'], 2, (item) => optionEnvelope(item, brief, discovery));
+  const items = list(v['items'], 2, (item) => optionEnvelope(item, brief, discovery, expectedEvent));
   if ((outcome === 'options') !== items.length > 0 || (outcome === 'options') !== (reasons.length === 0)) return fail();
   for (const [index, item] of items.entries()) {
     const option = item.preview.option;

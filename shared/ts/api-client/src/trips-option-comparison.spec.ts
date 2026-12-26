@@ -84,6 +84,28 @@ it('keeps the selection and historical option tied to the correct comparison ite
     decodeSavedTripOption({ savedOption: { ...saved, preview: { ...saved.preview, catalogueVersion: 'A' } } }),
   ).toThrow(TripsContractError);
 });
+it('accepts a hotel event only when requested or read from saved history', () => {
+  const item = sample().items[0];
+  const event = { date: '2026-10-29', start: '06:00', end: '06:30', kind: 'call' } as const;
+  const preview = item.preview;
+  preview.option.selectionReason = 'singleDisplayedMatch';
+  preview.option.hotelEvent = event;
+  const body = { outcome: 'options', reasons: [], items: [item] };
+  const raw = JSON.stringify(body);
+  expect(() => decode(body)).toThrow(TripsContractError);
+  expect(() => decodeTripComparison(raw, brief, discovery, { ...event, kind: 'meeting' })).toThrow(TripsContractError);
+  expect(decodeTripComparison(raw, brief, discovery, event).items[0].preview.option?.hotelEvent).toEqual(event);
+  const read = () => decodeSavedTripOption({ savedOption: { ...historical, preview } });
+  expect(read()?.preview.option?.hotelEvent).toEqual(event);
+  preview.option.hotelEvent = { ...event, start: '07:10', end: '07:45' };
+  expect(read).toThrow(TripsContractError);
+  expect(() => decodeTripComparison(JSON.stringify(body), brief, discovery, preview.option.hotelEvent)).toThrow(
+    TripsContractError,
+  );
+  Object.assign(preview.option.days[1], { windowStart: null, windowEnd: null, emptyReason: 'noWalkingWindow' });
+  expect(read()?.preview.option?.hotelEvent).toEqual(preview.option.hotelEvent);
+});
+
 it('accepts one distinct option without saving and explicit empty outcomes', () => {
   const first = sample().items[0].preview;
   first.option.selectionReason = 'singleDisplayedMatch';

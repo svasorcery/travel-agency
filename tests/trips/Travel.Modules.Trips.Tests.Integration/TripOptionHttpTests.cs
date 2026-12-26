@@ -186,6 +186,27 @@ public sealed class TripOptionHttpTests
             .GetProperty("emptyReason")
             .GetString()
             .ShouldBe("noWalkingWindow");
+
+        var withCall =
+            brief[..^1]
+            + """
+                ,"walk":{"flightId":"evening-departure","hotelId":"nevsky-forum-deluxe","pinned":[],"excluded":[],"walkDates":[],"hotelEvent":{"date":"2026-12-17","start":"11:00","end":"12:00","kind":"call"}}}
+                """;
+        using var rebuilt = await fixture.Client.PostAsync(
+            Comparison + "/rebuild",
+            Body(withCall),
+            Ct
+        );
+        rebuilt.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var data = JsonDocument.Parse(await rebuilt.Content.ReadAsByteArrayAsync(Ct));
+        var proposed = data
+            .RootElement.GetProperty("items")[0]
+            .GetProperty("preview")
+            .GetProperty("option");
+        var last = proposed.GetProperty("days")[2];
+        proposed.GetProperty("walkToHotelMinutes").GetInt32().ShouldBe(44);
+        last.GetProperty("windowEnd").GetString().ShouldBe("10:44");
+        last.GetProperty("stops")[0].GetProperty("end").GetString().ShouldBe("10:36");
     }
 
     [Theory]

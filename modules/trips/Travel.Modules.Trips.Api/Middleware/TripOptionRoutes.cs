@@ -154,7 +154,9 @@ internal static class TripOptionRoutes
             && items.GetArrayLength() <= WalkRebuild.MaximumPlaces
             && items.EnumerateArray().All(Id);
         return walk.ValueKind == JsonValueKind.Object
-            && walk.EnumerateObject().Count() == 5
+            && walk.EnumerateObject().Count()
+                == (walk.TryGetProperty("hotelEvent", out var appointment) ? 6 : 5)
+            && (appointment.ValueKind == JsonValueKind.Undefined || ValidHotelEvent(appointment))
             && walk.TryGetProperty("flightId", out var flight)
             && Id(flight)
             && walk.TryGetProperty("hotelId", out var hotel)
@@ -178,6 +180,28 @@ internal static class TripOptionRoutes
                         out _
                     )
                 );
+    }
+
+    private static bool ValidHotelEvent(JsonElement value)
+    {
+        return value.ValueKind == JsonValueKind.Object
+            && value.EnumerateObject().Count() == 4
+            && value.TryGetProperty("date", out var date)
+            && date.ValueKind == JsonValueKind.String
+            && DateOnly.TryParseExact(
+                date.GetString(),
+                "yyyy-MM-dd",
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None,
+                out var day
+            )
+            && value.TryGetProperty("start", out var start)
+            && start.GetString() is { } from
+            && value.TryGetProperty("end", out var end)
+            && end.GetString() is { } to
+            && value.TryGetProperty("kind", out var kind)
+            && kind.GetString() is { } type
+            && new HotelAppointment(day, from, to, type).IsValid();
     }
 
     private static bool ValidSelection(JsonElement root)

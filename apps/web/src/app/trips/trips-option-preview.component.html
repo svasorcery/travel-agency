@@ -49,12 +49,13 @@
             @if (current.rebuild; as plan) {
               <app-trip-walk-rebuild [session]="plan" [options]="comparedOptions()" [draft]="current.draft"
                 [requiredDays]="current.refinement?.days ?? []" [invalidEstimates]="expenseEstimatesForSave() === null" (edit)="editWalk($event)" (rebuild)="rebuildWalk()"
-                (returnRequested)="cancelWalk()" (accept)="acceptWalk()" />
+                (inspectOption)="inspectWalk($event)" (returnRequested)="cancelWalk()" (accept)="acceptWalk()" />
             } @else {
             <section class="refine" aria-labelledby="trip-refinement-label">
               <label id="trip-refinement-label" for="trip-refinement">Что изменить в поездке?</label>
               <p id="trip-refinement-help">
                 Можно сохранить день прогулки или назвать места. Например, «Хочу дешевле, но оставь Арку Главного штаба и Певческий мост».
+                Чтобы учесть событие, напишите «В воскресенье с 10:00 до 10:30 у меня созвон в гостинице» или заполните время вручную.
                 Уточнения действуют только в этом сравнении.
               </p>
               <div class="request">
@@ -148,6 +149,7 @@
                 }
               }
               <button type="button" id="trip-walk-open" [disabled]="current.pendingRefinement" (click)="startWalk()">Закрепить или исключить места</button>
+              <button type="button" id="trip-event-open" [disabled]="current.pendingRefinement" (click)="startWalk(undefined, true)">Учесть событие в гостинице</button>
             </section>
             @if (comparison.items.length > 1) {
               <div class="mobile-comparison-summaries">

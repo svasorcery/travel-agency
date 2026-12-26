@@ -43,10 +43,19 @@ public sealed class TripPlanService(
         string title,
         TripBriefInput brief,
         TripExpenseEstimatesInput? expenseEstimates,
-        CancellationToken ct
+        CancellationToken ct,
+        TripDayInput? initialDay = null
     )
     {
-        var plan = TripPlan.Create(id, owner, title, brief, WriteNow(), expenseEstimates);
+        var plan = TripPlan.Create(
+            id,
+            owner,
+            title,
+            brief,
+            WriteNow(),
+            expenseEstimates,
+            initialDay
+        );
         return plan.IsError ? plan.Errors : await PrepareAsync(plan.Value, ct);
     }
 

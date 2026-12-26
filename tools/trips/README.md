@@ -248,6 +248,38 @@ a current selection is readable only. Expiring an older card leaves a fresh
 proposal usable. Trips rejects a proposed walk before arrival or outside
 the stay and transfer limits.
 
+### Check a hotel event against the two flights
+
+For the relaxed weekend above, choose the evening flight, enter «Оставь Арку
+Главного штаба и Певческий мост», rebuild and accept. Use **Изменить условия**
+and **Добавить событие в гостинице**. Leave the Sunday call at 10:00–10:30.
+**Проверить оба варианта** shows a 10:50–11:34 walk with a modelled return
+at 11:54, before checkout at noon. Flight and stay still cost 18,000 RUB.
+
+Try changing the call to 10:30–11:30. You can also start from the comparison
+and enter «В воскресенье с 10:30 до 11:30 у меня созвон из гостиницы. Хочу
+оставить Арку Главного штаба и Певческий мост. Какой вариант мне подойдёт?».
+Review the event before submitting. Only 30 minutes remain on either side
+of the call, while the two hotel walks alone take 40 minutes. The morning
+flight allows both places on Saturday for 24,000 RUB. If Sunday walking was
+explicitly required, neither option fits. Return to the accepted programme
+or edit the conditions. **Убрать событие** clears the time restriction.
+
+Explicitly accept and save a compatible proposal to see the timed activity
+in the personal calendar and the agreed programme in the saved option.
+
+To remove the only condition, accept a different flight with a call but
+without pins or exclusions. Select **Изменить условия**, **Убрать событие**
+and **Показать вариант без события**. Check the original programme for
+that same flight and confirm it separately. The displayed card and its
+estimates are reused locally. Required walking days still apply.
+
+Each feasible card lists every day with walks. Switching the card moves
+focus to its comparison. A required Saturday lost to the evening flight
+takes precedence over an unrelated Sunday call. For a weekday example
+try blocking 10:00–18:00 on 29 October with no marked places. The evening
+flight leaves that Thursday as the only walking day.
+
 The original 28–30 October offers remain available for weekday requests.
 Those dates conflict with a weekend request. **Указать другие даты** keeps
 the weekend condition and lets you choose the weekend example.
@@ -282,6 +314,12 @@ option's first stop and the hotel-walk allowances, and the explicitly selected
 evening trip and its protected snapshot
 after a full restart. The run uses the captured offer time for planning and the
 real clock for login and selection expiry.
+
+Before saving, the December test checks both flight options for a hotel
+call on 17 December from 11:00 to 12:00. The evening programme finishes at
+Anichkov Bridge at 10:36 and returns by 10:52. The test verifies focus after
+switching to the programme, leaves the proposal and saves the original card
+so the existing cold budget and history checks still run.
 
 The December hotel walks use mapped distances between Nevsky Prospect 69
 and each v2 outdoor stop, rounded up to 10 m from the November 29 snapshot.

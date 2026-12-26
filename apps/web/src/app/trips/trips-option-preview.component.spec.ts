@@ -444,6 +444,217 @@ describe('Trip option in the unsaved creation form', () => {
     },
   );
 
+  const callPhrase =
+    'В четверг с 13:30 до 14:00 у меня созвон из гостиницы. Хочу оставить Арку Главного штаба. Какой вариант мне подойдёт?';
+  const event = { date: '2026-10-29', start: '13:30', end: '14:00', kind: 'call' };
+  it('checks both cards explicitly, keeps the chosen call across edits and saves only the chosen ticket', async () => {
+    const { s, ask, rebuilt, response } = await walkScene();
+    await ask(callPhrase);
+    expect(s.root.querySelector<HTMLInputElement>('#trip-event-date')?.value).toBe(event.date);
+    expect(s.root.querySelector<HTMLInputElement>('#trip-event-start')?.value).toBe(event.start);
+    s.http.expectNone(comparisonUrl + '/rebuild');
+    button(s, 'trip-walk-submit').click();
+    await s.render();
+    const [early, late] = s.http.match(comparisonUrl + '/rebuild');
+    for (const [i, request] of [early, late].entries())
+      expect(request.request.body).toEqual({
+        brief,
+        walk: {
+          flightId: 'RT' + (i + 1),
+          hotelId: 'H1',
+          pinned: ['spb-general-staff'],
+          excluded: [],
+          walkDates: [],
+          hotelEvent: event,
+        },
+      });
+    Object.assign(rebuilt.preview.option, { hotelEvent: event });
+    late.flush(response());
+    await s.render();
+    expect(s.root.querySelector('#trip-walk-accept')).toBeNull();
+    early.flush(JSON.stringify({ outcome: 'noMatch', reasons: ['noWalks'], items: [] }));
+    await s.render();
+    expect(s.root.querySelector('[data-event-option="0"]')?.textContent).toContain('Не подходит');
+    expect(s.root.querySelector('#trip-walk-accept')).toBeNull();
+    s.root.querySelector<HTMLButtonElement>('[data-event-view="1"]')?.click();
+    await s.render();
+    button(s, 'trip-walk-accept').click();
+    await s.render();
+    button(s, 'trip-walk-edit').click();
+    await s.render();
+    expect(s.root.querySelector<HTMLInputElement>('#trip-event-end')?.value).toBe('14:00');
+    button(s, 'trip-event-remove').click();
+    await s.render();
+    expect(s.root.querySelector('#trip-event-end')).toBeNull();
+    button(s, 'trip-walk-cancel').click();
+    await s.render();
+    expect(s.root.querySelector('[data-event-summary]')?.textContent).toContain('13:30–14:00');
+    s.http.expectNone(createUrl);
+    button(s, 'trip-option-save').click();
+    await s.render();
+    expect(s.http.expectOne(createUrl).request.body).toEqual({
+      selectionToken: 'rebuilt-ticket',
+      expenseEstimates: { meals: '650.00' },
+    });
+  });
+
+  it.each(['missing', 'different', 'overlap', 'cancel'])(
+    'rejects a stale or invalid event reply (%s)',
+    async (mode) => {
+      const { s, ask, rebuilt, response } = await walkScene();
+      await ask(callPhrase);
+      button(s, 'trip-walk-submit').click();
+      await s.render();
+      const [early, late] = s.http.match(comparisonUrl + '/rebuild');
+      if (mode === 'cancel') {
+        button(s, 'trip-walk-cancel').click();
+        await s.render();
+        expect(early.cancelled && late.cancelled).toBe(true);
+        expect(s.root.querySelector<HTMLInputElement>('input[name="trip-comparison-choice"]')?.checked).toBe(true);
+      } else {
+        if (mode !== 'missing')
+          Object.assign(rebuilt.preview.option, {
+            hotelEvent: mode === 'different' ? { ...event, kind: 'meeting' } : event,
+          });
+        if (mode === 'overlap') {
+          const day = rebuilt.preview.option.days[1];
+          day.windowStart = '14:10';
+          day.programmeMinutes = 40;
+        }
+        early.flush(JSON.stringify({ outcome: 'noMatch', reasons: ['noWalks'], items: [] }));
+        late.flush(response());
+        await s.render();
+        expect(s.root.querySelector('#trip-walk-message')?.textContent).toContain('не соответствует');
+        expect(s.root.querySelector('#trip-walk-accept, #trip-option-save')).toBeNull();
+      }
+      s.http.expectNone(createUrl);
+    },
+  );
+
+  it('requires a valid time and allows a hotel event without marked places', async () => {
+    const { s, ask } = await walkScene();
+    await ask(callPhrase + ' И забронируй билеты.');
+    expect(s.root.querySelector('#trip-walk-submit')).toBeNull();
+    button(s, 'trip-event-open').click();
+    await s.render();
+    const end = s.root.querySelector<HTMLInputElement>('#trip-event-end');
+    if (!end) throw new Error('Missing end time');
+    end.value = '09:00';
+    end.dispatchEvent(new Event('input', { bubbles: true }));
+    await s.render();
+    expect(button(s, 'trip-walk-submit').disabled).toBe(true);
+    s.http.expectNone(comparisonUrl + '/rebuild');
+    end.value = '10:45';
+    end.dispatchEvent(new Event('input', { bubbles: true }));
+    await s.render();
+    button(s, 'trip-walk-submit').click();
+    await s.render();
+    const requests = s.http.match(comparisonUrl + '/rebuild');
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      expect(request.request.body.walk.pinned).toEqual([]);
+      expect(request.request.body.walk.hotelEvent.end).toBe('10:45');
+      request.flush(JSON.stringify({ outcome: 'noMatch', reasons: ['timeIncompatible'], items: [] }));
+    }
+    await s.render();
+    expect(s.root.querySelectorAll('[data-event-option].problem')).toHaveLength(2);
+    expect(s.root.querySelector('#trip-walk-accept, #trip-option-save')).toBeNull();
+  });
+
+  it('can remove the sole event on a different accepted flight and keep its expense estimates without another request', async () => {
+    const { s, ask, rebuilt, response } = await walkScene();
+    await ask('В четверг с 13:30 до 14:00 у меня созвон в гостинице');
+    button(s, 'trip-walk-submit').click();
+    await s.render();
+    const [early, late] = s.http.match(comparisonUrl + '/rebuild');
+    Object.assign(rebuilt.preview.option, { hotelEvent: event });
+    early.flush(JSON.stringify({ outcome: 'noMatch', reasons: ['noWalks'], items: [] }));
+    late.flush(response());
+    await s.render();
+    s.root.querySelector<HTMLButtonElement>('[data-event-view="1"]')?.click();
+    await s.render();
+    expect(s.root.ownerDocument.activeElement?.id).toBe('walk-comparison');
+    button(s, 'trip-walk-accept').click();
+    await s.render();
+    button(s, 'trip-walk-edit').click();
+    await s.render();
+    button(s, 'trip-event-remove').click();
+    await s.render();
+    expect(button(s, 'trip-walk-submit').disabled).toBe(false);
+    button(s, 'trip-walk-submit').click();
+    await s.render();
+    s.http.expectNone(comparisonUrl + '/rebuild');
+    expect(s.root.querySelector('[data-event-summary]')).toBeNull();
+    expect(s.root.querySelector('[data-walk-compare]')?.textContent).toContain('Зелёный мост');
+    s.http.expectNone(createUrl);
+    button(s, 'trip-walk-accept').click();
+    await s.render();
+    button(s, 'trip-option-save').click();
+    await s.render();
+    expect(s.http.expectOne(createUrl).request.body).toEqual({
+      selectionToken: 'evening-ticket',
+      expenseEstimates: { meals: '650.00' },
+    });
+  });
+
+  it('distinguishes a blocked required arrival date from an event on a later day', async () => {
+    const { s, ask } = await walkScene();
+    await ask('Дешевле, но сохрани прогулку в среду');
+    await ask('В четверг с 13:30 до 14:00 у меня созвон в гостинице');
+    button(s, 'trip-walk-submit').click();
+    await s.render();
+    for (const req of s.http.match(comparisonUrl + '/rebuild'))
+      req.flush(JSON.stringify({ outcome: 'noMatch', reasons: ['noWalks'], items: [] }));
+    await s.render();
+    const message = s.root.querySelector('[data-event-option="1"]')?.textContent;
+    expect(message).toContain('сред');
+    expect(message).not.toContain('день выезда');
+  });
+
+  it('explains an event taking the only walking day even without pins', async () => {
+    const { s, ask } = await walkScene();
+    await ask('В четверг с 10:00 до 18:00 у меня созвон в гостинице');
+    button(s, 'trip-walk-submit').click();
+    await s.render();
+    for (const req of s.http.match(comparisonUrl + '/rebuild'))
+      req.flush(JSON.stringify({ outcome: 'noMatch', reasons: ['noWalks'], items: [] }));
+    await s.render();
+    const message = s.root.querySelector('[data-event-option="1"]')?.textContent;
+    expect(message).toContain('четверг');
+    expect(message).toContain('10:00–18:00');
+    expect(message).not.toContain('обязательные места');
+  });
+
+  it('rejects unsolicited events on ordinary comparisons', async () => {
+    const s = await setup();
+    await s.enable(false, true);
+    await s.fill();
+    const sample = comparisonExample();
+    sample.items = sample.items.slice(1);
+    const option = sample.items[0].preview.option;
+    option.selectionReason = 'singleDisplayedMatch';
+    Object.assign(option, { hotelEvent: { ...event, start: '08:15', end: '08:45' } });
+    (await requestComparison(s)).flush(JSON.stringify(sample));
+    await s.render();
+    expect(s.root.querySelector('.option-preview .status')?.textContent).toContain('не соответствует');
+    expect(s.root.querySelector('#trip-option-save')).toBeNull();
+  });
+
+  it('rejects an overlapping visiting window even when the day has no stops', async () => {
+    const { s, ask } = await walkScene();
+    await ask('В четверг с 13:30 до 14:00 у меня созвон в гостинице');
+    button(s, 'trip-walk-submit').click();
+    await s.render();
+    const [early, late] = s.http.match(comparisonUrl + '/rebuild');
+    const card = comparisonExample().items[0];
+    Object.assign(card.preview.option, { hotelEvent: event, selectionReason: 'singleDisplayedMatch' });
+    early.flush(JSON.stringify({ outcome: 'options', reasons: [], items: [{ ...card, selection: null }] }));
+    await s.render();
+    expect(late.cancelled).toBe(true);
+    expect(s.root.querySelector('#trip-walk-message')?.textContent).toContain('не соответствует');
+    expect(s.root.querySelector('#trip-walk-accept, #trip-option-save')).toBeNull();
+  });
+
   const walkPhrase = 'Дешевле, но оставь Арку Главного штаба и исключи Зеленый мост';
 
   it('keeps new places through edits and restores the accepted selection after a failed revision', async () => {

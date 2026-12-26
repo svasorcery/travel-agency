@@ -27,7 +27,7 @@ button:focus-visible,summary:focus-visible{outline:3px solid #22776a;outline-off
 .required,.delta{font-weight:650;color:#10584a}
 .warning,.lost{background:#fff5e0;color:#663e0f}
 .warning{padding:.85rem 1rem;border-inline-start:4px solid #ae6515;margin:1rem 0 0}
-.compare{margin-top:1rem;padding-bottom:.7rem}
+.compare{scroll-margin-block-start:5rem;margin-top:1rem;padding-bottom:.7rem}
 .head strong{font-size:1.45rem;display:block}
 .head div,.pair div{padding:.7rem .75rem;min-width:0}
 .head div:last-child,.pair div:last-child:not(.lost){background:#edf7f2}
@@ -44,4 +44,27 @@ details{margin-top:.7rem}
  .head,.pair{gap:.35rem;font-size:.9rem}
  .head div,.pair div{padding:.5rem .35rem}
  .head strong{font-size:1.1rem}
+}
+
+.event-summary,.event-line{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.3rem .8rem}
+.event-summary{padding:.75rem 1rem;border-left:4px solid #236453;background:#edf7f2}
+.event-line,.event-summary span{font-size:.9rem;color:#425852}
+.event-line{margin:.4rem 0 1rem}
+.event-fields{display:grid;grid-template-columns:1.2fr 1.65fr 1fr 1fr;gap:.65rem}
+.event-fields label{font-size:.9rem;font-weight:600;display:grid;min-width:0;gap:.3rem}
+.event-fields select,.event-fields input{box-sizing:border-box;font:inherit;width:100%;min-width:0;min-height:44px;background:white;border:1px solid #92b3a8;border-radius:6px;color:#183831;padding:.4rem}
+.event-results{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:.8rem}
+.event-option{margin:0;padding:1rem;border-color:#94bdae;display:flex;flex-direction:column;align-items:flex-start}
+.event-option strong{font-size:1.05rem;margin-top:.25rem}
+.event-option p{font-size:.94rem;margin:.75rem 0 1rem}
+.event-option button{margin-top:auto;font-size:.92rem}
+.event-option.viewed{border-color:#176456;box-shadow:inset 0 0 0 1px #176456}
+.event-option.viewed button{background:#e6f4ef;border-color:transparent}
+.event-option.problem{border-color:#dfbc86;background:#fff8e9}
+.event-option.problem small,.event-option.problem p{color:#784614}
+.targets{margin-top:.45rem}
+@container trip-comparison (width < 44rem){
+ .event-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .event-fields label:nth-child(-n+2){grid-column:span 2}
+ .event-option{padding:.75rem}
 }

@@ -8,7 +8,8 @@ public sealed record WalkRebuild(
     string HotelId,
     IReadOnlyList<string> Pinned,
     IReadOnlyList<string> Excluded,
-    IReadOnlyList<DateOnly> WalkDates
+    IReadOnlyList<DateOnly> WalkDates,
+    HotelAppointment? HotelEvent = null
 )
 {
     public const int MaximumPlaces = 24;
@@ -26,7 +27,16 @@ public sealed record WalkRebuild(
             Pinned is null
             || Excluded is null
             || WalkDates is null
-            || Pinned.Count + Excluded.Count is < 1 or > MaximumPlaces
+            || Pinned.Count + Excluded.Count > MaximumPlaces
+            || (Pinned.Count + Excluded.Count == 0 && HotelEvent is null)
+            || (
+                HotelEvent is { } appointment
+                && (
+                    !appointment.IsValid()
+                    || appointment.Date < brief.StartDate
+                    || appointment.Date > brief.EndDate
+                )
+            )
             || WalkDates.Count > MaximumDays
             || WalkDates.Distinct().Count() != WalkDates.Count
             || WalkDates.Any(d => d < brief.StartDate || d > brief.EndDate)
@@ -47,6 +57,7 @@ public sealed record WalkRebuild(
             .ToHashSet(StringComparer.Ordinal);
         return option.Flight.Id == FlightId
             && option.Hotel.Id == HotelId
+            && option.HotelEvent == HotelEvent
             && Pinned.All(stops.Contains)
             && !Excluded.Any(stops.Contains)
             && WalkDates.All(date => option.Days.Any(d => d.Date == date && d.Stops.Count > 0));
