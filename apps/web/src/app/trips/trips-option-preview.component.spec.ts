@@ -284,6 +284,264 @@ async function requestComparison(s: Scene) {
   return s.http.expectOne(comparisonUrl);
 }
 describe('Trip option in the unsaved creation form', () => {
+  function refinementField(s: Scene) {
+    const field = s.root.querySelector<HTMLInputElement>('#trip-refinement');
+    if (!field) throw new Error('Expected the comparison refinement field');
+    return field;
+  }
+  async function editableComparison(expiry?: string) {
+    const s = await setup();
+    await s.enable(false, true);
+    await s.fill();
+    const sample = comparisonExample();
+    if (expiry) sample.items[1].selection.expiresAtUtc = expiry;
+    (await requestComparison(s)).flush(JSON.stringify(sample));
+    await s.render();
+    const [early, late] = s.root.querySelectorAll<HTMLInputElement>('input[name="trip-comparison-choice"]');
+    early.click();
+    await s.render();
+    const field = refinementField(s);
+    const type = async (value: string) => {
+      field.value = value;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      await s.render();
+    };
+    return { s, field, type, early, late };
+  }
+
+  it('isolates modified Enter from plan creation and keeps the unsubmitted request', async () => {
+    const { s, field, type, early } = await editableComparison();
+    const request = 'Хочу дешевле';
+    await type(request);
+    expect(field.form).toBeNull();
+    for (const modifier of ['shiftKey', 'ctrlKey', 'altKey', 'metaKey']) {
+      const event = new KeyboardEvent('keydown', { key: 'Enter', [modifier]: true, bubbles: true, cancelable: true });
+      field.dispatchEvent(event);
+      await s.render();
+      expect(event.defaultPrevented).toBe(true);
+      expect(field.value).toBe(request);
+      expect(early.checked).toBe(true);
+    }
+    expect(s.api.create).not.toHaveBeenCalled();
+    s.http.expectNone(createUrl);
+    s.http.expectNone(comparisonUrl);
+  });
+
+  it('blocks stale actions while typing, allows discard and applies a checked condition', async () => {
+    const { s, type, field, early, late } = await editableComparison();
+    await type('Хочу дешевле');
+    button(s, 'trip-refinement-check').click();
+    await s.render();
+    const choose = button(s, 'trip-refinement-choose');
+    expect(choose.disabled).toBe(false);
+    await type('Хочу дешевле, но сохрани прогулку в среду');
+    expect(s.root.querySelector('#trip-refinement-choose, #trip-refinement-keep')).toBeNull();
+    expect(late.disabled).toBe(true);
+    expect(button(s, 'trip-option-save').disabled).toBe(true);
+    const preview = s.page.optionPreview();
+    if (!preview) throw new Error('Expected the comparison');
+    preview.choose(1);
+    await preview.save();
+    await s.render();
+    expect(early.checked).toBe(true);
+    button(s, 'trip-refinement-cancel').click();
+    await s.render();
+    expect(field.value).toBe('');
+    expect(button(s, 'trip-refinement-choose').disabled).toBe(false);
+    expect(button(s, 'trip-option-save').disabled).toBe(false);
+    await type('Хочу дешевле, но сохрани прогулку в среду');
+    button(s, 'trip-refinement-check').click();
+    await s.render();
+    expect(late.disabled).toBe(true);
+    expect(early.checked).toBe(true);
+    expect(button(s, 'trip-option-save').disabled).toBe(false);
+    await type('Новый текст');
+    expect(s.root.querySelector<HTMLButtonElement>('[data-release-walk]')?.disabled).toBe(true);
+    preview.releaseWalk(3);
+    await type('');
+    expect(late.disabled).toBe(true);
+    s.http.expectNone(createUrl);
+    s.http.expectNone(comparisonUrl);
+  });
+
+  it('keeps an expired alternative readable without offering to switch to it', async () => {
+    const { s, type, late, early } = await editableComparison('2025-01-01T12:15:00Z');
+    await type('Дешевле');
+    button(s, 'trip-refinement-check').click();
+    await s.render();
+    expect(s.root.querySelector('#trip-refinement-choose')).toBeNull();
+    expect(s.root.querySelector('#trip-refinement-answer')?.textContent).toContain('Повторите сравнение');
+    expect(s.root.querySelector('#trip-compared-1')).not.toBeNull();
+    expect(late.disabled).toBe(true);
+    expect(early.checked).toBe(true);
+    expect(button(s, 'trip-option-save').disabled).toBe(false);
+  });
+
+  it('rechecks expiry when the traveler clicks before the timer callback', async () => {
+    const expiry = Date.now() + 60_000;
+    const { s, type, late, early } = await editableComparison(new Date(expiry).toISOString());
+    await type('Дешевле');
+    button(s, 'trip-refinement-check').click();
+    await s.render();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(expiry);
+    try {
+      button(s, 'trip-refinement-choose').click();
+      await s.render();
+      expect(early.checked).toBe(true);
+      expect(late.disabled).toBe(true);
+      expect(s.root.querySelector('#trip-refinement-choose')).toBeNull();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('asks for an expense correction before offering to save the cheaper choice', async () => {
+    const { s, type } = await editableComparison();
+    const meal = s.root.querySelectorAll<HTMLInputElement>('[data-expense="meals"]')[1];
+    const answer = () => s.root.querySelector('#trip-refinement-answer')?.textContent;
+    meal.value = '-1';
+    meal.dispatchEvent(new Event('input', { bubbles: true }));
+    await type('Дешевле');
+    button(s, 'trip-refinement-check').click();
+    await s.render();
+    button(s, 'trip-refinement-choose').click();
+    await s.render();
+    expect(answer()).toContain('Проверьте оценки');
+    expect(answer()).not.toContain('Для сохранения нажмите');
+    expect(button(s, 'trip-option-save').disabled).toBe(true);
+    meal.value = '0';
+    meal.dispatchEvent(new Event('input', { bubbles: true }));
+    await s.render();
+    expect(answer()).toContain('Для сохранения нажмите');
+    expect(button(s, 'trip-option-save').disabled).toBe(false);
+  });
+
+  it('keeps walking days across local turns, rejects partial parses and requires a separate compatible save', async () => {
+    const s = await setup();
+    await s.enable(false, true);
+    await s.fill();
+    const sample = comparisonExample();
+    // Two walks on the early journey, only Thursday on the late one.
+    sample.items[0].preview.option.days[1] = structuredClone(sample.items[1].preview.option.days[1]);
+    sample.items[0].preview.option.days[1].stops[0].id = 'spb-green-bridge';
+    (await requestComparison(s)).flush(JSON.stringify(sample));
+    await s.render();
+    const radios = s.root.querySelectorAll<HTMLInputElement>('input[name="trip-comparison-choice"]');
+    const meal = s.root.querySelectorAll<HTMLInputElement>('[data-expense="meals"]')[1];
+    meal.value = '700';
+    meal.dispatchEvent(new Event('input', { bubbles: true }));
+    await s.render();
+    const ask = async (text: string) => {
+      const field = refinementField(s);
+      field.value = text;
+      const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      field.dispatchEvent(enter);
+      await s.render();
+      expect(enter.defaultPrevented).toBe(true);
+      expect(field.value).toBe('');
+    };
+    const response = () => s.root.querySelector('#trip-refinement-answer')?.textContent?.replace(/\s+/gu, ' ');
+    await ask('Хочу дешевле, но сохрани прогулку в среду');
+    expect(response()).toContain('6 000 ₽');
+    expect(response()).toContain('в среду');
+    expect(radios[0].checked || radios[1].checked).toBe(false);
+    expect(s.root.querySelector('#trip-compared-1')?.textContent).toContain('по исходным параметрам поездки');
+    expect(radios[1].disabled).toBe(true);
+    button(s, 'trip-refinement-keep').click();
+    await s.render();
+    expect(radios[0].checked).toBe(true);
+    await ask('Хочу дешевле, но сохрани прогулку в четверг и завтрак');
+    expect(response()).toContain('Не удалось');
+    expect(radios[1].disabled).toBe(true);
+    await ask('Хочу дешевле');
+    expect(radios[1].disabled).toBe(true);
+    await ask('Дешевле, но оставь прогулку в четверг');
+    expect(radios[1].disabled).toBe(true);
+    expect(s.root.querySelectorAll('[data-release-walk]')).toHaveLength(2);
+    s.root.querySelectorAll<HTMLButtonElement>('[data-release-walk]')[0].click();
+    await s.render();
+    expect(radios[1].disabled).toBe(false);
+    expect(radios[0].checked).toBe(true);
+    expect(response()).toContain('в четверг');
+    expect(response()).toContain('в среду');
+    button(s, 'trip-refinement-choose').click();
+    await s.render();
+    expect(radios[1].checked).toBe(true);
+    await ask('Подешевле');
+    expect(response()).toContain('Уже выбран');
+    expect(s.api.create).not.toHaveBeenCalled();
+    s.http.expectNone(comparisonUrl);
+    s.http.expectNone(createUrl);
+    button(s, 'trip-option-save').click();
+    await s.render();
+    const write = s.http.expectOne(createUrl);
+    expect(write.request.body).toEqual({
+      selectionToken: sample.items[1].selection.selectionToken,
+      expenseEstimates: { meals: '700.00' },
+    });
+    write.error(new ProgressEvent('error'));
+    await s.render();
+    expect(s.root.querySelector('#trip-refinement, #trip-refinement-answer')).toBeNull();
+    expect(button(s, 'trip-option-check').disabled).toBe(false);
+    expect(button(s, 'trip-option-retry').disabled).toBe(false);
+    s.http.expectNone(createUrl);
+  });
+
+  it('protects the current choice on a missing day and discards the review with the comparison', async () => {
+    const s = await setup();
+    await s.enable(false, true);
+    await s.fill();
+    (await requestComparison(s)).flush(JSON.stringify(comparisonExample()));
+    await s.render();
+    s.root.querySelectorAll<HTMLInputElement>('input[name="trip-comparison-choice"]')[0].click();
+    await s.render();
+    const field = refinementField(s);
+    field.value = 'Хочу дешевле, но сохрани прогулку в субботу';
+    button(s, 'trip-refinement-check').click();
+    await s.render();
+    expect(button(s, 'trip-option-save').disabled).toBe(true);
+    expect(s.root.querySelector('#trip-refinement-choose')).toBeNull();
+    expect(s.root.querySelector('#trip-refinement-answer')?.textContent).toContain('в субботу');
+    (await requestComparison(s)).flush(JSON.stringify(comparisonExample()));
+    await s.render();
+    expect(s.root.querySelector('[data-release-walk]')).toBeNull();
+    expect(refinementField(s).value).toBe('');
+    expect(s.root.querySelectorAll<HTMLInputElement>('input[name="trip-comparison-choice"]')[0].disabled).toBe(false);
+  });
+
+  it.each(['equal', 'unknown', 'already cheaper', 'one card'])(
+    'makes no cheaper suggestion for %s',
+    async (scenario) => {
+      const s = await setup();
+      await s.enable(false, true);
+      await s.fill();
+      const sample = comparisonExample();
+      const first = sample.items[0].preview.option;
+      if (scenario === 'equal') first.price = structuredClone(sample.items[1].preview.option.price);
+      if (scenario === 'unknown') first.price = structuredClone(option.price);
+      if (scenario === 'one card') {
+        sample.items.pop();
+        first.selectionReason = 'singleDisplayedMatch';
+      }
+      (await requestComparison(s)).flush(JSON.stringify(sample));
+      await s.render();
+      if (scenario === 'already cheaper') {
+        s.root.querySelectorAll<HTMLInputElement>('input[name="trip-comparison-choice"]')[1].click();
+        await s.render();
+      }
+      const field = refinementField(s);
+      field.value = 'Дешевле';
+      button(s, 'trip-refinement-check').click();
+      await s.render();
+      expect(s.root.querySelector('#trip-refinement-choose')).toBeNull();
+      expect(s.root.querySelector('#trip-refinement-answer')?.textContent).toMatch(
+        /один вариант|одинаково|Сравнить их нельзя|Уже выбран/,
+      );
+      s.http.expectNone(comparisonUrl);
+      s.http.expectNone(createUrl);
+    },
+  );
+
   it('puts both compact summaries before the detailed cards and names the first stop time', async () => {
     const s = await setup();
     await s.enable(false, true);

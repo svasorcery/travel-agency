@@ -114,7 +114,15 @@ export function validateStateObject(state, repoRoot = REPO_ROOT) {
   if (
     Object.keys(state).some(
       (key) =>
-        ![...stateKeys, 'stateDir', 'e2eProfile', 'smallSubnets', 'optionCatalogue', 'ruleBasedBrief'].includes(key),
+        ![
+          ...stateKeys,
+          'stateDir',
+          'e2eProfile',
+          'smallSubnets',
+          'optionCatalogue',
+          'ruleBasedBrief',
+          'windowsComparison',
+        ].includes(key),
     ) ||
     stateKeys.some((key) => !(key in state))
   )
@@ -140,6 +148,8 @@ export function validateStateObject(state, repoRoot = REPO_ROOT) {
       (state.ruleBasedBrief !== true || !(savedWorkspace(state) || state.e2eProfile === 'spb-option')))
   )
     throw new Error('Invalid local rules profile.');
+  if ('windowsComparison' in state && (state.windowsComparison !== true || !windowsComparisonProfile(state)))
+    throw new Error('Invalid Windows comparison profile.');
   if ('smallSubnets' in state && state.smallSubnets !== true) throw new Error('Invalid small-subnet selection.');
   if (demo && Object.hasOwn(state, 'e2eProfile')) throw new Error('Interactive demo cannot have a fixed E2E profile.');
   if (
@@ -406,6 +416,22 @@ function ownedMount(state, source, target) {
   };
 }
 
+function windowsComparisonProfile(state) {
+  return (
+    state.mode === 'e2e' && state.e2eProfile === 'compare-spb-options' && state.dockerEndpoint?.startsWith('npipe:')
+  );
+}
+
+// A cold Docker Desktop volume may still be syncing initdb after two minutes.
+// Compose must still see the final TCP server before the schema tool runs.
+export function postgresStartup(state) {
+  return state.windowsComparison
+    ? { waitSeconds: 420, startPeriod: '300s' }
+    : { waitSeconds: 120, startPeriod: undefined };
+}
+
+const comparisonMap = 'Trips/Itineraries/saint-petersburg-outdoor/1';
+
 export function buildCompose(state) {
   const labels = { [OWNER]: state.id };
   const network = state.smallSubnets ? { labels, ipam: { config: [{ subnet: '0.0.0.0/24' }] } } : { labels };
@@ -433,6 +459,7 @@ export function buildCompose(state) {
           interval: '2s',
           timeout: '2s',
           retries: 60,
+          ...(state.windowsComparison && { start_period: postgresStartup(state).startPeriod }),
         },
       },
       redis: { image: images.redis, labels, tmpfs: ['/data'], networks: ['isolated'] },
@@ -463,6 +490,7 @@ export function buildCompose(state) {
         depends_on: ['keycloak', 'redis', 'nats'],
         environment: hostEnvironment(state),
         volumes: toolMounts,
+        ...(state.windowsComparison && { tmpfs: [`/tool/${comparisonMap}:size=2m,mode=0755`] }),
       },
       tool: {
         image: images.aspnet,
@@ -489,6 +517,27 @@ export function buildCompose(state) {
   };
 }
 
+// /state/tool and /tool expose the same published output. Only the Host's map
+// directory is overlaid. Stage it on every start, before the real reader checks
+// the pinned hashes, release and schedule under the normal request deadline.
+function e2eHostCommand(state) {
+  const host = ['dotnet', '/tool/Travel.Trips.LocalStack.dll', 'serve-e2e', '--state', '/state', '--host', '/host'];
+  if (!state.windowsComparison) return host;
+  const source = `/state/tool/${comparisonMap}`;
+  const target = `/tool/${comparisonMap}`;
+  return [
+    'sh',
+    '-ec',
+    [
+      `test -f ${source}/saint-petersburg-v1.manifest.json`,
+      `cp -a ${source}/. ${target}/`,
+      `diff -qr ${source} ${target}`,
+      `chmod -R a-w ${target}`,
+      `exec ${host.join(' ')}`,
+    ].join(' && '),
+  ];
+}
+
 function expectedFiles(state) {
   const files = {
     'compose.json': json(buildCompose(state)),
@@ -499,7 +548,7 @@ function expectedFiles(state) {
     files['compose.e2e.json'] = json({
       services: {
         host: {
-          command: ['dotnet', '/tool/Travel.Trips.LocalStack.dll', 'serve-e2e', '--state', '/state', '--host', '/host'],
+          command: e2eHostCommand(state),
         },
       },
     });
@@ -564,6 +613,7 @@ export function formatChildFailure(stdout, stderr, secrets = []) {
 }
 
 const optionSignal = new AsyncLocalStorage();
+class CommandTimeout extends Error {}
 
 export async function run(
   command,
@@ -599,7 +649,11 @@ export async function run(
     };
     child.stdout.on('data', (chunk) => capture(chunk, false));
     child.stderr.on('data', (chunk) => capture(chunk, true));
-    const timer = setTimeout(() => child.kill(), timeout);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill();
+    }, timeout);
     // Finish a Docker or provisioning mutation before cleanup inspects ownership. A browser
     // verification may wait for input or a response, so terminate it and wait for its exit.
     const interrupt = () => child.kill();
@@ -614,6 +668,10 @@ export async function run(
       signal?.removeEventListener('abort', interrupt);
       if (signal?.aborted) {
         reject(signal.reason);
+        return;
+      }
+      if (timedOut) {
+        reject(new CommandTimeout(`${path.basename(command)} timed out after ${timeout} ms.`));
         return;
       }
       const stdoutBytes = Buffer.concat(stdoutChunks);
@@ -757,7 +815,13 @@ async function build(state, daemon) {
       `--outputPath=${path.join(state.stateDir, 'web-build')}`,
       '--skip-nx-cache',
     ],
-    { env: { NX_DAEMON: 'false' }, timeout: 1_200_000 },
+    {
+      env: {
+        NX_DAEMON: 'false',
+        ...(state.windowsComparison && { NX_ISOLATE_PLUGINS: 'false', NG_BUILD_MAX_WORKERS: '2' }),
+      },
+      timeout: 1_200_000,
+    },
   );
   const browser = path.join(state.stateDir, 'web-build/browser');
   if (!(await exists(path.join(browser, 'index.csr.html'))))
@@ -850,15 +914,29 @@ async function waitReady(state, coldIdentity = false) {
   let latest = { ready: false };
   let loopback = null;
   while (true) {
-    const result = await tool(state, 'probe', [], { allowFailure: true, timeout: 20_000 });
-    latest = projectProbeResult(result);
+    // A slow Docker CLI can outlive the probe itself. Never trust a killed
+    // process's stdout. Only the read-only probe may retry inside the same budget.
+    try {
+      const result = await tool(state, 'probe', [], {
+        allowFailure: true,
+        timeout: state.windowsComparison ? 60_000 : 20_000,
+      });
+      latest = projectProbeResult(result);
+    } catch (error) {
+      if (!state.windowsComparison || !(error instanceof CommandTimeout)) throw error;
+      latest = { ready: false, exitCode: null, failureClass: 'ProbeTimeout' };
+    }
     loopback = latest.ready ? await loopbackReadiness(state) : null;
     const elapsed = performance.now() - start;
     const appReady = latest.ready && loopback.web.status >= 200 && loopback.web.status < 300;
     if (elapsed < 180_000) appReadyInTime = appReady;
     const identityReady = loopback?.discovery.status >= 200 && loopback.discovery.status < 300;
     const decision = startupDecision(elapsed, coldIdentity, appReadyInTime, appReady, identityReady);
-    if (decision === 'ready') return latest;
+    if (decision === 'ready') {
+      if (state.windowsComparison)
+        process.stdout.write(`Windows comparison Host, UI and Keycloak ready in ${Math.round(elapsed)} ms.\n`);
+      return latest;
+    }
     if (decision === 'expired') break;
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
@@ -1501,6 +1579,7 @@ async function startFresh(mode, stateDir, profile = 'moscow', smallSubnets = fal
     dockerEndpoint: daemon.endpoint,
     dockerId: daemon.id,
   };
+  if (windowsComparisonProfile(state)) state.windowsComparison = true;
   validateStateObject(state);
   const owned = { ...state, stateDir };
   // Check even improbable pre-existing resource name/label collisions before writing state.
@@ -1521,7 +1600,13 @@ async function startFresh(mode, stateDir, profile = 'moscow', smallSubnets = fal
   ]);
   await ensureImages(owned);
   await verifyOwned(owned);
-  await compose(owned, ['up', '-d', '--wait', '--wait-timeout', '120', 'postgres']);
+  const { waitSeconds } = postgresStartup(owned);
+  const databaseStart = performance.now();
+  await compose(owned, ['up', '-d', '--wait', '--wait-timeout', String(waitSeconds), 'postgres']);
+  if (owned.windowsComparison)
+    process.stdout.write(
+      `Windows comparison PostgreSQL ready in ${Math.round(performance.now() - databaseStart)} ms.\n`,
+    );
   await tool(owned, 'schema');
   await compose(owned, ['up', '-d']);
   await waitReady(owned, mode !== 'demo');
@@ -2159,6 +2244,7 @@ async function e2e(profile = 'moscow', smallSubnets = false, optionCatalogue, in
       decemberPackage,
     );
     receipt.stages.start = 'passed';
+    if (state.windowsComparison) receipt.windowsComparison = true;
     receipt.images = JSON.parse(await readFile(path.join(stateDir, 'images.json'), 'utf8'));
     const config = await privateConfiguration(state);
     await mkdir(path.join(stateDir, 'evidence'), { recursive: true });

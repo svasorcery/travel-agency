@@ -22,6 +22,44 @@ button:disabled {
   opacity: 0.65;
   cursor: wait;
 }
+.refine {
+  padding: 1rem;
+  margin-block: 0.75rem 1rem;
+  background: oklch(0.97 0.014 165);
+  border: 1px solid oklch(0.8 0.04 165);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.refine label { font-weight: 650; font-size: 1.1rem; }
+.refine p { margin: .35rem 0; }
+#trip-refinement-help { font-size: .92rem; color: oklch(0.39 0.025 165); }
+.request, .condition, .decisions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  align-items: center;
+  margin-top: .65rem;
+}
+.request input {
+  flex: 1 1 24rem;
+  min-width: 0;
+  padding: .7rem;
+  border-radius: 6px;
+  border: 1px solid oklch(0.59 0.04 165);
+  font: inherit;
+  color: inherit;
+  background: white;
+}
+.refine .primary { background: oklch(0.39 0.075 175); color: white; }
+.condition button { background: transparent; border: 0; padding: 0 .25rem; text-decoration: underline; }
+.answer {
+  border-inline-start: 4px solid oklch(0.48 0.09 165);
+  background: white;
+  padding: .85rem;
+  margin-block: .6rem;
+}
+.answer.conflict { border-color: oklch(0.65 0.14 65); background: oklch(0.98 0.025 85); }
+.answer p:last-child { margin-bottom: 0; }
 .status:empty {
   margin: 0;
 }

@@ -33,6 +33,7 @@ import {
 } from './trip-option-comparison';
 import { TripOptionComparisonExpensesComponent } from './trip-option-comparison-expenses.component';
 import { TripOptionComparisonSummaryComponent } from './trip-option-comparison-summary.component';
+import { type Refinement, refineTrip, reviewOptions, walkDay } from './trip-option-refinement';
 import { rowProblem } from './trips-rules-review';
 import { TripsStateService } from './trips-state.service';
 
@@ -46,6 +47,8 @@ type PreviewState = {
   comparison?: TripComparison;
   estimates?: TripExpenseEstimates[];
   choice?: number;
+  refinement?: Refinement;
+  pendingRefinement?: boolean;
 };
 @Component({
   selector: 'app-trips-option-preview',
@@ -105,6 +108,11 @@ export class TripsOptionPreviewComponent {
   readonly comparedOptions = computed(
     () => this.view()?.comparison?.items.flatMap((item) => (item.preview.option ? [item.preview.option] : [])) ?? [],
   );
+  readonly walkDay = walkDay;
+  readonly assessment = computed(() => {
+    const view = this.view();
+    return view?.refinement ? reviewOptions(this.comparedOptions(), view.choice, view.refinement) : null;
+  });
   readonly names = computed(() => comparisonNames(this.comparedOptions()));
   readonly savingDifference = computed(() => savings(this.comparedOptions()));
   readonly expenseEstimatesForSave = computed(() => {
@@ -288,16 +296,66 @@ export class TripsOptionPreviewComponent {
     estimates[index] = { ...estimates[index], [kind]: value };
     this.attempt.set({ ...view, estimates });
   }
+  editRefinement(field: HTMLInputElement): void {
+    const view = this.view();
+    if (!view?.comparison || this.editor.optionSave.phase()) return;
+    const pendingRefinement = field.value.trim().length > 0;
+    if (!!view.pendingRefinement !== pendingRefinement) this.attempt.set({ ...view, pendingRefinement });
+  }
+  cancelRefinement(field: HTMLInputElement): void {
+    field.value = '';
+    this.editRefinement(field);
+    field.focus();
+  }
+  refinementKey(event: KeyboardEvent, field: HTMLInputElement): void {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    if (!(event.repeat || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey)) this.refine(field);
+  }
+  refine(field: HTMLInputElement): void {
+    const view = this.view();
+    if (!view?.comparison?.items.length || this.editor.optionSave.phase()) return;
+    const refinement = refineTrip(field.value, view.refinement?.days ?? []);
+    field.value = '';
+    this.attempt.set({ ...view, refinement, pendingRefinement: false });
+  }
+  releaseWalk(day: number): void {
+    const view = this.view();
+    if (!view?.refinement || view.pendingRefinement || this.editor.optionSave.phase()) return;
+    const days = view.refinement.days.filter((d) => d !== day);
+    this.attempt.set({ ...view, refinement: { days, state: 'review' } });
+  }
+  conflicts(index: number): boolean {
+    return !!this.assessment()?.missing[index]?.length;
+  }
   choose(index: number): void {
     const view = this.view(),
       item = view?.comparison?.items[index];
-    if (!view || !item || this.editor.optionSave.phase()) return;
-    this.attempt.set({ ...view, choice: index, result: item.preview, selection: item.selection });
+    if (!view || !item?.selection || view.pendingRefinement || this.editor.optionSave.phase() || this.conflicts(index))
+      return;
+    if (Date.parse(item.selection.expiresAtUtc) <= Date.now()) {
+      this.expire(view);
+      return;
+    }
+    this.attempt.set({
+      ...view,
+      choice: index,
+      result: item.preview,
+      selection: item.selection,
+      refinement: view.refinement && { ...view.refinement, state: 'chosen' },
+    });
   }
   async save(): Promise<void> {
     const view = this.view();
     const estimates = this.expenseEstimatesForSave();
-    if (!view?.selection || !view.result?.option || estimates === null) return;
+    if (
+      !view?.selection ||
+      view.pendingRefinement ||
+      !view.result?.option ||
+      estimates === null ||
+      (view.choice !== undefined && this.conflicts(view.choice))
+    )
+      return;
     if (Date.parse(view.selection.expiresAtUtc) <= Date.now()) {
       this.expire(view);
       return;

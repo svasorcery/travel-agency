@@ -165,6 +165,21 @@ whole journey yourself.
 node tools/trips/local-stack.mjs e2e --profile compare-spb-options --small-subnets --inspect
 ```
 
+For a new `compare-spb-options` workspace on Docker Desktop's local Windows
+named pipe, the launcher records `windowsComparison` in its owned state. It
+allows up to 420 seconds for the initial PostgreSQL TCP check, including a
+300-second health check start period. A slow read-only Docker probe can take
+up to 60 seconds and can retry within the existing readiness window. The
+Host and web UI must still be ready within 180 seconds. Only a cold Keycloak
+can take up to 360 seconds. No application request is retried by this setup.
+
+The Windows Host copies the published Petersburg v1 map into a 2 MiB tmpfs
+on each start, compares it with the original and removes write permissions.
+The application still validates the pinned map and uses its two-second
+calculation limit. A mismatch fails startup. The launcher limits the Angular
+build to two workers and loads Nx plugins in-process for this profile.
+Existing workspaces retain their recorded layout.
+
 Open the printed loopback URL and sign in with a fictional account from the
 printed credentials file. Keep the terminal open while using the demo. Enter
 or Ctrl+C closes it and removes this disposable workspace, including its plans.
@@ -181,6 +196,25 @@ For two adults the 09:00 arrival costs 24,000 RUB including one hotel night.
 The 20:00 arrival costs 18,000 RUB. Both return at 18:00 on Sunday and allow
 a morning walk. The earlier arrival also allows a Saturday walk. Choose a card
 and press **Сохранить поездку** separately. Reopen it from **Сохранённые**.
+
+Before saving, choose the morning card and use **Что изменить в поездке?**
+Enter «Хочу дешевле, но сохрани прогулку в субботу» and press Enter. The evening
+flight saves 6,000 RUB on flights and accommodation, but leaves no Saturday
+walk. The morning card stays selected. Choose **Оставить исходный вариант**.
+
+For the second example, explicitly remove the Saturday condition with **Снять
+условие**. Enter «Хочу дешевле, но сохрани прогулку в воскресенье». The evening
+option retains a Sunday walk and loses Saturday. Choose **Выбрать за 18 000 ₽**
+to switch cards. Only **Сохранить поездку** saves the selected journey.
+
+Typing a new request suspends selection and saving. Press plain Enter or
+**Проверить** to check it. **Отменить ввод** restores the last decision.
+Shift+Enter leaves the draft in place. Correct invalid estimates before
+saving. An expired selection requires a new comparison.
+
+The browser checks scheduled stops by weekday, not identical routes. It uses
+only the current cards. Requests and walk conditions are temporary. Starting
+a new comparison clears them. Meals and transfers remain separate estimates.
 
 The original 28–30 October offers remain available for weekday requests.
 Those dates conflict with a weekend request. **Указать другие даты** keeps

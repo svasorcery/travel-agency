@@ -5,7 +5,7 @@ import { TripOptionComparisonSummaryComponent } from './trip-option-comparison-s
 
 export const optionLabels = {
   singleDisplayedMatch: 'По этим условиям показываем один вариант.',
-  alternativeMatch: 'Также подходит под ваши условия.',
+  alternativeMatch: 'Другой вариант по исходным параметрам поездки.',
   directionUnsupported: 'Пример доступен для поездки из Москвы в Санкт-Петербург и обратно.',
   dateRangeUnsupported: 'Для примера выберите два или три календарных дня с одной или двумя ночами.',
   groupUnsupported: 'В одной комнате примера могут разместиться один или два взрослых.',
