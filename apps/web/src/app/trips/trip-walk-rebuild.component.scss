@@ -1,5 +1,5 @@
 :host{display:block;min-width:0}
-section{padding:clamp(.8rem,2vw,1.3rem);margin-block:.75rem 1rem;border:1px solid #a7c7bc;background:white;border-radius:10px;overflow-wrap:anywhere;line-height:1.45}
+:host > section,.event-option{padding:clamp(.8rem,2vw,1.3rem);margin-block:.75rem 1rem;border:1px solid #a7c7bc;background:white;border-radius:10px;overflow-wrap:anywhere;line-height:1.45}
 header,.actions,.place,.marks{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}
 header,.place{justify-content:space-between}
 .eyebrow,small{display:block;color:#42635c;letter-spacing:.08em;font-size:.75rem;font-weight:650;text-transform:uppercase}

@@ -90,7 +90,7 @@
       <p class="hint">Перелёт и проживание за всю группу, без питания и трансфера. Прогулки рассчитаны с дорогой до гостиницы.</p>
     }
     @if (result()) {
-    <div #comparison id="walk-comparison" class="compare" role="region" aria-label="Сравнение программ" tabindex="-1" data-walk-compare>
+    <section #comparison id="walk-comparison" class="compare" aria-label="Сравнение программ" tabindex="-1" data-walk-compare>
       @if (plan.previous?.hotelEvent && !plan.hotelEvent) {<p class="hint">В новой программе нет события в гостинице.</p>}
       <div class="head">
         <div><small>{{ plan.previous ? 'Принятый' : 'Исходный' }}</small><strong>{{price(original())}}</strong>{{names()[base()]}}</div>
@@ -106,7 +106,7 @@
           </div>
         </div>
       }
-    </div>
+    </section>
     @if (difference(); as cost) {
       <p class="delta">Перелёт и проживание {{ cost.cheaper === 1 ? 'дешевле' : 'дороже' }} на {{cost.amount}}.</p>
     }
