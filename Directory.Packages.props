@@ -15,6 +15,8 @@
         <PackageVersion Include="Aspire.Hosting.Redis" Version="13.4.6" />
         <!-- Aspire -> StreamJsonRpc needs the compatible fix for GHSA-qhrr-8q5h-9q3h. -->
         <PackageVersion Include="MessagePack" Version="2.5.307" />
+        <!-- Aspire.Hosting and WireMock.Net.OpenApiParser bring in YamlDotNet 18.1.0 (GHSA-r5w3-c3gf-w53h). -->
+        <PackageVersion Include="YamlDotNet" Version="18.1.2" />
         <PackageVersion Include="Aspire.Hosting.Nats" Version="13.2.1" />
         <!-- Keep the existing preview integration; its Hosting dependency accepts the patched AppHost version. -->
         <PackageVersion Include="Aspire.Hosting.Keycloak" Version="13.4.6-preview.1.26319.6" />
