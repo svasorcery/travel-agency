@@ -154,3 +154,21 @@ In Testing, enable `Trips:OptionComparison:Enabled` alongside the Petersburg pre
 An `options` response contains one or two distinct cards in rank order and an empty reasons array. Both `noMatch` and `unsupported` carry reasons and an empty `items` array. Each `{ preview, selection }` item describes one trip. When `Trips:SavedOptions:Enabled` is active, one readiness check for the response has up to one additional second. Each savable card receives its own selection and future plan ID. If the check fails or selections would increase the response above 128 KiB, both cards remain readable with null selections. Each preview is limited to 32 KiB.
 
 The ordinary POST `/api/trips/option-preview` uses catalogue A or B and retains its optional `X-Trips-Option-Save: 1` header. POST `/api/trips/saved-options` saves the card bound to the supplied selection. History reads support A, B and C after preview, comparison and saving are switched off.
+
+### Rebuild displayed walks
+
+POST `/api/trips/option-comparison/rebuild` has the same Testing, owner, no-store,
+4096-byte, admission and calculation limits. Its body contains `brief` and
+`walk`. The latter specifies `flightId`, `hotelId`, `pinned`, `excluded` and
+`walkDates`. Supply 1–24 distinct place IDs in total and up to three distinct
+in-trip ISO dates. The browser sends the displayed target IDs and local
+decisions only. Free text and earlier selection tokens stay out of this request.
+
+The planner rechecks the offer, cost, transfers and walking windows from
+the configured catalogue and dated evidence. It considers alternative paths
+across days, preserving the pace, required walking days and unique visits.
+Place pins apply to the trip as a whole. A successful response contains
+one validated card with its own optional selection. Infeasible walks return
+`noMatch` with `noWalks`. A malformed constraint set is rejected. Acceptance
+and saving remain separate actions. The saved snapshot needs no live data
+to reopen. [Try the weekend example](../../tools/trips/README.md#compare-two-petersburg-journeys-and-reopen-the-saved-choice).

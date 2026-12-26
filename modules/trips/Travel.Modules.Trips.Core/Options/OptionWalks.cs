@@ -43,12 +43,102 @@ internal sealed class OptionWalks(
         return days;
     }
 
+    // Keep every feasible path for each date. Committing to the best single day
+    // can consume a place needed to complete another day's only feasible path.
+    public OptionDay[]? Rebuild(WalkWindows windows, WalkRebuild request, CancellationToken token)
+    {
+        var count = brief.EndDate.DayNumber - brief.StartDate.DayNumber + 1;
+        var result = new OptionDay[count];
+        var choices = new List<OptionDay>[count];
+        var excluded = request.Excluded.ToHashSet(StringComparer.Ordinal);
+        var required = request.Pinned.ToHashSet(StringComparer.Ordinal);
+        var remainingCapacity = new int[count + 1];
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        for (var index = count - 1; index >= 0; index--)
+        {
+            var date = brief.StartDate.AddDays(index);
+            var window = windows.For(index, count);
+            var routes = new List<OptionDay>();
+            var best = SelectDay(date, window, excluded, [], token, routes);
+            if (!request.WalkDates.Contains(date))
+            {
+                var transfer = OptionHotelWalks.MinimumMinutes(december);
+                var free = new StopWindow(window.Start + transfer, window.End - transfer);
+                routes.Add(
+                    best.Stops.Count == 0
+                        ? best
+                        : new OptionDay(
+                            date,
+                            free.StartText,
+                            free.EndText,
+                            [],
+                            0,
+                            "noEligibleStops"
+                        )
+                );
+            }
+            if (routes.Count == 0)
+                return null;
+            choices[index] = routes;
+            remainingCapacity[index] =
+                remainingCapacity[index + 1] + routes.Max(day => day.Stops.Count);
+        }
+        return Fit(0, required.Count, []) ? result : null;
+
+        bool Fit(int index, int missing, HashSet<string> covered)
+        {
+            token.ThrowIfCancellationRequested();
+            if (missing > remainingCapacity[index])
+                return false;
+            if (index == count)
+                return used.Count > 0 && missing == 0;
+
+            // Prefer a complete day, new interests and more stops, then less walking.
+            // Source traversal is stable for ties. Never drop a pin to improve a score.
+            var candidates = choices[index]
+                .Where(day =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    return !day.Stops.Any(s => used.Contains(s.Id))
+                        && missing - day.Stops.Count(s => required.Contains(s.Id))
+                            <= remainingCapacity[index + 1];
+                })
+                .OrderByDescending(day => day.Stops.Count > 0)
+                .ThenByDescending(day =>
+                    brief.Interests.Count(i =>
+                        !covered.Contains(i) && day.Stops.Any(s => pois[s.Id].Tags.Contains(i))
+                    )
+                )
+                .ThenByDescending(day => day.Stops.Count)
+                .ThenBy(day => day.Stops.Sum(s => s.WalkFromPreviousMinutes));
+            foreach (var day in candidates)
+            {
+                var next = new HashSet<string>(covered, StringComparer.Ordinal);
+                var added = 0;
+                foreach (var stop in day.Stops)
+                {
+                    if (required.Contains(stop.Id))
+                        added++;
+                    used.Add(stop.Id);
+                    next.UnionWith(pois[stop.Id].Tags);
+                }
+                result[index] = day;
+                if (Fit(index + 1, missing - added, next))
+                    return true;
+                foreach (var stop in day.Stops)
+                    used.Remove(stop.Id);
+            }
+            return false;
+        }
+    }
+
     private OptionDay SelectDay(
         DateOnly date,
         StopWindow window,
         HashSet<string> used,
         HashSet<string> covered,
-        CancellationToken token
+        CancellationToken token,
+        List<OptionDay>? routes = null
     )
     {
         var minimum = OptionHotelWalks.MinimumMinutes(december);
@@ -131,10 +221,20 @@ internal sealed class OptionWalks(
                 covered.Contains(i) || path.Any(s => pois[s.Id].Tags.Contains(i))
             );
             // DFS visits stable POI-ID sequences in lexical order; retain the first exact tie.
-            if (
-                OptionHotelWalks.Minutes(id, december) is { } back
-                && end + back <= window.End
-                && (
+            if (OptionHotelWalks.Minutes(id, december) is { } back && end + back <= window.End)
+            {
+                var available = new StopWindow(programmeStart, window.End - back);
+                routes?.Add(
+                    new OptionDay(
+                        date,
+                        available.StartText,
+                        available.EndText,
+                        path.ToArray(),
+                        duration,
+                        null
+                    )
+                );
+                if (
                     coverage > bestCoverage
                     || coverage == bestCoverage
                         && (
@@ -142,13 +242,13 @@ internal sealed class OptionWalks(
                             || path.Count == best.Length && walking < bestWalk
                         )
                 )
-            )
-            {
-                best = path.ToArray();
-                bestCoverage = coverage;
-                bestWalk = walking;
-                bestDuration = duration;
-                bestWindow = new(programmeStart, window.End - back);
+                {
+                    best = path.ToArray();
+                    bestCoverage = coverage;
+                    bestWalk = walking;
+                    bestDuration = duration;
+                    bestWindow = available;
+                }
             }
             if (path.Count < limits.Stops)
                 foreach (var edge in outgoing[id])

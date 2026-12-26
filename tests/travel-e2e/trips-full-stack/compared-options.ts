@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
 import { type BrowserContext, expect, type Locator, type Page } from '@playwright/test';
 import type { TripOptionPreview } from '@travel/api-client';
-import { observeOptionComparisonResponse, observeSavedOptionResponse } from './candidate-response';
+import {
+  observeOptionComparisonResponse,
+  observeSavedOptionResponse,
+  observeWalkRebuildResponse,
+} from './candidate-response';
 import { observeResponse } from './response-observation';
 import {
   checkedBoundaries,
@@ -95,6 +99,78 @@ async function rendered(card: Locator, preview: TripOptionPreview, catalogue: 'C
   await expect(card).toContainText(/трансфер/i);
 }
 
+const rebuildPath = comparison + '/rebuild';
+const placesRequest = 'Хочу дешевле, но обязательно оставь Арку Главного штаба и Певческий мост';
+
+async function verifyWalkRebuild(page: Page, brief: unknown, early: Item, late: Item) {
+  const request = page.locator('#trip-refinement');
+  await request.fill(placesRequest);
+  await request.press('Enter');
+  const pin = (id: string) => page.locator(`[data-walk-place="${id}"] [data-pin]`);
+  const staff = 'spb-general-staff',
+    bridge = 'spb-pevchesky-bridge',
+    green = 'spb-green-bridge';
+  await expect(pin(staff)).toHaveAttribute('aria-pressed', 'true');
+  await expect(pin(bridge)).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-walk-target="1"]')).toHaveAttribute('aria-pressed', 'true');
+  const calculate = () =>
+    observeWalkRebuildResponse<{ outcome: string; reasons: string[]; items: Item[] }>(page, () =>
+      page.locator('#trip-walk-submit').click(),
+    );
+  await pin(green).click();
+  const conflict = await calculate();
+  expect(conflict.response.headers()['cache-control']).toContain('no-store');
+  expect(conflict.body).toEqual({ outcome: 'noMatch', reasons: ['noWalks'], items: [] });
+  await expect(page.locator('#trip-walk-message')).toContainText('не больше 2');
+  await expect(page.locator('#trip-option-save, #trip-walk-accept')).toHaveCount(0);
+  await expect(pin(staff)).toHaveAttribute('aria-pressed', 'true');
+  await page.locator(`[data-walk-place="${green}"] [data-exclude]`).click();
+  const rebuilt = await calculate();
+  expect(rebuilt.response.headers()['cache-control']).toContain('no-store');
+  expect(rebuilt.response.request().postDataJSON()).toEqual({
+    brief,
+    walk: {
+      flightId: 'RT6',
+      hotelId: 'H4',
+      pinned: [staff, bridge],
+      excluded: [green],
+      walkDates: ['2026-11-01'],
+    },
+  });
+  expect(rebuilt.body.items).toHaveLength(1);
+  const item = rebuilt.body.items[0];
+  const option = item.preview.option;
+  if (!option || !item.selection) throw new Error('No savable rebuilt journey');
+  expect(option.flight).toEqual(late.preview.option?.flight);
+  expect(option.hotel).toEqual(late.preview.option?.hotel);
+  expect(option.price).toEqual(late.preview.option?.price);
+  expect(option.days[0].stops).toHaveLength(0);
+  expect(option.days[1].stops.map((s) => s.id).sort()).toEqual([staff, bridge]);
+  expect(option.days[1].stops.some((s) => s.id === green)).toBe(false);
+  for (const previous of [early, late]) {
+    expect(item.selection.selectionToken === previous.selection.selectionToken).toBe(false);
+    expect(item.selection.tripId === previous.selection.tripId).toBe(false);
+    expect(JSON.stringify(option) === JSON.stringify(previous.preview.option)).toBe(false);
+  }
+  await expect(page.locator('[data-walk-compare]')).toContainText('Без прогулки');
+  await expect(page.locator('#walk-heading')).toBeFocused();
+  await expect(page.locator('#walk-heading')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('[data-walk-compare] .lost')).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('#trip-option-save')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('app-trip-walk-rebuild details summary').click();
+  await rendered(page.locator('#trip-rebuilt'), item.preview, 'C');
+  await page.locator('#trip-walk-accept').press('Enter');
+  await expect(page.locator('#trip-option-save')).toBeEnabled();
+  await page.locator('#trip-walk-edit').click();
+  await pin(green).click();
+  await expect(page.locator('#trip-option-save')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Вернуться к принятой программе' }).click();
+  await expect(page.locator('#trip-option-save')).toBeEnabled();
+  await expect(page.locator('app-trip-walk-rebuild .checks')).toContainText('Исключено · Зелёный мост');
+  return item;
+}
+
 export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) => void, open: Open) {
   // eslint-disable-next-line @nx/enforce-module-boundaries -- Only the launcher has the owned container identities.
   const stack = await import('../../../tools/trips/local-stack.mjs');
@@ -107,7 +183,7 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   const texts = ruleFixtureText(state.id, state.e2eProfile);
   const saturday = 'Хочу дешевле, но сохрани прогулку в субботу';
   const sunday = 'Хочу дешевле, но сохрани прогулку в воскресенье';
-  const privateValues: string[] = december ? [] : [saturday, sunday];
+  const privateValues: string[] = december ? [] : [saturday, sunday, placesRequest];
   const tripFacts: string[] = [];
   const boundary = async () => checkedBoundaries(await ruleBoundaryFacts(state, [...privateValues, ...tripFacts]));
   const checkPrivateStorage = async (session: Session) => {
@@ -337,9 +413,19 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   }
   expect(activePosts).toEqual([...parsePosts, 'POST ' + comparison]);
   expect(requests.leaks).toBe(0);
+  if (!december) await earlyControl.check();
+  const chosen = december ? late : await verifyWalkRebuild(page, brief, early, late);
+  if (!december) privateValues.push(chosen.selection.selectionToken);
+  const expectedPosts = [
+    ...parsePosts,
+    'POST ' + comparison,
+    ...(december ? [] : ['POST ' + rebuildPath, 'POST ' + rebuildPath]),
+  ];
+  expect(activePosts).toEqual(expectedPosts);
   const compared = await boundary();
   expect(compared.observer).toMatchObject({
     comparisons: before.observer.comparisons + 1,
+    rebuilds: december ? 0 : 2,
     parses,
     previews: 0,
     saves: 0,
@@ -348,7 +434,7 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   const hidden = { ...texts, needles: [...texts.needles, ...privateValues] };
   await privateBrowser(page, hidden, true);
   await checkPrivateStorage(owner);
-  const id = late.selection.tripId;
+  const id = chosen.selection.tripId;
   const saved = await observeResponse(
     page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === save),
     () => saveButton.press('Enter'),
@@ -357,13 +443,13 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   expect((await saved.json()).tripId === id).toBe(true);
   expect(saved.headers()['location'] === '/api/trips/' + id).toBe(true);
   const body = saved.request().postDataJSON();
-  expect(body.selectionToken === late.selection.selectionToken).toBe(true);
+  expect(body.selectionToken === chosen.selection.selectionToken).toBe(true);
   expect(
     Object.keys(body).every((k) => k === 'selectionToken' || k === 'title' || (december && k === 'expenseEstimates')),
   ).toBe(true);
   if (december) expect(body.expenseEstimates).toEqual({ meals: '4500.00', transfers: '0.00' });
   await expect(page.locator('#trip-saved-option')).toBeVisible();
-  expect(activePosts).toEqual([...parsePosts, 'POST ' + comparison, 'POST ' + save]);
+  expect(activePosts).toEqual([...expectedPosts, 'POST ' + save]);
   expect(requests.leaks).toBe(0);
   await checkPrivateStorage(owner);
   const stored = await counts(id);
@@ -419,8 +505,8 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   expect(read.response.headers()['cache-control']).toContain('no-store');
   const { savedOption } = read.body;
   expect(savedOption).toMatchObject({ version: 1, brief });
-  expect(savedOption.preview).toEqual(late.preview);
-  await rendered(cold.page.locator('#trip-saved-option'), late.preview, catalogue);
+  expect(savedOption.preview).toEqual(chosen.preview);
+  await rendered(cold.page.locator('#trip-saved-option'), chosen.preview, catalogue);
   const restoredExpenses = december ? await savedExpenseFields(cold.page, '4500.00', '0.00', '4500.00') : null;
   const endRead = await boundary();
   expect(endRead.observer).toMatchObject({
@@ -484,7 +570,10 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
       weekendRetained: true,
       travelDates: [brief.startDate, brief.endDate],
       subtotals: captured.body.items.map((item) => item.preview.option?.price.knownSubtotal),
-      chosenArrival: late.preview.option?.flight.outbound.arrivesAt.slice(11, 16),
+      chosenArrival: chosen.preview.option?.flight.outbound.arrivesAt.slice(11, 16),
+      explicitRebuilds: activePosts.filter((p) => p === 'POST ' + rebuildPath).length,
+      conflictPreserved: true,
+      rebuiltStopsMatched: true,
     }),
     ...(december && {
       catalogue: 'D',

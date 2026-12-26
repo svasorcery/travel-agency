@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "id": "95f2665d967f409892b80d917810704b",
+  "startedAtUtc": "2026-12-26T15:47:44.541Z",
+  "applicationAsOfUtc": null,
+  "e2eProfile": "compare-spb-options",
+  "networkPrefixLength": 24,
+  "stages": {
+    "discovery": "passed",
+    "start": "passed",
+    "browser": "passed",
+    "cleanup": "passed"
+  },
+  "source": {
+    "head": "5659009bc9a8e8de7ab28b961f091714cdeef865",
+    "dirty": true,
+    "worktreeDeltaSha256": "57b55ebdec39411fc956c4b24b331ae96c9cb8dbad12195649bf090d58c1c14b",
+    "fingerprintMethod": "raw-git-diff-and-sorted-untracked-bytes-v2"
+  },
+  "windowsComparison": true,
+  "images": {
+    "aspnet": {
+      "reference": "mcr.microsoft.com/dotnet/aspnet@sha256:0fa044f682cb7d93a5a90401a00c626c66f7b00b86922be9441f869eae039f80",
+      "id": "sha256:0fa044f682cb7d93a5a90401a00c626c66f7b00b86922be9441f869eae039f80"
+    },
+    "postgres": {
+      "reference": "pgvector/pgvector@sha256:7ae6051efd0e60444282c27c7e141af07f322ce033300e727a49c3dd11075e38",
+      "id": "sha256:7ae6051efd0e60444282c27c7e141af07f322ce033300e727a49c3dd11075e38"
+    },
+    "keycloak": {
+      "reference": "quay.io/keycloak/keycloak@sha256:0aae0de7fca85525f727d3354df17896092de8bb26ae4c12d89c77e5df8cbce4",
+      "id": "sha256:0aae0de7fca85525f727d3354df17896092de8bb26ae4c12d89c77e5df8cbce4"
+    },
+    "redis": {
+      "reference": "redis@sha256:ac3952901c5dbd489bfd5ec41a69337894f768a6ecbbfdb9358eebe282d08a89",
+      "id": "sha256:ac3952901c5dbd489bfd5ec41a69337894f768a6ecbbfdb9358eebe282d08a89"
+    },
+    "nats": {
+      "reference": "nats@sha256:8d4a33b617f0bb535fd6abd2ed251bb1afabb0cb656c97be0adfb378e6e7591a",
+      "id": "sha256:8d4a33b617f0bb535fd6abd2ed251bb1afabb0cb656c97be0adfb378e6e7591a"
+    },
+    "caddy": {
+      "reference": "caddy@sha256:d8542f48d34a9cf4e4c11a478865229840e87e4c96ea3f439101f31a5d35f75f",
+      "id": "sha256:d8542f48d34a9cf4e4c11a478865229840e87e4c96ea3f439101f31a5d35f75f"
+    }
+  },
+  "finishedAtUtc": "2026-12-26T16:05:48.168Z",
+  "containersBeforeCleanup": [
+    {
+      "service": "host",
+      "containerId": "8489af69cec4ec8090006b008b291d7f6fd07aef69186f3f5dcf97a9b9ab8b22",
+      "running": true,
+      "pid": 71291,
+      "exitCode": 0,
+      "oomKilled": false,
+      "startedAt": "2026-12-26T16:03:41.979529234Z",
+      "finishedAt": "0001-01-01T00:00:00Z"
+    },
+    {
+      "service": "ingress",
+      "containerId": "91032ccbdf4e060237ed1114abe42193c4e05e1dcf49837eaa771044a0cbef04",
+      "running": true,
+      "pid": 71665,
+      "exitCode": 0,
+      "oomKilled": false,
+      "startedAt": "2026-12-26T16:03:43.797548151Z",
+      "finishedAt": "2026-12-26T16:02:30.255003111Z"
+    },
+    {
+      "service": "redis",
+      "containerId": "fe869072f476039023d7e96f4317ecf66a6b7e8ca12e83e8912ccea63cd70137",
+      "running": true,
+      "pid": 69465,
+      "exitCode": 0,
+      "oomKilled": false,
+      "startedAt": "2026-12-26T16:03:32.644927063Z",
+      "finishedAt": "2026-12-26T16:02:35.121502957Z"
+    },
+    {
+      "service": "keycloak",
+      "containerId": "893ec1f13fad7d280bf25ff1d5d35365201131644b8ae27855850c3d7739994e",
+      "running": true,
+      "pid": 70544,
+      "exitCode": 0,
+      "oomKilled": false,
+      "startedAt": "2026-12-26T16:03:38.912438143Z",
+      "finishedAt": "2026-12-26T16:02:36.239872963Z"
+    },
+    {
+      "service": "nats",
+      "containerId": "01a94a1fe6bd7239ac9d1a5e842e581a2188f746e20ff8cfa8c56e3ca677e4a7",
+      "running": true,
+      "pid": 68090,
+      "exitCode": 0,
+      "oomKilled": false,
+      "startedAt": "2026-12-26T16:03:25.296102977Z",
+      "finishedAt": "2026-12-26T16:02:35.006675466Z"
+    },
+    {
+      "service": "postgres",
+      "containerId": "0755f3d68d25f188c32af786585be40de9843d80eef3ae2db6e01ecba9188acf",
+      "running": true,
+      "pid": 68711,
+      "exitCode": 0,
+      "oomKilled": false,
+      "startedAt": "2026-12-26T16:03:28.694726849Z",
+      "finishedAt": "2026-12-26T16:02:44.816250065Z"
+    }
+  ]
+}

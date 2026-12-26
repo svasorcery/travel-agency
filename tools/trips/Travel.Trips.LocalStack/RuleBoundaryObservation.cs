@@ -26,6 +26,7 @@ public sealed class RuleBoundaryObservation : IStartupFilter, IDisposable
         parses,
         previews,
         comparisons,
+        rebuilds,
         saves,
         reads;
     private static readonly ActivitySource ControlTrace = new("Travel.Trips.LocalStack.Control");
@@ -109,6 +110,8 @@ public sealed class RuleBoundaryObservation : IStartupFilter, IDisposable
                             Interlocked.Increment(ref previews);
                         if (path.Value == "/api/trips/option-comparison")
                             Interlocked.Increment(ref comparisons);
+                        if (path.Value == "/api/trips/option-comparison/rebuild")
+                            Interlocked.Increment(ref rebuilds);
                         if (path == "/api/trips/saved-options")
                             Interlocked.Increment(ref saves);
                     }
@@ -167,6 +170,7 @@ public sealed class RuleBoundaryObservation : IStartupFilter, IDisposable
                         parses = Interlocked.Read(ref parses),
                         previews = Interlocked.Read(ref previews),
                         comparisons = Interlocked.Read(ref comparisons),
+                        rebuilds = Interlocked.Read(ref rebuilds),
                         saves = Interlocked.Read(ref saves),
                         reads = Interlocked.Read(ref reads),
                     }

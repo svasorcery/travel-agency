@@ -50,6 +50,12 @@ public sealed class TripOptionHttpTests
         using var post = await fixture.Client.PostAsync(Path, Body("malformed"), Ct);
         using var compare = await fixture.Client.PostAsync(Comparison, Body("malformed"), Ct);
         compare.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        using var rebuild = await fixture.Client.PostAsync(
+            Comparison + "/rebuild",
+            Body("malformed"),
+            Ct
+        );
+        rebuild.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         discovery.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         post.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         fixture.Authentication.Calls.ShouldBe(0);
@@ -229,6 +235,81 @@ public sealed class TripOptionHttpTests
         using var absent = JsonDocument.Parse(await adjacent.Content.ReadAsByteArrayAsync(Ct));
         absent.RootElement.GetProperty("outcome").GetString().ShouldBe("noMatch");
         absent.RootElement.GetProperty("items").GetArrayLength().ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task Rebuild_recalculates_the_exact_weekend_pair_and_rejects_conflicts_without_writes()
+    {
+        await using var fixture = await Start("B");
+        const string url = Comparison + "/rebuild";
+        var brief = Brief.Replace("2026-10-28", "2026-10-31").Replace("2026-10-30", "2026-11-01");
+        var request =
+            brief[..^1]
+            + """
+                ,"walk":{"flightId":"RT6","hotelId":"H4","pinned":["spb-general-staff","spb-pevchesky-bridge"],"excluded":["spb-green-bridge"],"walkDates":["2026-11-01"]}}
+                """;
+        using var success = await fixture.Client.PostAsync(url, Body(request), Ct);
+        success.StatusCode.ShouldBe(HttpStatusCode.OK);
+        success.Headers.CacheControl!.NoStore.ShouldBeTrue();
+        using var result = JsonDocument.Parse(await success.Content.ReadAsByteArrayAsync(Ct));
+        var item = result.RootElement.GetProperty("items").EnumerateArray().Single();
+        var card = item.GetProperty("preview").GetProperty("option");
+        card.GetProperty("flight").GetProperty("id").GetString().ShouldBe("RT6");
+        card.GetProperty("price").GetProperty("knownSubtotal").GetString().ShouldBe("18000.00");
+        var days = card.GetProperty("days");
+        days[0].GetProperty("stops").GetArrayLength().ShouldBe(0);
+        days[1]
+            .GetProperty("stops")
+            .EnumerateArray()
+            .Select(s => s.GetProperty("id").GetString())
+            .Order()
+            .ShouldBe(["spb-general-staff", "spb-pevchesky-bridge"]);
+        var excludeOnly = request.Replace("""["spb-general-staff","spb-pevchesky-bridge"]""", "[]");
+        using var changed = await fixture.Client.PostAsync(url, Body(excludeOnly), Ct);
+        changed.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var changedJson = JsonDocument.Parse(await changed.Content.ReadAsByteArrayAsync(Ct));
+        changedJson.RootElement.GetProperty("items").GetArrayLength().ShouldBe(1);
+        changedJson.RootElement.GetRawText().ShouldNotContain("spb-green-bridge");
+        foreach (
+            var conflict in new[]
+            {
+                request.Replace("""["2026-11-01"]""", """["2026-10-31"]"""),
+                request.Replace(
+                    """["spb-general-staff","spb-pevchesky-bridge"]""",
+                    """["spb-general-staff","spb-pevchesky-bridge","spb-stroganov-palace"]"""
+                ),
+                request.Replace("null", "\"17000\""),
+            }
+        )
+        {
+            using var failed = await fixture.Client.PostAsync(url, Body(conflict), Ct);
+            failed.StatusCode.ShouldBe(HttpStatusCode.OK);
+            using var none = JsonDocument.Parse(await failed.Content.ReadAsByteArrayAsync(Ct));
+            none.RootElement.GetProperty("outcome").GetString().ShouldBe("noMatch");
+            none.RootElement.GetProperty("items").GetArrayLength().ShouldBe(0);
+        }
+        foreach (
+            var invalid in new[]
+            {
+                brief,
+                request.Replace("spb-green-bridge", "spb-general-staff"),
+                request.Replace("spb-green-bridge", "unknown"),
+                request.Replace("RT6", "unknown"),
+                request.Replace("walkDates", "text"),
+                request.Replace("walkDates\":", "walkDates\":[],\"walkDates\":"),
+                request.Replace("""["2026-11-01"]""", """["2026-11-02"]"""),
+            }
+        )
+        {
+            using var rejected = await fixture.Client.PostAsync(url, Body(invalid), Ct);
+            rejected.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        }
+        using var wrongRoute = await fixture.Client.PostAsync(Comparison, Body(request), Ct);
+        wrongRoute.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        fixture.Store.Rows.ShouldBeEmpty();
+        fixture.Client.DefaultRequestHeaders.Remove("X-Trips-Owner");
+        using var anonymous = await fixture.Client.PostAsync(url, Body(request), Ct);
+        anonymous.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
 
     [Fact]

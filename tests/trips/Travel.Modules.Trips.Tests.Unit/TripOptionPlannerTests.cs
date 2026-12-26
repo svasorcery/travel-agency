@@ -167,6 +167,146 @@ public sealed class TripOptionPlannerTests
     }
 
     [Fact]
+    public void Rebuild_keeps_places_once_and_never_uses_an_excluded_stop()
+    {
+        var brief = TripBrief.Create(Input).Value;
+        var catalogue = FictionalOptionCatalogue.For("C", brief);
+        var ct = TestContext.Current.CancellationToken;
+        var request = new WalkRebuild(
+            "RT2",
+            "H1",
+            ["p0", "p1"],
+            ["p4"],
+            [brief.StartDate.AddDays(1)]
+        );
+        var result = OptionPlanner.Rank(brief, Facts, AsOf, catalogue, true, ct, request).Value;
+        var option = result.First.Option.ShouldNotBeNull();
+        result.Alternative.ShouldBeNull();
+        option.Days[0].Stops.ShouldBeEmpty();
+        option.Days[1].Stops.Select(p => p.Id).Order().ShouldBe(["p0", "p1"]);
+        option.Price.KnownSubtotal.ShouldBe("24000.00");
+        var flight = catalogue.Flights.Single(f => f.Id == request.FlightId);
+        var room = catalogue.Hotels.Single(h => h.Id == request.HotelId);
+        OptionValidator
+            .IsValid(brief, Facts, AsOf, flight, room, option, ct, request)
+            .ShouldBeTrue();
+        OptionValidator
+            .IsValid(
+                brief,
+                Facts,
+                AsOf,
+                flight,
+                room,
+                option,
+                ct,
+                request with
+                {
+                    Excluded = ["p0"],
+                }
+            )
+            .ShouldBeFalse();
+        OptionValidator
+            .IsValid(brief, Facts, AsOf, flight, room, option, ct, request with { Pinned = ["p2"] })
+            .ShouldBeFalse();
+        foreach (
+            var conflict in new[]
+            {
+                request with
+                {
+                    WalkDates = [brief.StartDate],
+                },
+                request with
+                {
+                    Pinned = ["p0", "p1", "p2"],
+                },
+            }
+        )
+        {
+            var none = OptionPlanner.Rank(brief, Facts, AsOf, catalogue, true, ct, conflict).Value;
+            none.First.Reasons.ShouldBe(["noWalks"]);
+            none.First.Option.ShouldBeNull();
+        }
+        foreach (
+            var bad in new[]
+            {
+                request with
+                {
+                    Excluded = ["p0"],
+                },
+                request with
+                {
+                    Pinned = ["p0", "p0"],
+                },
+                request with
+                {
+                    Pinned = ["unknown"],
+                },
+                request with
+                {
+                    FlightId = "missing",
+                },
+                request with
+                {
+                    WalkDates = [brief.EndDate.AddDays(1)],
+                },
+            }
+        )
+            OptionPlanner.Rank(brief, Facts, AsOf, catalogue, true, ct, bad).IsError.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Rebuild_searches_across_days_and_is_independent_of_pin_order()
+    {
+        var brief = TripBrief.Create(Input).Value;
+        var catalogue = FictionalOptionCatalogue.For("C", brief);
+        var ct = TestContext.Current.CancellationToken;
+        var request = new WalkRebuild(
+            "RT1",
+            "H1",
+            ["p1", "p17", "p0", "p4"],
+            ["p3"],
+            [brief.StartDate, brief.StartDate.AddDays(1)]
+        );
+        TripOption Calculate(WalkRebuild changes) =>
+            OptionPlanner
+                .Rank(brief, Facts, AsOf, catalogue, true, ct, changes)
+                .Value.First.Option.ShouldNotBeNull();
+        var option = Calculate(request);
+        option
+            .Days.SelectMany(d => d.Stops)
+            .Select(s => s.Id)
+            .Order()
+            .ShouldBe(["p0", "p1", "p17", "p4"]);
+        JsonSerializer
+            .Serialize(Calculate(request with { Pinned = request.Pinned.Reverse().ToArray() }))
+            .ShouldBe(JsonSerializer.Serialize(option));
+    }
+
+    [Fact]
+    public void Rebuild_refuses_two_visits_and_a_crossing_that_exceed_the_Sunday_window()
+    {
+        // The structural fixture needs 30 + 22 + 30 minutes. Sunday has only 80.
+        var brief = TripBrief
+            .Create(Input with { StartDate = new(2026, 10, 31), EndDate = new(2026, 11, 1) })
+            .Value;
+        var catalogue = FictionalOptionCatalogue.For("C", brief);
+        var request = new WalkRebuild("RT6", "H4", ["p0", "p1"], [], [brief.EndDate]);
+        var ranked = OptionPlanner
+            .Rank(
+                brief,
+                Facts,
+                AsOf,
+                catalogue,
+                true,
+                TestContext.Current.CancellationToken,
+                request
+            )
+            .Value;
+        ranked.First.Reasons.ShouldBe(["noWalks"]);
+        ranked.First.Option.ShouldBeNull();
+    }
+
+    [Fact]
     public void Comparison_filters_budget_and_declared_scope()
     {
         var catalogue = FictionalOptionCatalogue.For("C", 2);

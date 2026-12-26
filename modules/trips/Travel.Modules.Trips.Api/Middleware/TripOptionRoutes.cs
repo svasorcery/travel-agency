@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Travel.Modules.Trips.Api.Contracts;
+using Travel.Modules.Trips.Core.Options;
 
 namespace Travel.Modules.Trips.Api.Middleware;
 
@@ -10,6 +11,7 @@ internal static class TripOptionRoutes
     internal const string Preview = "/api/trips/option-preview";
     internal const string Availability = Preview + "/availability";
     internal const string Comparison = "/api/trips/option-comparison";
+    internal const string Rebuild = Comparison + "/rebuild";
     internal const string ComparisonAvailability = Comparison + "/availability";
     internal const string Save = "/api/trips/saved-options";
     internal const string FormatHeader = "X-Trips-Option-Save";
@@ -42,6 +44,7 @@ internal static class TripOptionRoutes
             return;
         }
         var path = request.Path.Value?.TrimEnd('/');
+        var rebuild = string.Equals(path, Rebuild, StringComparison.OrdinalIgnoreCase);
         if (request.QueryString.HasValue)
         {
             await Invalid(context);
@@ -67,6 +70,7 @@ internal static class TripOptionRoutes
             || !string.Equals(
                 path,
                 save ? Save
+                    : rebuild ? Rebuild
                     : comparing ? Comparison
                     : Preview,
                 StringComparison.OrdinalIgnoreCase
@@ -101,7 +105,7 @@ internal static class TripOptionRoutes
                 await TooLarge(context);
                 return;
             }
-            if (!Valid(bytes.AsMemory(0, length), save))
+            if (!Valid(bytes.AsMemory(0, length), save, rebuild))
             {
                 await Invalid(context);
                 return;
@@ -117,7 +121,7 @@ internal static class TripOptionRoutes
         }
     }
 
-    private static bool Valid(ReadOnlyMemory<byte> body, bool save)
+    private static bool Valid(ReadOnlyMemory<byte> body, bool save, bool rebuild)
     {
         try
         {
@@ -129,15 +133,51 @@ internal static class TripOptionRoutes
             if (save)
                 return ValidSelection(root);
             return root.ValueKind == JsonValueKind.Object
-                && root.EnumerateObject().Count() == 1
+                && root.EnumerateObject().Count() == (rebuild ? 2 : 1)
                 && root.TryGetProperty("brief", out var brief)
-                && TripsRequestGuardMiddleware.ValidBrief(brief);
+                && TripsRequestGuardMiddleware.ValidBrief(brief)
+                && (!rebuild || (root.TryGetProperty("walk", out var walk) && ValidWalk(walk)));
         }
         catch (Exception e)
             when (e is JsonException or InvalidOperationException or ArgumentException)
         {
             return false;
         }
+    }
+
+    private static bool ValidWalk(JsonElement walk)
+    {
+        static bool Id(JsonElement item) =>
+            item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 and <= 64 };
+        static bool ListOfIds(JsonElement items) =>
+            items.ValueKind == JsonValueKind.Array
+            && items.GetArrayLength() <= WalkRebuild.MaximumPlaces
+            && items.EnumerateArray().All(Id);
+        return walk.ValueKind == JsonValueKind.Object
+            && walk.EnumerateObject().Count() == 5
+            && walk.TryGetProperty("flightId", out var flight)
+            && Id(flight)
+            && walk.TryGetProperty("hotelId", out var hotel)
+            && Id(hotel)
+            && walk.TryGetProperty("pinned", out var pinned)
+            && ListOfIds(pinned)
+            && walk.TryGetProperty("excluded", out var excluded)
+            && ListOfIds(excluded)
+            && walk.TryGetProperty("walkDates", out var dates)
+            && dates.ValueKind == JsonValueKind.Array
+            && dates.GetArrayLength() <= WalkRebuild.MaximumDays
+            && dates
+                .EnumerateArray()
+                .All(date =>
+                    date.ValueKind == JsonValueKind.String
+                    && DateOnly.TryParseExact(
+                        date.GetString(),
+                        "yyyy-MM-dd",
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.None,
+                        out _
+                    )
+                );
     }
 
     private static bool ValidSelection(JsonElement root)

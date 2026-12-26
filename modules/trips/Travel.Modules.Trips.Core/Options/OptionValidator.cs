@@ -13,7 +13,8 @@ public static class OptionValidator
         FlightOffer flight,
         StayOffer room,
         TripOption option,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        WalkRebuild? rebuild = null
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -162,7 +163,7 @@ public static class OptionValidator
             .Order(StringComparer.Ordinal)
             .ToArray();
         var cost = OptionPricing.Calculate(brief, flight, room);
-        if (visited.Count == 0)
+        if (visited.Count == 0 || (rebuild is not null && !rebuild.Matches(option)))
             return false;
         var hotelWalks = OptionHotelWalks.Maximums(option.Days, december);
         return option.HotelToWalkMinutes == hotelWalks.ToFirst

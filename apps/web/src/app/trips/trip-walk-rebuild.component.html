@@ -1,0 +1,86 @@
+@let plan = session();
+<section aria-labelledby="walk-heading">
+  <header>
+    <div>
+      <span class="eyebrow">Петербург · прогулки</span>
+      <h3 #heading id="walk-heading" tabindex="-1">{{ result() ? (plan.phase === 'accepted' ? 'Новая программа выбрана' : 'Что изменится') : 'Какие места оставить?' }}</h3>
+    </div>
+    <button type="button" class="back" id="trip-walk-cancel" (click)="returnRequested.emit()">{{ plan.previous ? 'Вернуться к принятой программе' : 'Вернуться к исходному варианту' }}</button>
+  </header>
+  @if (!result()) {
+    <p class="hint">Закреплённые места войдут в поездку один раз. День и порядок могут измениться. Исключённые места не попадут ни в один день.</p>
+    <fieldset [disabled]="plan.phase === 'loading'">
+      <legend>Перелёт и проживание</legend>
+      <div class="targets">
+        @for (option of options(); track $index; let i = $index) {
+          <button type="button" class="target" [attr.data-walk-target]="i" [attr.aria-pressed]="plan.target === i" (click)="change(i)">
+            <span>{{names()[i]}}</span><strong>{{price(option)}}</strong>
+          </button>
+        }
+      </div>
+      <p class="hint">За всю группу, без питания и трансфера. {{plan.previous ? 'Принятая программа' : 'Исходный вариант'}} — {{ names()[base()] }}.</p>
+      @for(day of requiredDays(); track day) { <p class="required">Обязательная прогулка {{ weekday(day) }}</p> }
+      <div class="places">
+        @for(place of places(); track place.id){
+          <div class="place" [attr.data-walk-place]="place.id">
+            <strong>{{place.name}}</strong>
+            <div class="marks">
+              <button type="button" data-pin [attr.aria-label]="'Закрепить · ' + place.name" [attr.aria-pressed]="plan.pinned.includes(place.id)" (click)="change(plan.target,place.id,'pinned')">{{plan.pinned.includes(place.id)?'Закреплено':'Закрепить'}}</button>
+              <button type="button" data-exclude [attr.aria-label]="'Исключить · ' + place.name" [attr.aria-pressed]="plan.excluded.includes(place.id)" (click)="change(plan.target,place.id,'excluded')">{{plan.excluded.includes(place.id)?'Исключено':'Исключить'}}</button>
+            </div>
+          </div>
+        }
+      </div>
+      <div class="actions">
+        <button type="button" class="primary" id="trip-walk-submit" [disabled]="!plan.pinned.length && !plan.excluded.length" (click)="rebuild.emit()">{{plan.phase==='loading'?'Проверяем маршрут…':'Пересобрать прогулки'}}</button>
+        <span>Закреплено {{plan.pinned.length}} · Исключено {{plan.excluded.length}}</span>
+      </div>
+    </fieldset>
+  } @else {
+    <div class="compare" data-walk-compare>
+      <div class="head">
+        <div><small>{{ plan.previous ? 'Принятый' : 'Исходный' }}</small><strong>{{price(original())}}</strong>{{names()[base()]}}</div>
+        <div><small>Новый</small><strong>{{price(target())}}</strong>{{names()[plan.target]}}</div>
+      </div>
+      @for(row of summary();track row.date){
+        <h4>{{row.label}}</h4>
+        <div class="pair">
+          <div>{{row.before}}</div>
+          <div [class.lost]="row.lost">
+            @if(row.start){ <span>{{row.start}}–{{row.end}}</span> }
+            {{row.after}}
+          </div>
+        </div>
+      }
+    </div>
+    @if (difference(); as cost) {
+      <p class="delta">Перелёт и проживание {{ cost.cheaper === 1 ? 'дешевле' : 'дороже' }} на {{cost.amount}}.</p>
+    }
+    <p class="hint">Питание и трансфер в цену не входят. Часы доступа уточните перед поездкой.</p>
+    <ul class="checks">
+      @for(place of places();track place.id){
+        @if(plan.pinned.includes(place.id)){<li>В маршруте · {{place.name}}</li>}
+        @if(plan.excluded.includes(place.id)){<li>Исключено · {{place.name}}</li>}
+      }
+    </ul>
+    <div class="actions">
+      @if (plan.phase==='review' && plan.candidate?.selection) {
+        <button type="button" class="primary" id="trip-walk-accept" (click)="accept.emit()">Принять новую программу</button>
+      }
+      <button type="button" id="trip-walk-edit" (click)="change(plan.target)">Изменить условия</button>
+    </div>
+    @if(!plan.candidate?.selection){<p role="status">Новый вариант недоступен для сохранения. Можно изменить условия или вернуться к предыдущему варианту.</p>}
+    @else if(plan.phase==='accepted'){
+      <p role="status">{{invalidEstimates()?'Проверьте оценки питания и трансфера в выбранном варианте.':'Новая программа выбрана. Сохраните поездку отдельной кнопкой ниже.'}}</p>
+    }
+    @if (plan.candidate; as card) {
+      <details>
+        <summary>Расписание, переходы и расходы</summary>
+        <app-trip-option-card comparisonId="trip-rebuilt" heading="Новая программа" [result]="card.preview" [brief]="draft()" />
+      </details>
+    }
+  }
+  <div role="status" aria-live="polite">
+    @if(plan.message){<p #warning tabindex="-1" class="warning" id="trip-walk-message">{{plan.message}} Исходная поездка не изменена.</p>}
+  </div>
+</section>
