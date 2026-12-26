@@ -49,7 +49,7 @@
             @if (current.rebuild; as plan) {
               <app-trip-walk-rebuild [session]="plan" [options]="comparedOptions()" [draft]="current.draft"
                 [requiredDays]="current.refinement?.days ?? []" [invalidEstimates]="expenseEstimatesForSave() === null" (edit)="editWalk($event)" (rebuild)="rebuildWalk()"
-                (cancel)="cancelWalk()" (accept)="acceptWalk()" />
+                (returnRequested)="cancelWalk()" (accept)="acceptWalk()" />
             } @else {
             <section class="refine" aria-labelledby="trip-refinement-label">
               <label id="trip-refinement-label" for="trip-refinement">Что изменить в поездке?</label>

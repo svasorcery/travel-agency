@@ -5,7 +5,7 @@
       <span class="eyebrow">Петербург · прогулки</span>
       <h3 #heading id="walk-heading" tabindex="-1">{{ result() ? (plan.phase === 'accepted' ? 'Новая программа выбрана' : 'Что изменится') : 'Какие места оставить?' }}</h3>
     </div>
-    <button type="button" class="back" id="trip-walk-cancel" (click)="cancel.emit()">{{ plan.previous ? 'Вернуться к принятой программе' : 'Вернуться к исходному варианту' }}</button>
+    <button type="button" class="back" id="trip-walk-cancel" (click)="returnRequested.emit()">{{ plan.previous ? 'Вернуться к принятой программе' : 'Вернуться к исходному варианту' }}</button>
   </header>
   @if (!result()) {
     <p class="hint">Закреплённые места войдут в поездку один раз. День и порядок могут измениться. Исключённые места не попадут ни в один день.</p>

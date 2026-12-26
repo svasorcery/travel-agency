@@ -41,7 +41,7 @@ export class TripWalkRebuildComponent {
   readonly edit = output<WalkDraft>();
   readonly rebuild = output<void>();
   readonly accept = output<void>();
-  readonly cancel = output<void>();
+  readonly returnRequested = output<void>();
   readonly names = computed(() => comparisonNames(this.options()));
   readonly places = computed(() => this.session().places);
   readonly base = computed(() => this.session().previous?.target ?? this.session().original ?? 0);
