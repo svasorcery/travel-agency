@@ -10,6 +10,34 @@ import {
   observeTripWorkspaceUpdateResponse,
 } from './candidate-response';
 
+import { parsePath, watchRuleRequests } from './rule-based-brief';
+
+test('local refinements are detected in side requests, headers and even a rules POST', async ({ page }) => {
+  const local = await fixture(page);
+  try {
+    const saturday = 'Вымышленная прогулка в субботу';
+    const sunday = 'Вымышленная прогулка в воскресенье';
+    const counts = watchRuleRequests(
+      page,
+      { full: '', tagged: '', weekend: '', unsupported: '', refused: '', marker: '', needles: ['ordinary brief'] },
+      [saturday, sunday],
+    );
+    await page.evaluate(
+      async ({ path, saturday, sunday }) => {
+        await fetch(path, { method: 'POST', body: 'ordinary brief' });
+        await fetch('/check?' + new URLSearchParams({ q: saturday }));
+        await fetch('/check', { headers: { 'X-Fixture': encodeURIComponent(sunday) } });
+        await fetch(path, { method: 'POST', body: JSON.stringify({ text: saturday }) });
+        await fetch('/check', { method: 'POST', body: sunday });
+      },
+      { path: parsePath, saturday, sunday },
+    );
+    expect(counts).toEqual({ parses: 2, previews: 0, saves: 0, leaks: 4 });
+  } finally {
+    await local.close();
+  }
+});
+
 const tripId = '11111111-1111-4111-8111-111111111111';
 const candidatePath = `/api/trips/${tripId}/itinerary-candidate`;
 

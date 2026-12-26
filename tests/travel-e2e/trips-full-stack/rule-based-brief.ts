@@ -78,7 +78,13 @@ export async function safeRuleDiagnostic(page: Page) {
   };
 }
 
-export function watchRuleRequests(page: Page, texts: Phrases) {
+export function watchRuleRequests(page: Page, texts: Phrases, localOnly: readonly string[] = []) {
+  // Unlike the initial brief, these phrases must never reach even the rules endpoint.
+  const protectedPhrases = localOnly.flatMap((phrase) => [
+    phrase,
+    encodeURIComponent(phrase),
+    new URLSearchParams({ q: phrase }).toString().slice(2),
+  ]);
   const counts = { parses: 0, previews: 0, saves: 0, leaks: 0 };
   page.on('request', (request) => {
     const url = new URL(request.url());
@@ -92,7 +98,9 @@ export function watchRuleRequests(page: Page, texts: Phrases) {
       ...Object.values(request.headers()),
       ...(parse ? [] : [request.postData() ?? '']),
     ].join('\n');
-    if (texts.needles.some((s) => observable.includes(s))) counts.leaks++;
+    const allFields = parse ? observable + '\n' + (request.postData() ?? '') : observable;
+    if (texts.needles.some((s) => observable.includes(s)) || protectedPhrases.some((s) => allFields.includes(s)))
+      counts.leaks++;
   });
   return counts;
 }
@@ -110,7 +118,9 @@ export async function privateBrowser(page: Page, texts: Phrases, cleared = false
   if (cleared)
     surfaces.push(
       await page.locator('body').innerText(),
-      ...(await page.locator('textarea').evaluateAll((els) => els.map((el) => (el as HTMLTextAreaElement).value))),
+      ...(await page
+        .locator('textarea, #trip-refinement')
+        .evaluateAll((els) => els.map((el) => (el as HTMLTextAreaElement | HTMLInputElement).value))),
     );
   expect(surfaces.some((s) => texts.needles.some((n) => s.includes(n)))).toBe(false);
 }

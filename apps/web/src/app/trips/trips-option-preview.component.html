@@ -46,6 +46,103 @@
           }
           <fieldset class="choices" [disabled]="editor.optionSave.phase() !== null">
             <legend>Выберите поездку</legend>
+            <section class="refine" aria-labelledby="trip-refinement-label">
+              <label id="trip-refinement-label" for="trip-refinement">Что изменить в поездке?</label>
+              <p id="trip-refinement-help">
+                Проверим, можно ли заплатить меньше и сохранить день прогулки. Сам маршрут может измениться.
+                Уточнения действуют только в этом сравнении.
+              </p>
+              <div class="request">
+                <input
+                  #request
+                  form=""
+                  id="trip-refinement"
+                  type="text"
+                  autocomplete="off"
+                  spellcheck="false"
+                  aria-describedby="trip-refinement-help"
+                  [placeholder]="current.refinement ? 'Уточните пожелание' : 'Хочу дешевле, но сохрани прогулку в субботу'"
+                  (input)="editRefinement(request)"
+                  (keydown)="refinementKey($event, request)"
+                />
+                <button type="button" class="primary" id="trip-refinement-check" (click)="refine(request)">Проверить</button>
+                @if (current.pendingRefinement) {
+                  <button type="button" id="trip-refinement-cancel" (click)="cancelRefinement(request)">Отменить ввод</button>
+                }
+              </div>
+              @if (current.refinement; as review) {
+                @for (day of review.days; track day) {
+                  <div class="condition">
+                    <span>Сохранить прогулку {{ walkDay(day) }}</span>
+                    <button type="button" data-release-walk [disabled]="current.pendingRefinement" [attr.aria-label]="'Снять условие о прогулке ' + walkDay(day)" (click)="releaseWalk(day)">
+                      Снять условие
+                    </button>
+                  </div>
+                }
+              }
+              <div id="trip-refinement-answer" role="status" aria-live="polite">
+                @if (current.pendingRefinement) {
+                  <p>Проверьте новое пожелание или отмените ввод, чтобы продолжить выбор.</p>
+                } @else if (assessment(); as check) {
+                  @if (current.refinement?.state === 'unsupported') {
+                    <p>Не удалось понять просьбу целиком. Условия и выбор остались прежними. Попробуйте «Хочу дешевле» или «Дешевле, но оставь прогулку в воскресенье».</p>
+                  } @else if (current.refinement?.state === 'chosen') {
+                    <p>
+                      <strong>Выбрано — {{ names()[check.base] }}.</strong>
+                      @if (!editor.optionSave.phase()) {
+                        @if (!current.selection) {
+                          Сохранение этого варианта недоступно. Повторите сравнение.
+                        } @else if (expenseEstimatesForSave() === null) {
+                          Проверьте оценки питания и трансфера в выбранном варианте.
+                        } @else {
+                          Для сохранения нажмите «Сохранить поездку».
+                        }
+                      }
+                    </p>
+                  } @else {
+                    <p>{{ current.choice === undefined ? 'Для сравнения берём первый вариант' : 'Ваш выбор' }} — {{ names()[check.base] }}.</p>
+                    @if (check.offer && !comparison.items[check.offer.index].selection) {
+                      <p>{{ names()[check.offer.index] }} — сохранение недоступно. Повторите сравнение для нового выбора.</p>
+                    } @else if (check.offer; as offer) {
+                      <div class="answer" [class.conflict]="offer.missing.length > 0">
+                        <strong>{{ offer.missing.length ? 'Сэкономить и сохранить прогулку не получится' : 'Можно сэкономить ' + offer.amount }}</strong>
+                        <p>
+                          {{ names()[offer.index] }} — {{ offer.price }} за перелёт и проживание.
+                          @if (offer.missing.length) { Это на {{ offer.amount }} дешевле. }
+                          Питание и трансфер в сумму не входят.
+                        </p>
+                        @for (day of offer.kept; track day) {
+                          <p>Прогулка {{ walkDay(day) }} есть в более дешёвом варианте.</p>
+                        }
+                        @for (day of offer.lost; track day) {
+                          <p>Прогулки {{ walkDay(day) }} в этом варианте нет.</p>
+                        }
+                        @for (day of offer.absent; track day) {
+                          <p>Прогулки {{ walkDay(day) }} нет ни в одном варианте.</p>
+                        }
+                      </div>
+                    } @else {
+                      <p>{{ check.reason }}</p>
+                    }
+                    @for (day of check.missing[check.base]; track day) {
+                      <p>В исходном варианте нет прогулки {{ walkDay(day) }}. Выберите подходящую поездку или снимите условие.</p>
+                    }
+                  }
+                }
+              </div>
+              @if (assessment(); as check) {
+                @if (!current.pendingRefinement && current.refinement?.state === 'review') {
+                  <div class="decisions">
+                    @if (check.offer && !check.offer.missing.length && comparison.items[check.offer.index].selection) {
+                      <button type="button" class="primary" id="trip-refinement-choose" (click)="choose(check.offer.index)">Выбрать за {{ check.offer.price }}</button>
+                    }
+                    @if (!check.missing[check.base].length && comparison.items[check.base].selection) {
+                      <button type="button" id="trip-refinement-keep" (click)="choose(check.base)">Оставить исходный вариант</button>
+                    }
+                  </div>
+                }
+              }
+            </section>
             @if (comparison.items.length > 1) {
               <div class="mobile-comparison-summaries">
                 @for (item of comparison.items; track $index; let i = $index) {
@@ -73,10 +170,12 @@
                       name="trip-comparison-choice"
                       [attr.aria-labelledby]="'trip-compared-' + i + '-title'"
                       [checked]="current.choice === i"
+                      [disabled]="current.pendingRefinement || !item.selection || conflicts(i)"
                       (change)="choose(i)"
                     />
                     Выбрать вариант {{ i + 1 }}
                   </label>
+                  @if (conflicts(i)) { <p>В этом варианте нет нужной прогулки.</p> }
                   <app-trip-option-card
                     [comparisonId]="'trip-compared-' + i"
                     [heading]="names()[i]"
@@ -94,7 +193,7 @@
             @if (current.selection && expenseEstimatesForSave() === null) {
               <p role="status">Проверьте оценки питания и трансфера в выбранном варианте.</p>
             }
-            <button type="button" id="trip-option-save" [disabled]="!current.selection || expenseEstimatesForSave() === null" (click)="save()">
+            <button type="button" id="trip-option-save" [disabled]="current.pendingRefinement || !current.selection || expenseEstimatesForSave() === null || (current.choice !== undefined && conflicts(current.choice))" (click)="save()">
               Сохранить поездку
             </button>
           }

@@ -45,7 +45,9 @@ public sealed record LocalStackState(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         string? OptionCatalogue = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        bool? RuleBasedBrief = null
+        bool? RuleBasedBrief = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        bool? WindowsComparison = null
 )
 {
     [JsonIgnore]
@@ -153,6 +155,13 @@ public sealed record LocalStackState(
             || state.RuleBasedBrief is true
                 && !(retained || state.IsComparisonProfile || state.E2eProfile == "spb-option")
             || state.SmallSubnets is false
+            || state.WindowsComparison is false
+            || state.WindowsComparison is true
+                && (
+                    !e2e
+                    || state.E2eProfile != "compare-spb-options"
+                    || state.DockerEndpoint?.StartsWith("npipe:", StringComparison.Ordinal) != true
+                )
             || state.ApplicationAsOfUtc
                 != (e2e ? E2eHostFactory.ApplicationInstant(state.E2eProfile ?? "moscow") : null)
             || state.CreatedAtUtc == default

@@ -537,6 +537,63 @@ test('named E2E city clocks are bound and interactive/legacy states remain uncha
   assert.throws(() => implementation.validateStateObject({ ...state(root), e2eProfile: 'moscow' }, root));
 });
 
+test('only a new named-pipe October comparison stages the map and waits for cold PostgreSQL', async (t) => {
+  const owned = {
+    ...(await completionWorkspace(t, 'compare-spb-options')),
+    optionCatalogue: 'B',
+    ruleBasedBrief: true,
+    dockerEndpoint: 'npipe:////./pipe/dockerDesktopLinuxEngine',
+  };
+  const windows = { ...owned, windowsComparison: true };
+  implementation.validateStateObject(windows, owned.repoRoot);
+  const legacy = implementation.buildCompose(owned);
+  const current = implementation.buildCompose(windows);
+  assert.equal(implementation.postgresStartup(owned).waitSeconds, 120);
+  assert.equal(legacy.services.postgres.healthcheck.start_period, undefined);
+  assert.equal(legacy.services.host.tmpfs, undefined);
+  assert.equal(implementation.postgresStartup(windows).waitSeconds, 420);
+  assert.equal(current.services.postgres.healthcheck.start_period, '300s');
+  assert.deepEqual(current.services.postgres.healthcheck.test, legacy.services.postgres.healthcheck.test);
+  assert.deepEqual(current.services.host.tmpfs, [
+    '/tool/Trips/Itineraries/saint-petersburg-outdoor/1:size=2m,mode=0755',
+  ]);
+  assert.deepEqual(current.services.host.volumes, legacy.services.host.volumes);
+  assert.deepEqual(current.services.tool, legacy.services.tool);
+  assert.deepEqual(current.services.host.environment, legacy.services.host.environment);
+  await implementation.writeStackConfiguration(windows, windows.repoRoot);
+  const config = JSON.parse(await readFile(path.join(owned.stateDir, 'compose.e2e.json'), 'utf8'));
+  const [shell, flags, script] = config.services.host.command;
+  assert.equal(shell, 'sh');
+  assert.equal(flags, '-ec');
+  const map = 'Trips/Itineraries/saint-petersburg-outdoor/1';
+  assert.ok(script.includes(`cp -a /state/tool/${map}/. /tool/${map}/ && diff -qr /state/tool/${map} /tool/${map}`));
+  assert.ok(
+    script.endsWith(
+      `chmod -R a-w /tool/${map} && exec dotnet /tool/Travel.Trips.LocalStack.dll serve-e2e --state /state --host /host`,
+    ),
+  );
+  for (const patch of [
+    { dockerEndpoint: 'unix:///var/run/docker.sock' },
+    { windowsComparison: false },
+    { e2eProfile: 'compare-spb-december-2026', optionCatalogue: 'D' },
+    { e2eProfile: 'spb-option' },
+  ])
+    assert.throws(
+      () => implementation.validateStateObject({ ...windows, ...patch }, owned.repoRoot),
+      /Windows comparison/,
+    );
+});
+
+test('a timed-out subprocess cannot claim readiness from partial stdout', async () => {
+  await assert.rejects(
+    implementation.run(process.execPath, ['-e', 'console.log(JSON.stringify({ready:true}));setTimeout(()=>{},10000)'], {
+      timeout: 500,
+      allowFailure: true,
+    }),
+    /timed out/,
+  );
+});
+
 test('cold realm startup has a finite extension only after Host and web are ready on time', () => {
   const check = implementation.startupDecision;
   assert.equal(check(180_000, true, true, true, false), 'wait');

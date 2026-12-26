@@ -60,6 +60,32 @@ public sealed class TripsLocalToolTests
     }
 
     [Fact]
+    public void Windows_comparison_requires_the_owned_fictional_profile_and_local_named_pipe()
+    {
+        using var fixture = new OwnedDirectory();
+        var state = JsonNode.Parse(File.ReadAllText(fixture.StateFile))!.AsObject();
+        state["windowsComparison"] = true;
+        state["dockerEndpoint"] = "npipe:////./pipe/dockerDesktopLinuxEngine";
+        File.WriteAllText(fixture.StateFile, state.ToJsonString());
+        Should.Throw<LocalStackRefusal>(() =>
+            LocalStackState.ReadLocal(fixture.StateDir, fixture.Root)
+        );
+
+        state["e2eProfile"] = "compare-spb-options";
+        state["applicationAsOfUtc"] = null;
+        state["ruleBasedBrief"] = true;
+        state["optionCatalogue"] = "B";
+        File.WriteAllText(fixture.StateFile, state.ToJsonString());
+        LocalStackState.ReadLocal(fixture.StateDir, fixture.Root).WindowsComparison.ShouldBe(true);
+
+        state["dockerEndpoint"] = "unix:///var/run/docker.sock";
+        File.WriteAllText(fixture.StateFile, state.ToJsonString());
+        Should.Throw<LocalStackRefusal>(() =>
+            LocalStackState.ReadLocal(fixture.StateDir, fixture.Root)
+        );
+    }
+
+    [Fact]
     public void Refuses_copied_state_and_wrong_ports_before_provisioning()
     {
         using var fixture = new OwnedDirectory();

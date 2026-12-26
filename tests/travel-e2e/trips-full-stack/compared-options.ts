@@ -105,7 +105,9 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   const morning = 'Утренний прилёт, ' + (december ? '07:35' : '09:00');
   const evening = 'Вечерний прилёт, ' + (december ? '21:35' : '20:00');
   const texts = ruleFixtureText(state.id, state.e2eProfile);
-  const privateValues: string[] = [];
+  const saturday = 'Хочу дешевле, но сохрани прогулку в субботу';
+  const sunday = 'Хочу дешевле, но сохрани прогулку в воскресенье';
+  const privateValues: string[] = december ? [] : [saturday, sunday];
   const tripFacts: string[] = [];
   const boundary = async () => checkedBoundaries(await ruleBoundaryFacts(state, [...privateValues, ...tripFacts]));
   const checkPrivateStorage = async (session: Session) => {
@@ -120,7 +122,7 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   const activePosts: string[] = [];
   const owner = await open(0, (p) => watchTripWrites(p, state.webPort, activePosts));
   const page = owner.page;
-  const requests = watchRuleRequests(page, texts);
+  const requests = watchRuleRequests(page, texts, privateValues);
   if (december) await reviewFull(page, texts, requests, true);
   else await reviewInTurns(page, texts, requests);
   const parses = december ? 1 : 7;
@@ -283,7 +285,58 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   await expect(lateControl).toBeFocused();
   await expect(lateControl).toBeChecked();
   await expect(earlyControl).not.toBeChecked();
+  if (!december) {
+    // Refine this exact comparison after checking ordinary keyboard navigation.
+    await lateControl.press('ArrowUp');
+    await expect(earlyControl).toBeChecked();
+    const request = page.getByRole('textbox', { name: 'Что изменить в поездке?' });
+    const answer = page.locator('#trip-refinement-answer');
+    await page.locator('#trip-title').fill('Архитектура Петербурга');
+    await request.fill(saturday);
+    await request.press('Shift+Enter');
+    await expect(request).toHaveValue(saturday);
+    await expect(earlyControl).toBeChecked();
+    await expect(saveButton).toBeDisabled();
+    expect(activePosts).toEqual([...parsePosts, 'POST ' + comparison]);
+    await request.press('Enter');
+    await expect(request).toHaveValue('');
+    await expect(answer).toContainText(/6\s?000\s*₽/);
+    await expect(answer).toContainText('в субботу');
+    await expect(answer).toContainText('20:00');
+    await expect(earlyControl).toBeChecked();
+    await expect(lateControl).toBeDisabled();
+    await expect(page.locator('#trip-refinement-choose')).toHaveCount(0);
+    await page.locator('#trip-refinement-keep').click();
+    await expect(earlyControl).toBeChecked();
+    await expect(saveButton).toBeEnabled();
+    await page.locator('[data-release-walk]').click();
+    await request.fill(sunday);
+    await page.locator('#trip-refinement-check').click();
+    await expect(request).toHaveValue('');
+    await expect(answer).toContainText(/6\s?000\s*₽/);
+    await expect(answer).toContainText('в воскресенье');
+    await expect(answer).toContainText('в субботу');
+    await expect(earlyControl).toBeChecked();
+    await expect(lateControl).not.toBeChecked();
+    await expect(page.locator('.prompt .conditions')).toContainText('на выходные');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const choose = page.locator('#trip-refinement-choose');
+    await expect(choose).toBeEnabled();
+    await request.fill(saturday);
+    await expect(choose).toHaveCount(0);
+    await expect(lateControl).toBeDisabled();
+    await expect(saveButton).toBeDisabled();
+    await page.locator('#trip-refinement-cancel').click();
+    await expect(request).toHaveValue('');
+    await expect(earlyControl).toBeChecked();
+    await expect(answer).toContainText('в воскресенье');
+    await choose.press('Enter');
+    await expect(lateControl).toBeChecked();
+    await expect(earlyControl).not.toBeChecked();
+    await expect(saveButton).toBeEnabled();
+  }
   expect(activePosts).toEqual([...parsePosts, 'POST ' + comparison]);
+  expect(requests.leaks).toBe(0);
   const compared = await boundary();
   expect(compared.observer).toMatchObject({
     comparisons: before.observer.comparisons + 1,
