@@ -11,13 +11,17 @@ import {
   output,
   viewChild,
 } from '@angular/core';
-import type { TripBrief } from '@travel/api-client';
+import type { TripBrief, TripHotelEvent } from '@travel/api-client';
 import { TripOptionCardComponent } from './trip-option-card.component';
 import { comparisonNames, savings } from './trip-option-comparison';
 import { walkDay } from './trip-option-refinement';
 import {
+  defaultHotelEvent,
+  eventIssue,
+  hotelReturn,
   type PlaceMark,
   placeName,
+  removingOnlyEvent,
   type WalkDraft,
   type WalkingOption,
   type WalkSession,
@@ -41,6 +45,49 @@ export class TripWalkRebuildComponent {
   readonly edit = output<WalkDraft>();
   readonly rebuild = output<void>();
   readonly accept = output<void>();
+  readonly inspectOption = output<number>();
+  readonly issue = computed(() => eventIssue(this.session().hotelEvent));
+  readonly eventNames = { call: 'Созвон', meeting: 'Встреча', personal: 'Личное время' };
+  readonly eventResults = computed(() =>
+    this.session().outcomes?.map((row, index) => {
+      const option = row.card?.preview.option;
+      const itinerary = option?.days
+        .filter((day) => day.stops.length)
+        .map((day) => {
+          const first = day.stops[0],
+            last = day.stops[day.stops.length - 1];
+          return {
+            day: this.dayLabel(day.date),
+            start: first.start,
+            end: last.end,
+            back: hotelReturn(option, day),
+            places: day.stops.map((s) => placeName(s.title)).join(' → '),
+          };
+        });
+      return { reason: row.reason, itinerary, name: this.names()[index], price: walkPrice(this.options()[index]) };
+    }),
+  );
+  dayLabel(date: string) {
+    return new Date(date).toLocaleDateString('ru-RU', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      timeZone: 'UTC',
+    });
+  }
+  setEvent(update: Partial<TripHotelEvent> | null) {
+    const { original, target, pinned, excluded, hotelEvent } = this.session();
+    this.edit.emit({
+      original,
+      target,
+      pinned,
+      excluded,
+      hotelEvent: update ? { ...(hotelEvent ?? defaultHotelEvent(this.draft().endDate)), ...update } : undefined,
+    });
+  }
+  setEventKind(kind: string) {
+    if (kind === 'call' || kind === 'meeting' || kind === 'personal') this.setEvent({ kind });
+  }
   readonly returnRequested = output<void>();
   readonly names = computed(() => comparisonNames(this.options()));
   readonly places = computed(() => this.session().places);
@@ -62,6 +109,8 @@ export class TripWalkRebuildComponent {
           timeZone: 'UTC',
         }),
         before: names(day.stops),
+        beforeStart: day.stops[0]?.start,
+        beforeEnd: day.stops.at(-1)?.end,
         after: names(next?.stops ?? []),
         lost: !!day.stops.length && !next?.stops.length,
         start: next?.stops[0]?.start,
@@ -70,6 +119,20 @@ export class TripWalkRebuildComponent {
     }),
   );
   private readonly injector = inject(Injector);
+  readonly restorePair = computed(() => removingOnlyEvent(this.session()));
+  private readonly comparison = viewChild<ElementRef<HTMLElement>>('comparison');
+  showProgramme(index: number) {
+    this.inspectOption.emit(index);
+    afterNextRender(
+      () => {
+        if (this.session().target !== index || !this.result()) return;
+        const comparison = this.comparison()?.nativeElement;
+        comparison?.focus({ preventScroll: true });
+        comparison?.scrollIntoView?.({ block: 'start', behavior: 'instant' });
+      },
+      { injector: this.injector },
+    );
+  }
   private readonly heading = viewChild<ElementRef<HTMLElement>>('heading');
   private readonly warning = viewChild<ElementRef<HTMLElement>>('warning');
   private readonly phase = computed(() => this.session().phase);
@@ -94,9 +157,10 @@ export class TripWalkRebuildComponent {
   readonly price = walkPrice;
   readonly weekday = walkDay;
   change(target: number, id?: string, mark?: PlaceMark) {
-    const { original, pinned, excluded } = this.session();
+    const { original, pinned, excluded, hotelEvent } = this.session();
     const next = {
       original,
+      hotelEvent,
       target,
       pinned: pinned.filter((p) => p !== id),
       excluded: excluded.filter((p) => p !== id),

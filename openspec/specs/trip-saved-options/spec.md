@@ -156,3 +156,21 @@ After an explicit acceptance Trips SHALL save only the rebuilt card using its ow
 
 - **WHEN** the owner accepts the new evening programme, saves separately and returns after a restart
 - **THEN** the stored flight, stay, price and ordered stops match the proposal. No generation runs during the read and no other owner can access the plan.
+
+### Requirement: Save the accepted hotel event in the personal calendar
+
+An explicitly saved proposal with a hotel event SHALL create one timed calendar entry at revision one from the protected selection, alongside the exact historical programme. Replaying a save SHALL NOT duplicate the event. Historical plans without events SHALL remain readable.
+
+#### Scenario: Reopen the accepted call
+
+- **WHEN** the traveler saves the rescheduled walk and later opens that trip
+- **THEN** the event appears once in the editable calendar on the correct date at the accepted local times, with the selected walk in the historical programme. A later manual calendar edit leaves the historical option intact.
+
+### Requirement: Check recorded hotel event windows even without visits
+
+The protected history validator and the historical reader SHALL reject a displayed walking window which crosses the hotel event even if no visit was scheduled.
+
+#### Scenario: Reopen a day without stops
+
+- **WHEN** an empty day has a hotel event and a nonempty window spanning that event
+- **THEN** validation fails. A day without any window or a valid non-overlapping window remains readable.

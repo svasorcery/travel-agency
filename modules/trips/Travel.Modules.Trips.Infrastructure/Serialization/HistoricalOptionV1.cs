@@ -63,6 +63,14 @@ internal static class HistoricalOptionV1
             || option.UnmetInterests is null
             || !Interests(brief, option, preview.CatalogueVersion)
             || !TimesMatchBrief(brief, flight, stay)
+            || (
+                option.HotelEvent is { } appointment
+                && (
+                    preview.CatalogueVersion is not ("C" or "D")
+                    || option.SelectionReason != "singleDisplayedMatch"
+                    || !appointment.Fits(stay)
+                )
+            )
             || price.Currency != brief.Currency
             || price.Components is not { Count: > 0 and <= 32 }
             || price.UnpricedExpenses is not { Count: <= 8 }
@@ -78,6 +86,13 @@ internal static class HistoricalOptionV1
                 || day.Date != brief.StartDate.AddDays(i)
                 || day.Stops is not { Count: <= 4 }
                 || !ValidDay(day, visited)
+                || (
+                    option.HotelEvent is { } scheduled
+                    && scheduled.Date == day.Date
+                    && day.WindowStart is not null
+                    && string.CompareOrdinal(day.WindowStart, scheduled.End) < 0
+                    && string.CompareOrdinal(day.WindowEnd, scheduled.Start) > 0
+                )
             )
                 return false;
         }

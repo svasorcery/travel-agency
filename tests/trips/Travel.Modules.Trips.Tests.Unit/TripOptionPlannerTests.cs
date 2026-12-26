@@ -167,6 +167,73 @@ public sealed class TripOptionPlannerTests
     }
 
     [Fact]
+    public void Hotel_event_reserves_both_journeys_and_allows_touching_boundaries()
+    {
+        var brief = TripBrief.Create(Input).Value;
+        var catalogue = FictionalOptionCatalogue.For("C", brief);
+        var ct = TestContext.Current.CancellationToken;
+        var day = Start.AddDays(1);
+        var call = new HotelAppointment(day, "11:10", "17:00", "call");
+        var request = new WalkRebuild("RT2", "H1", ["p0"], [], [day], call);
+        RankedTripOptions Run(WalkRebuild r) =>
+            OptionPlanner.Rank(brief, Facts, AsOf, catalogue, true, ct, r).Value;
+        var choice = Run(request).First.Option.ShouldNotBeNull();
+        choice.Days[1].Stops.Single().Start.ShouldBe("10:20");
+        choice.Days[1].Stops.Single().End.ShouldBe("10:50");
+        Run(request with { HotelEvent = call with { Start = "11:09" } })
+            .First.Reasons.ShouldBe(["noWalks"]);
+        var after = Run(request with { HotelEvent = call with { Start = "10:00", End = "16:50" } })
+            .First.Option.ShouldNotBeNull();
+        after.Days[1].Stops.Single().Start.ShouldBe("17:10");
+        after.Days[1].Stops.Single().End.ShouldBe("17:40");
+        var clash = call with { Start = "11:09" };
+        OptionValidator
+            .IsValid(
+                brief,
+                Facts,
+                AsOf,
+                catalogue.Flights.Single(f => f.Id == "RT2"),
+                catalogue.Hotels.Single(h => h.Id == "H1"),
+                choice with
+                {
+                    HotelEvent = clash,
+                },
+                ct,
+                request with
+                {
+                    HotelEvent = clash,
+                }
+            )
+            .ShouldBeFalse();
+        Run(request with { HotelEvent = call with { Date = Start } })
+            .First.Reasons.ShouldBe(["timeIncompatible"]);
+        Run(request with { HotelEvent = call with { Date = brief.EndDate } })
+            .First.Reasons.ShouldBe(["timeIncompatible"]);
+        Run(request with { Pinned = [], HotelEvent = call with { Start = "10:00", End = "10:30" } })
+            .First.Option.ShouldNotBeNull();
+        foreach (
+            var bad in new[]
+            {
+                call with
+                {
+                    Kind = "unknown",
+                },
+                call with
+                {
+                    End = "11:10",
+                },
+                call with
+                {
+                    Date = Start.AddDays(-1),
+                },
+            }
+        )
+            OptionPlanner
+                .Rank(brief, Facts, AsOf, catalogue, true, ct, request with { HotelEvent = bad })
+                .IsError.ShouldBeTrue();
+    }
+
+    [Fact]
     public void Rebuild_keeps_places_once_and_never_uses_an_excluded_stop()
     {
         var brief = TripBrief.Create(Input).Value;

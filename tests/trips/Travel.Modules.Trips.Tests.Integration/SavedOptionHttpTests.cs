@@ -25,6 +25,107 @@ public sealed class SavedOptionHttpTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task Hotel_call_moves_the_walk_or_conflicts_and_creates_one_calendar_block()
+    {
+        using var ring = new TripsTestRing();
+        var store = new FixtureStore();
+        await using var active = await Start(store, ring.Provider, new TripOptionEffectsProbe());
+        const string endpoint = "/api/trips/option-comparison/rebuild";
+        var brief = Brief.Replace("2026-10-28", "2026-10-31").Replace("2026-10-30", "2026-11-01");
+        var request =
+            brief[..^1]
+            + """
+                ,"walk":{"flightId":"RT6","hotelId":"H4","pinned":["spb-general-staff","spb-pevchesky-bridge"],"excluded":["spb-green-bridge"],"walkDates":[],"hotelEvent":{"date":"2026-11-01","start":"10:00","end":"10:30","kind":"call"}}}
+                """;
+        async Task<JsonElement> Run(string data)
+        {
+            using var response = await active.Client.PostAsync(endpoint, Body(data), Ct);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            response.Headers.CacheControl!.NoStore.ShouldBeTrue();
+            using var parsed = await Json(response);
+            return parsed.RootElement.Clone();
+        }
+        var result = await Run(request);
+        var item = result.GetProperty("items").EnumerateArray().Single();
+        var option = item.GetProperty("preview").GetProperty("option");
+        var sunday = option.GetProperty("days")[1].GetProperty("stops");
+        sunday[0].GetProperty("start").GetString().ShouldBe("10:50");
+        sunday[1].GetProperty("end").GetString().ShouldBe("11:34");
+        option.GetProperty("price").GetProperty("knownSubtotal").GetString().ShouldBe("18000.00");
+        var longer = request.Replace("10:30", "11:30").Replace("10:00", "10:30");
+        (await Run(longer)).GetProperty("reasons")[0].GetString().ShouldBe("noWalks");
+        var morning = longer.Replace("RT6", "RT5");
+        var shifted = (await Run(morning))
+            .GetProperty("items")[0]
+            .GetProperty("preview")
+            .GetProperty("option");
+        shifted
+            .GetProperty("days")[0]
+            .GetProperty("stops")
+            .EnumerateArray()
+            .Select(p => p.GetProperty("id").GetString())
+            .Order()
+            .ShouldBe(["spb-general-staff", "spb-pevchesky-bridge"]);
+        shifted.GetProperty("days")[1].GetProperty("stops").GetArrayLength().ShouldBe(0);
+        shifted
+            .GetProperty("days")[1]
+            .GetProperty("emptyReason")
+            .GetString()
+            .ShouldBe("noWalkingWindow");
+        (await Run(morning.Replace("[]", "[\"2026-11-01\"]")))
+            .GetProperty("outcome")
+            .GetString()
+            .ShouldBe("noMatch");
+        foreach (
+            var bad in new[]
+            {
+                request.Replace("10:30", "09:00"),
+                request.Replace("10:00", "9:00"),
+                request.Replace("\"date\":\"2026-11-01\"", "\"date\":\"2026-11-02\""),
+                request.Replace("\"kind\":", "\"text\":\"private\",\"kind\":"),
+                request.Replace("\"kind\":", "\"kind\":\"call\",\"kind\":"),
+                request.Replace("call", "other"),
+            }
+        )
+        {
+            using var failed = await active.Client.PostAsync(endpoint, Body(bad), Ct);
+            failed.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        }
+        store.Records.ShouldBeEmpty();
+        var selection = item.GetProperty("selection");
+        var token = selection.GetProperty("selectionToken").GetString();
+        var id = selection.GetProperty("tripId").GetGuid();
+        foreach (var status in new[] { HttpStatusCode.Created, HttpStatusCode.OK })
+        {
+            using var saved = await active.Client.PostAsJsonAsync(
+                Save,
+                new { selectionToken = token },
+                Ct
+            );
+            saved.StatusCode.ShouldBe(status);
+        }
+        var row = store.Records.Single().Value.Plan;
+        row.Revision.ShouldBe(1);
+        using var calendar = JsonDocument.Parse(row.ProtectedPayload);
+        var block = calendar
+            .RootElement.GetProperty("days")[1]
+            .GetProperty("blocks")
+            .EnumerateArray()
+            .Single();
+        block.GetProperty("title").GetString().ShouldBe("Созвон в гостинице");
+        block.GetProperty("startTime").GetString().ShouldBe("10:00");
+        block.GetProperty("endTime").GetString().ShouldBe("10:30");
+        using var history = await active.Client.GetAsync($"/api/trips/{id}/saved-option", Ct);
+        using var record = await Json(history);
+        JsonElement
+            .DeepEquals(
+                record.RootElement.GetProperty("savedOption").GetProperty("preview"),
+                item.GetProperty("preview")
+            )
+            .ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task Save_and_history_probes_attribute_a_deliberate_blocked_port_call_to_each_request()
     {
         using var ring = new TripsTestRing();

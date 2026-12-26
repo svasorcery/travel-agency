@@ -44,13 +44,28 @@ public sealed class SavedOptionService(
             )
                 return TripErrors.InvalidInput;
             var name = string.IsNullOrWhiteSpace(title) ? DefaultTitle(selected.Brief) : title;
+            var appointment = selected.Preview.Option?.HotelEvent;
+            var initialDay = appointment is null
+                ? null
+                : new TripDayInput(
+                    appointment.Date,
+                    [
+                        new TripBlockInput(
+                            Guid.NewGuid(),
+                            appointment.CalendarTitle(),
+                            StartTime: appointment.Start,
+                            EndTime: appointment.End
+                        ),
+                    ]
+                );
             var row = await plans.PrepareNewAsync(
                 selected.TripId,
                 owner,
                 name,
                 selected.Brief,
                 expenseEstimates,
-                cancellation
+                cancellation,
+                initialDay
             );
             if (row.IsError)
                 return row.Errors;

@@ -156,7 +156,8 @@ public sealed class TripPlan
         string title,
         TripBriefInput brief,
         DateTimeOffset now,
-        TripExpenseEstimatesInput? expenseEstimates = null
+        TripExpenseEstimatesInput? expenseEstimates = null,
+        TripDayInput? initialDay = null
     )
     {
         var parsed = TripBrief.Create(brief);
@@ -166,6 +167,13 @@ public sealed class TripPlan
             .Range(0, parsed.Value.EndDate.DayNumber - parsed.Value.StartDate.DayNumber + 1)
             .Select(offset => new TripDayInput(parsed.Value.StartDate.AddDays(offset), []))
             .ToArray();
+        if (initialDay is not null)
+        {
+            var index = initialDay.Date.DayNumber - parsed.Value.StartDate.DayNumber;
+            if (index < 0 || index >= days.Length)
+                return TripErrors.InvalidInput;
+            days[index] = initialDay;
+        }
         var restored = Restore(
             tripId,
             owner,

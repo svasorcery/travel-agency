@@ -160,9 +160,29 @@ The ordinary POST `/api/trips/option-preview` uses catalogue A or B and retains 
 POST `/api/trips/option-comparison/rebuild` has the same Testing, owner, no-store,
 4096-byte, admission and calculation limits. Its body contains `brief` and
 `walk`. The latter specifies `flightId`, `hotelId`, `pinned`, `excluded` and
-`walkDates`. Supply 1–24 distinct place IDs in total and up to three distinct
-in-trip ISO dates. The browser sends the displayed target IDs and local
-decisions only. Free text and earlier selection tokens stay out of this request.
+`walkDates`. Supply up to 24 distinct place IDs and up to three distinct
+in-trip ISO dates. At least one place decision or a hotel event is required.
+The browser sends the displayed target IDs and local decisions only. Free
+text and earlier selection tokens stay out of this request.
+
+The optional `walk.hotelEvent` contains an ISO `date`, local `start` and `end`
+in HH:mm and a `kind` of `call`, `meeting` or `personal`. The time interval must
+fit one calendar day inside the stay. The planner considers a continuous
+outing before or after the event, including both hotel walks. A return at
+the start or departure at the end is allowed. Outside the stay the response
+is `noMatch` with `timeIncompatible`. An explicit event comparison requests
+one calculation per displayed offer. A technical failure withholds the
+comparison. No flight is selected automatically.
+
+A successful event check binds `option.hotelEvent` to the protected selection.
+Saving creates one ordinary timed block at revision one in the same transaction.
+The initial programme is historical. Subsequent calendar edits are manual
+and do not recalculate it. Existing cards and snapshots omit this field.
+Ordinary preview and comparison reject an unsolicited event. Rebuild replies
+must match the requested date, times and kind. A visiting window cannot
+intersect the event even on a day without scheduled stops. The return
+journey for a day comes from that day's window end and return deadline.
+The maximum across days is only a whole-programme allowance.
 
 The planner rechecks the offer, cost, transfers and walking windows from
 the configured catalogue and dated evidence. It considers alternative paths

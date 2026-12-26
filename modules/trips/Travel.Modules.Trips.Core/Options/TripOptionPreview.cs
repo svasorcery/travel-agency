@@ -62,7 +62,11 @@ public sealed record TripOption(
     int ArrivalTransferMinutes,
     int DepartureTransferMinutes,
     int HotelToWalkMinutes,
-    int WalkToHotelMinutes
+    int WalkToHotelMinutes,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    )]
+        HotelAppointment? HotelEvent = null
 );
 
 public sealed record OptionFlight(string Id, int Adults, OptionLeg Outbound, OptionLeg Inbound);

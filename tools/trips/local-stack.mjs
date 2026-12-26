@@ -1907,6 +1907,8 @@ export async function requireCompletedBrowserProfile(state, { manualStaysRollbac
       (profile === DECEMBER_PROFILE &&
         (receipt.catalogue !== 'D' ||
           receipt.mapVersion !== '2' ||
+          receipt.explicitRebuilds !== 2 ||
+          receipt.decemberReturnMatched !== true ||
           json(receipt.travelDates) !== json(['2026-12-15', '2026-12-17']) ||
           json(receipt.subtotals) !== json(['32532.00', '33732.00']) ||
           receipt.chosenArrival !== '21:35' ||
@@ -1922,7 +1924,7 @@ export async function requireCompletedBrowserProfile(state, { manualStaysRollbac
       const observed = phase.observer;
       if (
         observed.comparisons !== expectedComparisons[i] ||
-        observed.rebuilds !== (profile === 'compare-spb-options' && (i === 1 || i === 2) ? 2 : 0) ||
+        observed.rebuilds !== (i === 1 || i === 2 ? 2 : 0) ||
         observed.previews !== 0 ||
         observed.saves !== (i === 2 ? 1 : 0) ||
         observed.parses !== (i <= 2 ? expectedParses : 0) ||

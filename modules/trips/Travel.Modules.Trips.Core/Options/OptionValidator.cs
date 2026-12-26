@@ -25,6 +25,8 @@ public static class OptionValidator
             || !OptionSchedule.Matches(flight, brief)
             || !OptionSchedule.Matches(room, brief)
             || flight.Inbound is not { } inbound
+            || option.HotelEvent != rebuild?.HotelEvent
+            || (option.HotelEvent is { } commitment && !commitment.Fits(option.Hotel))
             || option.Flight.Id != flight.Id
             || option.Flight.Adults != flight.Adults
             || !SameLeg(option.Flight.Outbound, flight.Outbound)
@@ -79,6 +81,33 @@ public static class OptionValidator
                     : OptionHotelWalks.Minutes(day.Stops[^1].Id, december);
             if (approach is null || back is null)
                 return false;
+            if (
+                day.Stops.Count > 0
+                && option.HotelEvent is { } appointment
+                && appointment.Date == date
+            )
+            {
+                if (
+                    !TryMinute(day.Stops[0].Start, out var first)
+                    || !TryMinute(day.Stops[^1].End, out var last)
+                )
+                    return false;
+                if (last + back.Value <= appointment.StartMinute)
+                    returnToHotel = Math.Min(returnToHotel, appointment.StartMinute);
+                else if (first - approach.Value >= appointment.EndMinute)
+                    leaveHotel = Math.Max(leaveHotel, appointment.EndMinute);
+                else
+                    return false;
+            }
+            if (day.Stops.Count == 0 && option.HotelEvent is { } reserved && reserved.Date == date)
+            {
+                var beforeEnd = Math.Min(returnToHotel, reserved.StartMinute);
+                var afterStart = Math.Max(leaveHotel, reserved.EndMinute);
+                if (beforeEnd - leaveHotel >= returnToHotel - afterStart)
+                    returnToHotel = beforeEnd;
+                else
+                    leaveHotel = afterStart;
+            }
             var earliest = leaveHotel + approach.Value;
             var latest = returnToHotel - back.Value;
             var emptyWindow = earliest >= latest;

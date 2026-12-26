@@ -131,7 +131,7 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
                     save
                         ? "Owner-bound selection, optional title and optional whole-trip meal and transfer estimates; maximum 128 KiB."
                     : rebuild
-                        ? "Brief and walk constraints. Require 1–24 distinct place IDs in total and up to 3 walking dates. Maximum 4096 UTF-8 bytes."
+                        ? "Brief and walk constraints. Specify a hotelEvent or at least one place. Up to 24 distinct places and 3 walking dates. The optional hotelEvent has a date, local start and end (HH:mm), and kind (call, meeting or personal). Maximum 4096 UTF-8 bytes."
                     : "Current unsaved structured brief; maximum 4096 UTF-8 bytes.",
                 Content = new Dictionary<string, OpenApiMediaType>
                 {

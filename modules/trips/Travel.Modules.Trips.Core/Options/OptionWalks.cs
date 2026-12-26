@@ -59,22 +59,39 @@ internal sealed class OptionWalks(
             var date = brief.StartDate.AddDays(index);
             var window = windows.For(index, count);
             var routes = new List<OptionDay>();
-            var best = SelectDay(date, window, excluded, [], token, routes);
+            // Split time at the hotel, before deducting approach and return journeys.
+            if (request.HotelEvent is { } appointment && appointment.Date == date)
+            {
+                var before = new StopWindow(
+                    window.Start,
+                    Math.Min(window.End, appointment.StartMinute)
+                );
+                var after = new StopWindow(
+                    Math.Max(window.Start, appointment.EndMinute),
+                    window.End
+                );
+                if (!before.IsEmpty)
+                    SelectDay(date, before, excluded, [], token, routes);
+                if (!after.IsEmpty)
+                    SelectDay(date, after, excluded, [], token, routes);
+                // Even an unused day must never advertise a window across the event.
+                window = before.End - before.Start >= after.End - after.Start ? before : after;
+            }
+            else
+                SelectDay(date, window, excluded, [], token, routes);
             if (!request.WalkDates.Contains(date))
             {
                 var transfer = OptionHotelWalks.MinimumMinutes(december);
                 var free = new StopWindow(window.Start + transfer, window.End - transfer);
                 routes.Add(
-                    best.Stops.Count == 0
-                        ? best
-                        : new OptionDay(
-                            date,
-                            free.StartText,
-                            free.EndText,
-                            [],
-                            0,
-                            "noEligibleStops"
-                        )
+                    new OptionDay(
+                        date,
+                        free.StartText,
+                        free.EndText,
+                        [],
+                        0,
+                        free.IsEmpty ? "noWalkingWindow" : "noEligibleStops"
+                    )
                 );
             }
             if (routes.Count == 0)

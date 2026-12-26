@@ -391,6 +391,49 @@ public sealed class SavedOptionProtectionTests
         }
     }
 
+    [Fact]
+    public async Task History_rejects_an_empty_day_window_crossing_the_hotel_appointment()
+    {
+        using var ring = new TripsTestRing();
+        var crypto = new SavedOptionProtection(ring.Provider);
+        var (brief, preview) = await Example("A", 30, "RUB", null);
+        var source = preview.Option!;
+        var appointment = new HotelAppointment(
+            brief.StartDate.AddDays(1),
+            "13:30",
+            "14:00",
+            "call"
+        );
+        var days = source.Days.ToArray();
+        var stops = days[0].Stops;
+        stops.Count.ShouldBeGreaterThan(0);
+        var option = source with
+        {
+            HotelEvent = appointment,
+            SelectionReason = "singleDisplayedMatch",
+            Days = days,
+        };
+        var when = DateTimeOffset.UtcNow;
+        var history = new HistoricalTripOption(
+            1,
+            brief,
+            preview with
+            {
+                CatalogueVersion = "C",
+                Option = option,
+            },
+            when
+        );
+        var id = Guid.NewGuid();
+        days[1] = new(appointment.Date, "10:20", "17:40", [], 0, "noEligibleStops");
+        crypto.ProtectHistory(Owner, id, history).IsError.ShouldBeTrue();
+        crypto.Issue(Owner, brief, history.Preview, when).IsError.ShouldBeTrue();
+        days[1] = new(appointment.Date, "10:20", "13:10", [], 0, "noEligibleStops");
+        crypto.ProtectHistory(Owner, id, history).IsError.ShouldBeFalse();
+        days[1] = new(appointment.Date, null, null, [], 0, "noWalkingWindow");
+        crypto.ProtectHistory(Owner, id, history).IsError.ShouldBeFalse();
+    }
+
     private static async Task<(TripBriefInput, TripOptionPreview)> Example(
         string version,
         int lastDay,
