@@ -1,10 +1,13 @@
 using ErrorOr;
 using Travel.Modules.Trips.Core;
+using Travel.Modules.Trips.Core.Options;
 
 namespace Travel.Modules.Trips.Application.SavedOptions;
 
 public sealed record NewSavedOption(TripPlanRecord Plan, string ProtectedOption)
 {
+    public RebuildSource? Source { get; init; }
+    public NewSavedOption? Replacement { get; init; }
     public const int MaximumEnvelopeBytes = 64 * 1024;
 
     public override string ToString() => nameof(NewSavedOption);
@@ -24,6 +27,12 @@ public interface ISavedOptionStore
         Guid tripId,
         DateTimeOffset expiresAt,
         Func<CancellationToken, Task<ErrorOr<NewSavedOption>>> prepareFirstWrite,
+        CancellationToken ct
+    );
+
+    Task<ErrorOr<Success>> CheckUnlinkedAsync(
+        OwnerIdentity owner,
+        Guid tripId,
         CancellationToken ct
     );
 

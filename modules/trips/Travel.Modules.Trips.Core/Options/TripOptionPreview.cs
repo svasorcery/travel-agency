@@ -5,7 +5,10 @@ namespace Travel.Modules.Trips.Core.Options;
 public sealed record RankedTripOptions(
     TripOptionPreview First,
     TripOptionPreview? Alternative = null
-);
+)
+{
+    public WalkDecisions? Decisions { get; init; }
+}
 
 public sealed record TripOptionPreview(
     string Outcome,

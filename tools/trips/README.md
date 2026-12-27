@@ -280,6 +280,33 @@ takes precedence over an unrelated Sunday call. For a weekday example
 try blocking 10:00–18:00 on 29 October with no marked places. The evening
 flight leaves that Thursday as the only walking day.
 
+### Rebuild a privately saved Petersburg weekend
+
+In the October comparison profile save the evening programme after pinning
+Арка Главного штаба and Певческий мост, excluding Зелёный мост and setting
+the Sunday hotel call to 10:00–10:30. Leave the walking day flexible. Add a
+personal note to the calendar entry and save it. Reopen the trip from the list.
+
+Choose **Пересобрать поездку**. The editor restores known decisions, the
+latest saved call times, marked places and expense estimates. Earlier plans
+may require confirming unknown decisions. Unsaved calendar edits must be
+saved or cancelled first. Try the following with the same initial plan.
+
+- Enter «Созвон перенесли на 10:30–11:30. Перестрой поездку, но сохрани Арку
+  Главного штаба и Певческий мост.» Confirm the time and check the options.
+  The evening flight cannot fit the walk. Show the morning programme to see
+  Saturday 14:20–15:04 and the additional 6,000 RUB.
+- Require the Sunday walk as well. Both options now conflict. Leave the plan
+  unchanged or edit again.
+- Move the call to 09:30–10:00. The evening flight can keep both places on
+  Sunday at 10:20–11:04 for the original 18,000 RUB.
+
+A separate confirmation is required to save a copy or update the same trip.
+Updating adds a previous version to the private list and links to it from
+the success message. Either action consumes one free slot. Ordinary manual
+edits remain separate. The planner does not guess the location of notes or
+the time needed to reach an arbitrary place.
+
 The original 28–30 October offers remain available for weekday requests.
 Those dates conflict with a weekend request. **Указать другие даты** keeps
 the weekend condition and lets you choose the weekend example.

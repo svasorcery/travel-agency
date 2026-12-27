@@ -102,6 +102,7 @@ const noMatchReasons = [
   'timeIncompatible',
   'budgetExceeded',
   'noWalks',
+  'calendarConflict',
 ] as const;
 const rankedReasons = [
   'moreInterests',
@@ -507,7 +508,11 @@ function visibleJourney(option: NonNullable<TripOptionPreview['option']>): strin
 export function decodeSavedTripOption(value: unknown) {
   const wrapper = tripRecord(value, ['savedOption']);
   if (wrapper['savedOption'] === null) return null;
-  const s = tripRecord(wrapper['savedOption'], ['version', 'brief', 'preview', 'savedAtUtc']);
+  const s = tripRecord(
+    wrapper['savedOption'],
+    ['version', 'brief', 'preview', 'savedAtUtc'],
+    ['decisions', 'eventBlockId', 'createdAs'],
+  );
   tripBound(s, 40 * 1024);
   if (s['version'] !== 1) return fail();
   const brief = tripBrief(s['brief']);
@@ -521,9 +526,46 @@ export function decodeSavedTripOption(value: unknown) {
     !validHistoricalOption(preview.option, brief)
   )
     return fail();
-  return { version: 1 as const, brief, preview, savedAtUtc };
+  const eventBlockId = Object.hasOwn(s, 'eventBlockId') ? tripGuid(s['eventBlockId']) : undefined;
+  if (eventBlockId && !preview.option.hotelEvent) return fail();
+  const createdAs = Object.hasOwn(s, 'createdAs') ? oneOf(s['createdAs'], ['copy', 'previous'] as const) : undefined;
+  const decisions = Object.hasOwn(s, 'decisions') ? decodeDecisions(s['decisions'], preview.option) : undefined;
+  return {
+    version: 1 as const,
+    brief,
+    preview,
+    savedAtUtc,
+    ...(decisions ? { decisions } : {}),
+    ...(eventBlockId ? { eventBlockId } : {}),
+    ...(createdAs ? { createdAs } : {}),
+  };
 }
-export type SavedTripOption = NonNullable<ReturnType<typeof decodeSavedTripOption>>;
+
+function decodeDecisions(value: unknown, option: HistoricalOption) {
+  const d = tripRecord(value, ['pinned', 'excluded', 'walkDates']);
+  const place = (item: unknown) => {
+    const p = tripRecord(item, ['id', 'title']);
+    const id = tripText(p['id'], 64);
+    if (!historicalId(id)) return fail();
+    return { id, title: tripText(p['title'], 200) };
+  };
+  const pinned = list(d['pinned'], 24, place),
+    excluded = list(d['excluded'], 24, place),
+    walkDates = list(d['walkDates'], 3, tripDate);
+  const places = [...pinned, ...excluded];
+  const stops = option.days.flatMap((day) => day.stops);
+  if (
+    places.length > 24 ||
+    new Set(places.map((p) => p.id)).size !== places.length ||
+    new Set(walkDates).size !== walkDates.length ||
+    walkDates.some((date) => !option.days.some((day) => day.date === date && day.stops.length)) ||
+    pinned.some((p) => !stops.some((stop) => stop.id === p.id && stop.title === p.title)) ||
+    excluded.some((p) => stops.some((stop) => stop.id === p.id))
+  )
+    return fail();
+  return { pinned, excluded, walkDates };
+}
+export type SavedTripOption = NonNullable<ReturnType<typeof decodeSavedTripOption>> & { canRebuild?: boolean };
 
 type HistoricalOption = NonNullable<TripOptionPreview['option']>;
 const historicalId = (value: string) => /^[A-Za-z0-9_-]+$/.test(value);

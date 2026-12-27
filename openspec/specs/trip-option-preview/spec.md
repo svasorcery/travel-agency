@@ -437,3 +437,31 @@ Trips SHALL support removing a sole event without losing the selected pair or it
 
 - **WHEN** an ordinary preview or comparison includes an unrequested event or a returned window overlaps the event even on an empty day
 - **THEN** the client rejects the result and withholds selection.
+
+### Requirement: Rebuild a saved fictional journey explicitly
+
+The owner SHALL be able to request new walks for a saved fictional Petersburg option using the current saved brief, calendar event and known place decisions. Unavailable old preferences SHALL require explicit review. Viewing history or editing the draft SHALL NOT create plans or change the saved option.
+
+#### Scenario: An appointment moves
+
+- **WHEN** the owner changes a Sunday hotel call on a saved evening weekend and keeps the arch and bridge
+- **THEN** Trips compares compatible walks, flight times and costs with the saved programme. A changed flight requires a separate choice.
+
+#### Scenario: No compatible itinerary
+
+- **WHEN** a required Sunday walk cannot fit around the appointment and hotel journeys
+- **THEN** no conflicting variant can be saved. The traveler can edit the conditions or leave with the original intact.
+
+### Requirement: Compare saved journeys without implicit substitutions
+
+The saved rebuild SHALL require a separate flight decision whenever the saved flight is absent from the returned options. A change in the party SHALL be identified on both sides and SHALL NOT be described as a saving.
+
+#### Scenario: Only the evening flight fits the new budget
+
+- **WHEN** a saved morning flight is over budget and a fresh comparison contains only the evening flight
+- **THEN** the traveler must explicitly inspect that flight before either save action is available.
+
+#### Scenario: Fewer travelers
+
+- **WHEN** a plan for two is changed to one adult
+- **THEN** the old and new amounts show the corresponding group sizes without a saving claim.

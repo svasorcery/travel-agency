@@ -81,7 +81,7 @@ public sealed record TripBrief
             Pace
         );
 
-    internal bool HasSameValues(TripBrief other) =>
+    public bool HasSameValues(TripBrief other) =>
         DestinationId == other.DestinationId
         && OriginId == other.OriginId
         && StartDate == other.StartDate

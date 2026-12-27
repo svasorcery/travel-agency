@@ -5,7 +5,7 @@ using Travel.Modules.Trips.Core.Options;
 
 namespace Travel.Modules.Trips.Application.SavedOptions;
 
-public sealed class SavedOptionService(
+public sealed partial class SavedOptionService(
     ISavedOptionStore store,
     ISavedOptionProtection protection,
     TripPlanService plans
@@ -17,7 +17,9 @@ public sealed class SavedOptionService(
         string? title,
         TripExpenseEstimatesInput? expenseEstimates,
         Func<TripOptionPreview, bool> admissible,
-        CancellationToken ct
+        CancellationToken ct,
+        string? revisionAction = null,
+        IReadOnlyList<DateOnly>? walkDates = null
     )
     {
         ct.ThrowIfCancellationRequested();
@@ -25,6 +27,22 @@ public sealed class SavedOptionService(
         if (opened.IsError)
             return opened.Errors;
         var selected = opened.Value;
+        if (selected.Source is not null)
+        {
+            if (
+                revisionAction is not ("apply" or "copy")
+                || title is not null
+                || expenseEstimates is not null
+                || walkDates is not null
+            )
+                return TripErrors.InvalidInput;
+            return await ReviseAsync(owner, selected, revisionAction, admissible, ct);
+        }
+        if (revisionAction is not null || (selected.Decisions is not null && walkDates is not null))
+            return TripErrors.InvalidInput;
+        var decisions = selected.Decisions ?? new WalkDecisions([], [], walkDates ?? []);
+        if (!decisions.Matches(selected.Preview.Option!))
+            return TripErrors.InvalidInput;
         return await store.TrySaveAsync(owner, selected.TripId, selected.ExpiresAtUtc, Prepare, ct);
 
         async Task<ErrorOr<NewSavedOption>> Prepare(CancellationToken cancellation)
@@ -72,7 +90,14 @@ public sealed class SavedOptionService(
             var history = protection.ProtectHistory(
                 owner,
                 selected.TripId,
-                new(1, selected.Brief, selected.Preview, row.Value.CreatedAt)
+                new(
+                    1,
+                    selected.Brief,
+                    selected.Preview,
+                    row.Value.CreatedAt,
+                    decisions,
+                    initialDay?.Blocks[0].BlockId
+                )
             );
             return history.IsError ? history.Errors : new NewSavedOption(row.Value, history.Value);
         }

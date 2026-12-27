@@ -33,6 +33,7 @@ export interface TripWalkRebuild {
   excluded: string[];
   walkDates: string[];
   hotelEvent?: TripHotelEvent;
+  source?: { tripId: string; revision: string; eventBlockId?: string };
 }
 
 // decodeTripComparison already checks dates, stop order and each visit within its
@@ -163,12 +164,20 @@ export class TripsSavedOptionsApiService {
     expectedId: string,
     token: string | null,
     expenseEstimates?: TripSavedExpenseEstimates,
+    walkDates?: string[],
   ) {
     const body = {
+      ...(walkDates?.length ? { walkDates } : {}),
       selectionToken,
       ...(title !== undefined ? { title } : {}),
       ...(expenseEstimates !== undefined ? { expenseEstimates } : {}),
     };
+    return this.write(body, expectedId, token);
+  }
+  revise(selectionToken: string, revisionAction: 'apply' | 'copy', expectedId: string, token: string | null) {
+    return this.write({ selectionToken, revisionAction }, expectedId, token);
+  }
+  private write(body: object, expectedId: string, token: string | null) {
     tripBound(body);
     return this.http.post('/api/trips/saved-options', body, options(token)).pipe(
       timeout(10000),
@@ -185,7 +194,8 @@ export class TripsSavedOptionsApiService {
       timeout(5500),
       map((r) => {
         if (r.status !== 200 || r.body === null) throw new TripsContractError();
-        return decodeSavedTripOption(parseTripsJson(r.body, 128 * 1024));
+        const saved = decodeSavedTripOption(parseTripsJson(r.body, 128 * 1024));
+        return saved && r.headers.get('X-Trips-Rebuild') === '1' ? { ...saved, canRebuild: true } : saved;
       }),
     );
   }

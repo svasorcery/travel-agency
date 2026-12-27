@@ -8,10 +8,14 @@ using Microsoft.EntityFrameworkCore;
 using Travel.Modules.Trips.Application;
 using Travel.Modules.Trips.Application.SavedOptions;
 using Travel.Modules.Trips.Core;
+using Travel.Modules.Trips.Infrastructure.Privacy;
 
 namespace Travel.Modules.Trips.Infrastructure.Persistence;
 
-public sealed partial class TripPlanStore(TripsDbContext db) : ITripPlanStore, ISavedOptionStore
+public sealed partial class TripPlanStore(
+    TripsDbContext db,
+    TripsProtectionProvider? protection = null
+) : ITripPlanStore, ISavedOptionStore
 {
     public Task<ErrorOr<TripPlanRecord?>> LoadAsync(
         OwnerIdentity owner,

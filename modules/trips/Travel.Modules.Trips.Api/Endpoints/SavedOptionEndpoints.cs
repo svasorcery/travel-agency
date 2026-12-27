@@ -13,7 +13,9 @@ namespace Travel.Modules.Trips.Api.Endpoints;
 public sealed record SaveSelectionRequest(
     string SelectionToken,
     string? Title = null,
-    TripExpenseEstimatesInput? ExpenseEstimates = null
+    TripExpenseEstimatesInput? ExpenseEstimates = null,
+    string? RevisionAction = null,
+    IReadOnlyList<DateOnly>? WalkDates = null
 )
 {
     public override string ToString() => nameof(SaveSelectionRequest);
@@ -43,7 +45,9 @@ public sealed class SavedOptionEndpoints
             body.Title,
             body.ExpenseEstimates,
             feature.CanCreate,
-            ct
+            ct,
+            body.RevisionAction,
+            body.WalkDates
         );
         if (result.IsError)
             return TripsProblems.Error(result.FirstError);
@@ -60,6 +64,7 @@ public sealed class SavedOptionEndpoints
     public static async Task<IResult> Get(
         Guid tripId,
         HttpContext context,
+        [FromServices] TripOptionFeature feature,
         [FromServices] SavedOptionService service,
         CancellationToken ct
     )
@@ -68,6 +73,16 @@ public sealed class SavedOptionEndpoints
         if (owner.IsError)
             return TripsEndpoint.Failure(owner.FirstError);
         var result = await service.ReadAsync(owner.Value, tripId, ct);
-        return result.IsError ? TripsProblems.Error(result.FirstError) : Results.Json(result.Value);
+        if (result.IsError)
+            return TripsProblems.Error(result.FirstError);
+        if (
+            feature.SaveEnabled
+            && feature.ComparisonEnabled
+            && result.Value.SavedOption is { } history
+            && history.Preview.CatalogueVersion is "A" or "B" or "C"
+            && feature.CanCreate(history.Preview with { CatalogueVersion = "C" })
+        )
+            context.Response.Headers["X-Trips-Rebuild"] = "1";
+        return Results.Json(result.Value);
     }
 }

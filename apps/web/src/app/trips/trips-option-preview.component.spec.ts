@@ -21,6 +21,8 @@ import { TripsAuthService } from './trips-auth.service';
 import { TripsAvailabilityService } from './trips-availability.service';
 import { TripsOptionSaveState } from './trips-option-save-state.service';
 import { TripsPageComponent } from './trips-page.component';
+import { TripsSavedRebuildComponent } from './trips-saved-rebuild.component';
+import { TripsStateService } from './trips-state.service';
 
 const url = '/api/trips/option-preview';
 const discovery = {
@@ -283,6 +285,285 @@ async function requestComparison(s: Scene) {
   await s.render();
   return s.http.expectOne(comparisonUrl);
 }
+describe('Rebuilding a saved journey', () => {
+  const blockId = 'bbbbbbbb-0000-4000-8000-000000000001';
+  const date = '2026-10-29';
+  const previous = { kind: 'call', date, start: '13:30', end: '14:00' };
+  const moved = { ...previous, start: '13:00', end: '13:45' };
+  const prompt = 'Созвон перенесли на 13:00–13:45. Перестрой поездку, но сохрани Арку Главного штаба.';
+  async function scene(legacy = false, change?: 'other-flight' | 'party') {
+    const comparison = comparisonExample();
+    const card = structuredClone(comparison.items[1]);
+    card.preview.option.selectionReason = 'singleDisplayedMatch';
+    const place = card.preview.option.days[1].stops[0];
+    place.title = 'Арка Главного штаба';
+    Object.assign(card.preview.option, { hotelEvent: previous });
+    const saved = decodeSavedTripOption({
+      savedOption: {
+        ...history.savedOption,
+        preview: card.preview,
+        ...(legacy
+          ? {}
+          : {
+              eventBlockId: blockId,
+              decisions: {
+                pinned: [{ id: place.id, title: place.title }],
+                excluded: [{ id: 'spb-green-bridge', title: 'Зелёный мост' }],
+                walkDates: [date],
+              },
+            }),
+      },
+    });
+    if (change === 'other-flight') {
+      if (!saved?.preview.option) throw new Error('Missing option');
+      saved.preview.option.flight.id = 'RT1';
+      saved.preview.option.flight.outbound.arrivesAt = comparison.items[0].preview.option.flight.outbound.arrivesAt;
+      comparison.items = comparison.items.slice(1);
+      comparison.items[0].preview.option.selectionReason = 'singleDisplayedMatch';
+    }
+    if (change === 'party') {
+      for (const row of [...comparison.items, card]) {
+        const o = row.preview.option;
+        o.flight.adults = 1;
+        o.hotel.adults = 1;
+        o.price.components[0].amount = '6000.00';
+        o.price.knownSubtotal = '18000.00';
+      }
+    }
+    const plan = {
+      ...tripsExample,
+      brief: change === 'party' ? { ...brief, adults: 1 } : brief,
+      revision: '3',
+      days: option.days.map((day) => ({
+        date: day.date,
+        blocks:
+          day.date === date
+            ? [
+                {
+                  blockId,
+                  title: 'Созвон в гостинице',
+                  startTime: '13:35',
+                  endTime: '14:00',
+                  note: 'Заметка',
+                  estimate: null,
+                },
+              ]
+            : [],
+      })),
+    };
+    const current = signal(true),
+      dirty = signal(false);
+    const editor = {
+      baseline: signal(plan),
+      dirty,
+      pending: signal(null),
+      mutationBlocked: signal(false),
+      stayInput: signal(null),
+      revisionWriting: signal(false),
+      revisionUncertain: signal(false),
+      captureBriefTicket: () => ({}),
+      isBriefTicketCurrent: () => current(),
+      auth: { accessToken: async () => 'test', identityEpoch: signal(7), deny: vi.fn() },
+    };
+    TestBed.configureTestingModule({
+      imports: [TripsSavedRebuildComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting(), { provide: TripsStateService, useValue: editor }],
+    });
+    const fixture = TestBed.createComponent(TripsSavedRebuildComponent);
+    fixture.componentRef.setInput('saved', saved);
+    const root = fixture.nativeElement as HTMLElement;
+    const http = TestBed.inject(HttpTestingController);
+    async function render() {
+      for (let i = 0; i < 5; i++) {
+        fixture.detectChanges();
+        await Promise.resolve();
+      }
+      fixture.detectChanges();
+    }
+    const click = async (selector: string) => {
+      const el = root.querySelector<HTMLButtonElement>(selector);
+      if (!el) throw new Error('Missing button ' + selector);
+      el.click();
+      await render();
+    };
+    await render();
+    http.expectNone(comparisonUrl);
+    await click('#trip-saved-rebuild');
+    http
+      .expectOne(comparisonUrl + '/availability')
+      .flush(JSON.stringify({ ...discovery, profileId: 'compare-spb-options', catalogueVersion: 'C' }));
+    await render();
+    http.expectOne(comparisonUrl).flush(JSON.stringify(comparison));
+    await render();
+    const ask = async () => {
+      const field = root.querySelector<HTMLInputElement>('#revision-request');
+      if (!field) throw new Error('Missing saved request');
+      field.value = prompt;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      await render();
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await render();
+    };
+    return { root, click, ask, render, http, current, dirty, plan, card, fixture, editor };
+  }
+  it.each(['copy', 'apply'])('restores decisions and writes just the explicitly confirmed action %s', async (mode) => {
+    const { root, click, ask, render, http, plan, card, fixture, current } = await scene();
+    expect(root.querySelector<HTMLInputElement>('#trip-event-start')?.value).toBe('13:35');
+    expect(root.querySelectorAll('.marks [aria-pressed=true]')).toHaveLength(2);
+    await ask();
+    expect(root.querySelector<HTMLInputElement>('#trip-event-start')?.value).toBe('13:00');
+    http.expectNone(comparisonUrl + '/rebuild');
+    await click('#trip-walk-submit');
+    const [early, late] = http.match(comparisonUrl + '/rebuild');
+    expect(late.request.body.walk).toEqual({
+      flightId: 'RT2',
+      hotelId: 'H1',
+      pinned: ['spb-general-staff'],
+      excluded: ['spb-green-bridge'],
+      walkDates: [date],
+      hotelEvent: moved,
+      source: { tripId: plan.tripId, revision: '3', eventBlockId: blockId },
+    });
+    early.flush(JSON.stringify({ outcome: 'noMatch', reasons: ['noWalks'], items: [] }));
+    Object.assign(card.preview.option, { hotelEvent: moved });
+    card.selection = { ...selection, tripId: 'aa000000-0000-4000-8000-000000000008', selectionToken: 'revised-ticket' };
+    late.flush(JSON.stringify({ outcome: 'options', reasons: [], items: [card] }));
+    await render();
+    await click('#revision-' + mode);
+    http.expectNone(createUrl);
+    const result = vi.fn();
+    fixture.componentInstance.completed.subscribe(result);
+    await click('#revision-confirm');
+    const write = http.expectOne(createUrl);
+    expect(write.request.body).toEqual({ selectionToken: 'revised-ticket', revisionAction: mode });
+    current.set(false);
+    await render();
+    write.error(new ProgressEvent('error'));
+    await render();
+    http.expectNone(createUrl);
+    expect(root.querySelector('#revision-message')?.textContent).toContain('неизвестен');
+    await click('#revision-confirm');
+    const retry = http.expectOne(createUrl);
+    expect(retry.request.body).toEqual(write.request.body);
+    const id = mode === 'apply' ? plan.tripId : card.selection.tripId;
+    retry.flush(JSON.stringify({ tripId: id }));
+    await render();
+    expect(result).toHaveBeenCalledWith({
+      id,
+      other: mode === 'apply' ? card.selection.tripId : plan.tripId,
+      action: mode,
+    });
+  });
+  it('requires an explicit flight choice when only the other flight fits the budget', async () => {
+    const { root, click, ask, render, http, card } = await scene(false, 'other-flight');
+    await ask();
+    await click('#trip-walk-submit');
+    Object.assign(card.preview.option, { hotelEvent: moved });
+    card.selection = {
+      ...selection,
+      tripId: 'aa000000-0000-4000-8000-000000000008',
+      selectionToken: 'explicit-flight',
+    };
+    http
+      .expectOne(comparisonUrl + '/rebuild')
+      .flush(JSON.stringify({ outcome: 'options', reasons: [], items: [card] }));
+    await render();
+    expect(root.querySelector('#revision-apply,#revision-copy,#walk-comparison')).toBeNull();
+    expect(root.querySelector('[data-event-view="0"]')?.getAttribute('aria-pressed')).toBe('false');
+    await click('[data-event-view="0"]');
+    expect(root.querySelector('#revision-apply')).not.toBeNull();
+    http.expectNone(createUrl);
+  });
+  it('labels both party sizes and does not report savings for fewer adults', async () => {
+    const { root, click, ask, render, http, card } = await scene(false, 'party');
+    await ask();
+    await click('#trip-walk-submit');
+    Object.assign(card.preview.option, { hotelEvent: moved });
+    card.selection = { ...selection, tripId: 'aa000000-0000-4000-8000-000000000008', selectionToken: 'smaller-party' };
+    const [early, late] = http.match(comparisonUrl + '/rebuild');
+    early.flush(JSON.stringify({ outcome: 'noMatch', reasons: ['noWalks'], items: [] }));
+    late.flush(JSON.stringify({ outcome: 'options', reasons: [], items: [card] }));
+    await render();
+    const heading = root.querySelector('#walk-comparison .head');
+    expect(heading?.textContent).toContain('2 взр.');
+    expect(heading?.textContent).toContain('1 взр.');
+    expect(root.querySelector('.delta')).toBeNull();
+  });
+  it.each([401, 403])('denies the current session on a rejected rebuild (%s)', async (status) => {
+    const { click, http, editor, render, root } = await scene();
+    await click('#trip-walk-submit');
+    const requests = http.match(comparisonUrl + '/rebuild');
+    requests[0].flush('', { status, statusText: 'Denied' });
+    await render();
+    expect(editor.auth.deny).toHaveBeenCalledWith(7);
+    expect(root.querySelector('#trip-revision')).toBeNull();
+    expect(requests[1].cancelled).toBe(true);
+  });
+  it('checks a lost copy by its issued ID and retains the command after a premature 404', async () => {
+    const { click, ask, card, render, http, root, fixture, current, editor } = await scene();
+    await ask();
+    await click('#trip-walk-submit');
+    const [early, late] = http.match(comparisonUrl + '/rebuild');
+    early.flush(JSON.stringify({ outcome: 'noMatch', reasons: ['noWalks'], items: [] }));
+    Object.assign(card.preview.option, { hotelEvent: moved });
+    card.selection = { ...selection, tripId: 'aa000000-0000-4000-8000-000000000008', selectionToken: 'copy-ticket' };
+    late.flush(JSON.stringify({ outcome: 'options', reasons: [], items: [card] }));
+    await render();
+    const completed = vi.fn();
+    fixture.componentInstance.completed.subscribe(completed);
+    await click('#revision-copy');
+    await click('#revision-confirm');
+    http.expectOne(createUrl).error(new ProgressEvent('error'));
+    await render();
+    current.set(false);
+    await render();
+    expect(editor.revisionUncertain()).toBe(true);
+    await click('#revision-check');
+    const url = '/api/trips/' + card.selection.tripId + '/saved-option';
+    http.expectOne(url).flush('', { status: 404, statusText: 'Not found' });
+    await render();
+    expect(root.querySelector('#revision-confirm')).not.toBeNull();
+    http.expectNone(createUrl);
+    await click('#revision-check');
+    http
+      .expectOne(url)
+      .flush(JSON.stringify({ savedOption: { ...history.savedOption, preview: card.preview, createdAs: 'copy' } }));
+    await render();
+    expect(completed).toHaveBeenCalledWith(expect.objectContaining({ id: card.selection.tripId, action: 'copy' }));
+    expect(editor.revisionUncertain()).toBe(false);
+  });
+  it('refuses to infer old preferences or change the source on conflict', async () => {
+    const { click, root, http, render } = await scene(true);
+    await click('#trip-walk-submit');
+    http.expectNone(comparisonUrl + '/rebuild');
+    root.querySelector<HTMLInputElement>('#revision-legacy')?.click();
+    await render();
+    await click('#trip-walk-submit');
+    const checks = http.match(comparisonUrl + '/rebuild');
+    expect(checks).toHaveLength(2);
+    for (const check of checks) {
+      expect(check.request.body.walk.pinned).toEqual([]);
+      check.flush(JSON.stringify({ outcome: 'noMatch', reasons: ['noWalks'], items: [] }));
+    }
+    await render();
+    expect(root.querySelectorAll('[data-event-option].problem')).toHaveLength(2);
+    expect(root.querySelector('#revision-apply,#revision-copy')).toBeNull();
+    await click('#trip-walk-cancel');
+    expect(root.querySelector('#trip-saved-rebuild')).not.toBeNull();
+    http.expectNone(createUrl);
+  });
+  it('discards late results if the saved revision is invalidated', async () => {
+    const { click, root, http, render, current } = await scene();
+    await click('#trip-walk-submit');
+    const checks = http.match(comparisonUrl + '/rebuild');
+    current.set(false);
+    await render();
+    expect(checks.every((r) => r.cancelled)).toBe(true);
+    expect(root.querySelector('#trip-revision')).toBeNull();
+    http.expectNone(createUrl);
+  });
+});
+
 describe('Trip option in the unsaved creation form', () => {
   function refinementField(s: Scene) {
     const field = s.root.querySelector<HTMLInputElement>('#trip-refinement');
@@ -563,6 +844,7 @@ describe('Trip option in the unsaved creation form', () => {
 
   it('can remove the sole event on a different accepted flight and keep its expense estimates without another request', async () => {
     const { s, ask, rebuilt, response } = await walkScene();
+    await ask('Дешевле, но сохрани прогулку в четверг');
     await ask('В четверг с 13:30 до 14:00 у меня созвон в гостинице');
     button(s, 'trip-walk-submit').click();
     await s.render();
@@ -593,6 +875,7 @@ describe('Trip option in the unsaved creation form', () => {
     await s.render();
     expect(s.http.expectOne(createUrl).request.body).toEqual({
       selectionToken: 'evening-ticket',
+      walkDates: ['2026-10-29'],
       expenseEstimates: { meals: '650.00' },
     });
   });
@@ -991,6 +1274,7 @@ describe('Trip option in the unsaved creation form', () => {
     const write = s.http.expectOne(createUrl);
     expect(write.request.body).toEqual({
       selectionToken: sample.items[1].selection.selectionToken,
+      walkDates: ['2026-10-29'],
       expenseEstimates: { meals: '700.00' },
     });
     write.error(new ProgressEvent('error'));

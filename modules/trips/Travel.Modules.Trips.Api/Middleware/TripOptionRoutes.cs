@@ -156,6 +156,8 @@ internal static class TripOptionRoutes
         return walk.ValueKind == JsonValueKind.Object
             && walk.EnumerateObject().Count()
                 == (walk.TryGetProperty("hotelEvent", out var appointment) ? 6 : 5)
+                    + (walk.TryGetProperty("source", out var source) ? 1 : 0)
+            && (source.ValueKind == JsonValueKind.Undefined || ValidSource(source))
             && (appointment.ValueKind == JsonValueKind.Undefined || ValidHotelEvent(appointment))
             && walk.TryGetProperty("flightId", out var flight)
             && Id(flight)
@@ -180,6 +182,23 @@ internal static class TripOptionRoutes
                         out _
                     )
                 );
+    }
+
+    private static bool ValidSource(JsonElement value)
+    {
+        static bool Id(JsonElement item) =>
+            item.ValueKind == JsonValueKind.String
+            && item.TryGetGuid(out var id)
+            && id != Guid.Empty;
+        return value.ValueKind == JsonValueKind.Object
+            && value.EnumerateObject().Count()
+                == (value.TryGetProperty("eventBlockId", out var block) ? 3 : 2)
+            && (block.ValueKind == JsonValueKind.Undefined || Id(block))
+            && value.TryGetProperty("tripId", out var trip)
+            && Id(trip)
+            && value.TryGetProperty("revision", out var revision)
+            && revision.ValueKind == JsonValueKind.String
+            && new RebuildSource(trip.GetGuid(), revision.GetString()!).IsValid();
     }
 
     private static bool ValidHotelEvent(JsonElement value)
@@ -213,6 +232,10 @@ internal static class TripOptionRoutes
             || token.GetString() is not { Length: > 0 and <= 65536 }
         )
             return false;
+        if (root.TryGetProperty("revisionAction", out var action))
+            return root.EnumerateObject().Count() == 2
+                && action.ValueKind == JsonValueKind.String
+                && action.GetString() is "copy" or "apply";
         return root.EnumerateObject()
             .All(p =>
                 p.NameEquals("selectionToken")
@@ -222,6 +245,22 @@ internal static class TripOptionRoutes
                         p.Value.ValueKind == JsonValueKind.Null
                         || p.Value.ValueKind == JsonValueKind.String
                     )
+                )
+                || (
+                    p.NameEquals("walkDates")
+                    && p.Value.ValueKind == JsonValueKind.Array
+                    && p.Value.GetArrayLength() is > 0 and <= 3
+                    && p.Value.EnumerateArray()
+                        .All(v =>
+                            v.ValueKind == JsonValueKind.String
+                            && DateOnly.TryParseExact(
+                                v.GetString(),
+                                "yyyy-MM-dd",
+                                System.Globalization.CultureInfo.InvariantCulture,
+                                System.Globalization.DateTimeStyles.None,
+                                out _
+                            )
+                        )
                 )
                 || (p.NameEquals("expenseEstimates") && TripExpenseRequests.ValidEstimates(p.Value))
             );

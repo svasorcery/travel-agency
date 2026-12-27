@@ -700,6 +700,12 @@ public sealed class SavedOptionHttpTests
     // Storage transaction and admission races are exercised separately against real PostgreSQL.
     private sealed class FixtureStore : ISavedOptionStore
     {
+        public Task<ErrorOr<Success>> CheckUnlinkedAsync(
+            OwnerIdentity owner,
+            Guid tripId,
+            CancellationToken ct
+        ) => Task.FromResult<ErrorOr<Success>>(Result.Success);
+
         internal readonly Dictionary<Guid, NewSavedOption> Records = [];
         internal Guid Manual;
         internal int Calls;

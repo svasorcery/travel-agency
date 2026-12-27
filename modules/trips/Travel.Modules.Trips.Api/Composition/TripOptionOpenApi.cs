@@ -81,16 +81,41 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
                 }
             );
         }
+        var location = new OpenApiHeader
+        {
+            Required = true,
+            Description = "URI of the returned plan. For apply this is the updated source.",
+            Schema = new OpenApiSchema { Type = JsonSchemaType.String },
+        };
         operation.Responses["200"] = new OpenApiResponse
         {
             Description =
-                save ? "Existing private plan for the same owner and selection."
+                save
+                    ? "Replay of the same selection and decision. Returns the existing plan ID without another write."
                 : read ? "Historical saved option, or null for a manual plan."
                 : preview ? "One fictional option, unsupported request, or no matching combination."
                 : rebuild
                     ? "One recalculated programme for the requested flight and stay, or no match."
                 : comparison ? "Up to two distinct historical options from one calculation."
                 : "Historical preview profile and example dates.",
+            Headers =
+                read
+                    ? new Dictionary<string, IOpenApiHeader>
+                    {
+                        ["X-Trips-Rebuild"] = new OpenApiHeader
+                        {
+                            Required = false,
+                            Description =
+                                "Value 1 advertises the fictional saved-journey flow. Source revision and active links are checked separately.",
+                            Schema = new OpenApiSchema
+                            {
+                                Type = JsonSchemaType.String,
+                                Pattern = "^1$",
+                            },
+                        },
+                    }
+                : save ? new Dictionary<string, IOpenApiHeader> { ["Location"] = location }
+                : null,
             Content = new Dictionary<string, OpenApiMediaType>
             {
                 ["application/json"] = new() { Schema = successSchema },
@@ -99,15 +124,9 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
         if (save)
             operation.Responses["201"] = new OpenApiResponse
             {
-                Description = "Created private plan at revision 1.",
-                Headers = new Dictionary<string, IOpenApiHeader>
-                {
-                    ["Location"] = new OpenApiHeader
-                    {
-                        Required = true,
-                        Schema = new OpenApiSchema { Type = JsonSchemaType.String },
-                    },
-                },
+                Description =
+                    "Create or copy returns a new private plan at revision 1. First apply updates the source at its next revision, preserves the previous version as another plan and returns the source ID.",
+                Headers = new Dictionary<string, IOpenApiHeader> { ["Location"] = location },
                 Content = new Dictionary<string, OpenApiMediaType>
                 {
                     ["application/json"] = new() { Schema = output },
@@ -123,15 +142,30 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
             );
             body.AdditionalPropertiesAllowed = false;
             if (save && body.Properties is not null)
+            {
                 body.Properties["expenseEstimates"] = TripWorkspaceOpenApi.ExpensesSchema();
+                body.Properties["revisionAction"] = new OpenApiSchema
+                {
+                    Type = JsonSchemaType.String,
+                    Pattern = "^(apply|copy)$",
+                };
+                body.Properties["walkDates"] = new OpenApiSchema
+                {
+                    Type = JsonSchemaType.Array,
+                    MinItems = 1,
+                    MaxItems = 3,
+                    UniqueItems = true,
+                    Items = new OpenApiSchema { Type = JsonSchemaType.String, Format = "date" },
+                };
+            }
             operation.RequestBody = new OpenApiRequestBody
             {
                 Required = true,
                 Description =
                     save
-                        ? "Owner-bound selection, optional title and optional whole-trip meal and transfer estimates; maximum 128 KiB."
+                        ? "Owner-bound selection, optional title, walking dates and whole-trip estimates. A revision-bound selection requires only revisionAction (apply or copy) and selectionToken. Maximum 128 KiB."
                     : rebuild
-                        ? "Brief and walk constraints. Specify a hotelEvent or at least one place. Up to 24 distinct places and 3 walking dates. The optional hotelEvent has a date, local start and end (HH:mm), and kind (call, meeting or personal). Maximum 4096 UTF-8 bytes."
+                        ? "Brief and walk constraints. Without walk.source supply a hotelEvent or a place. A saved journey may omit both with walk.source containing tripId, revision as a decimal string and optional eventBlockId. Use up to 24 distinct places and 3 walking dates. A hotelEvent has a date, local start and end (HH:mm), and kind (call, meeting or personal). Maximum 4096 UTF-8 bytes."
                     : "Current unsaved structured brief; maximum 4096 UTF-8 bytes.",
                 Content = new Dictionary<string, OpenApiMediaType>
                 {
@@ -144,10 +178,10 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
             cancellationToken: ct
         );
         foreach (
-            var code in save ? new[] { "400", "401", "403", "404", "409", "413", "503" }
+            var code in save ? new[] { "400", "401", "403", "404", "409", "412", "413", "503" }
             : read ? new[] { "400", "401", "403", "404", "503" }
             : preview || comparison
-                ? new[] { "400", "401", "403", "404", "413", "429", "503", "504" }
+                ? new[] { "400", "401", "403", "404", "409", "412", "413", "429", "503", "504" }
             : ["400", "401", "403", "404"]
         )
             operation.Responses[code] = new OpenApiResponse

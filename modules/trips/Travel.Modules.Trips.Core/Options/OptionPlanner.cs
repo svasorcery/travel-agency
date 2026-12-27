@@ -182,6 +182,18 @@ public static class OptionPlanner
         var chosen = Checked(winner, why);
         if (chosen is null)
             return Unavailable;
+        if (rebuild is not null)
+        {
+            SavedPlace Place(string id) => new(id, poiById[id].Title);
+            return new RankedTripOptions(chosen)
+            {
+                Decisions = new WalkDecisions(
+                    rebuild.Pinned.Select(Place).ToArray(),
+                    rebuild.Excluded.Select(Place).ToArray(),
+                    rebuild.WalkDates.ToArray()
+                ),
+            };
+        }
         if (!comparing || next is null)
             return new RankedTripOptions(chosen);
         var alternative = Checked(next, "alternativeMatch");

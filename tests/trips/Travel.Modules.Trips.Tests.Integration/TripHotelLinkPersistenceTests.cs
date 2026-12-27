@@ -153,6 +153,7 @@ public sealed class TripHotelLinkPersistenceTests : IntegrationTestBase
         await db.Database.MigrateAsync(Ct);
         var store = new TripHotelLinkStore(db);
         var protector = new TripHotelLinkProtector(ring.Provider);
+        var revisions = new TripPlanStore(db, ring.Provider);
         var stranger = OwnerIdentity.Create(Owner.Issuer, Guid.NewGuid()).Value;
         (await store.LoadAsync(stranger, trip, Ct)).FirstError.ShouldBe(TripErrors.NotFound);
         (await store.LoadAsync(Owner, Guid.NewGuid(), Ct)).FirstError.ShouldBe(TripErrors.NotFound);
@@ -172,7 +173,11 @@ public sealed class TripHotelLinkPersistenceTests : IntegrationTestBase
             .Unprotect(attached.ProtectedPayload, attached.Binding)
             .Value.ShouldBe(reservation);
 
+        (await revisions.CheckUnlinkedAsync(Owner, trip, Ct)).FirstError.ShouldBe(
+            TripErrors.LinkedPlan
+        );
         (await reopenedStore.CommitAsync(Binding(1), Record(2, null), Ct)).IsError.ShouldBeFalse();
+        (await revisions.CheckUnlinkedAsync(Owner, trip, Ct)).IsError.ShouldBeFalse();
         var tombstone = (await store.LoadAsync(Owner, trip, Ct)).Value!;
         tombstone.Binding.Revision.ShouldBe(2);
         protector.Unprotect(tombstone.ProtectedPayload, tombstone.Binding).Value.ShouldBeNull();
@@ -184,6 +189,9 @@ public sealed class TripHotelLinkPersistenceTests : IntegrationTestBase
         await db.HotelLinks.ExecuteUpdateAsync(
             setters => setters.SetProperty(x => x.ProtectedPayload, "damage"),
             Ct
+        );
+        (await revisions.CheckUnlinkedAsync(Owner, trip, Ct)).FirstError.ShouldBe(
+            TripErrors.Unavailable
         );
         var damaged = (await store.LoadAsync(Owner, trip, Ct)).Value!;
         protector

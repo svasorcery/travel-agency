@@ -174,3 +174,36 @@ The protected history validator and the historical reader SHALL reject a display
 
 - **WHEN** an empty day has a hotel event and a nonempty window spanning that event
 - **THEN** validation fails. A day without any window or a valid non-overlapping window remains readable.
+
+### Requirement: Preserve the previous version of a revised saved journey
+
+A reviewed source-bound selection SHALL support an explicit separate copy or an atomic update that preserves the previous version as another private plan. The server SHALL check owner, revision, absence of linked reservations and capacity. The operation SHALL keep manual notes, estimates and stays and avoid duplicate events and repeated writes.
+
+#### Scenario: Apply or keep a separate variant
+
+- **WHEN** the owner accepts an updated proposal
+- **THEN** the same plan ID shows the new schedule and its previous version remains accessible. Saving as a separate variant instead leaves the previous plan and revision unchanged.
+
+#### Scenario: Reject stale or repeated changes
+
+- **WHEN** a different owner tries to reuse a selection, the source changed before saving or the proposal expired before first use
+- **THEN** no partial change occurs. Retrying an already successful decision does not duplicate the plan or calendar event.
+
+### Requirement: Preserve a revision command and validate active links
+
+Trips SHALL isolate a submitted command from concurrent editing and retain a lost-response command for same-token replay until explicitly abandoned or the session ends. Authorization refusal SHALL clear private data for that identity only. The store SHALL check active links both before calculation and under the write lock. OpenAPI SHALL describe eligibility and revision semantics.
+
+#### Scenario: Refresh after losing a copy response
+
+- **WHEN** the traveler refreshes the list after losing the response
+- **THEN** recovery retains the original action and selection without automatic submission or allowing another copy.
+
+#### Scenario: Remove the final link
+
+- **WHEN** the last order or reservation is detached and its protected record remains
+- **THEN** a verified empty record allows rebuilding. Active links and unreadable records prevent it.
+
+#### Scenario: Reuse the initial card
+
+- **WHEN** an event is removed without place marks and an obligatory walk survives on the original card
+- **THEN** the confirmed calendar date is sent with the original selection and retained on reopening.
