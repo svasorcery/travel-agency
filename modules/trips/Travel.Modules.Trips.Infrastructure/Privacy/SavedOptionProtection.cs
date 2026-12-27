@@ -30,13 +30,20 @@ public sealed class SavedOptionProtection(TripsProtectionProvider keys) : ISaved
         OwnerIdentity owner,
         TripBriefInput brief,
         TripOptionPreview preview,
-        DateTimeOffset now
+        DateTimeOffset now,
+        WalkDecisions? decisions = null,
+        RebuildSource? source = null
     )
     {
         var normalized = TripBrief.Create(brief);
         if (
             normalized.IsError
             || !HistoricalOptionV1.Matches(normalized.Value.ToInput(), preview)
+            || (decisions is not null && !decisions.Matches(preview.Option!))
+            || (
+                source is not null
+                && (!source.IsValid() || decisions is null || preview.CatalogueVersion != "C")
+            )
             || now.Offset != TimeSpan.Zero
         )
             return TripErrors.InvalidInput;
@@ -47,7 +54,16 @@ public sealed class SavedOptionProtection(TripsProtectionProvider keys) : ISaved
         var expiry = issued.Add(SelectionLifetime);
         var token = Seal(
             JsonSerializer.SerializeToUtf8Bytes(
-                new IssuedOption(1, id, issued, expiry, normalized.Value.ToInput(), preview),
+                new IssuedOption(
+                    1,
+                    id,
+                    issued,
+                    expiry,
+                    normalized.Value.ToInput(),
+                    preview,
+                    decisions,
+                    source
+                ),
                 Json
             ),
             SelectionPurpose(owner)
@@ -71,6 +87,18 @@ public sealed class SavedOptionProtection(TripsProtectionProvider keys) : ISaved
             && selection.ExpiresAtUtc.Offset == TimeSpan.Zero
             && selection.ExpiresAtUtc - selection.IssuedAtUtc == SelectionLifetime
             && HistoricalOptionV1.Matches(selection.Brief, selection.Preview)
+            && (
+                selection.Decisions is null
+                || selection.Decisions.Matches(selection.Preview.Option!)
+            )
+            && (
+                selection.Source is null
+                || (
+                    selection.Source.IsValid()
+                    && selection.Decisions is not null
+                    && selection.Preview.CatalogueVersion == "C"
+                )
+            )
             ? selection
             : TripErrors.SelectionUnavailable;
     }
@@ -100,7 +128,13 @@ public sealed class SavedOptionProtection(TripsProtectionProvider keys) : ISaved
         value.Version == 1
         && value.SavedAtUtc != default
         && value.SavedAtUtc.Offset == TimeSpan.Zero
-        && HistoricalOptionV1.Matches(value.Brief, value.Preview);
+        && HistoricalOptionV1.Matches(value.Brief, value.Preview)
+        && (value.Decisions is null || value.Decisions.Matches(value.Preview.Option!))
+        && (
+            value.EventBlockId is null
+            || (value.EventBlockId != Guid.Empty && value.Preview.Option!.HotelEvent is not null)
+        )
+        && value.CreatedAs is null or "copy" or "previous";
 
     private static string[] SelectionPurpose(OwnerIdentity owner) =>
         ["trip-option-selection", "1", owner.Issuer, owner.Subject.ToString("N")];

@@ -5,7 +5,7 @@
       <span class="eyebrow">Петербург · прогулки</span>
       <h3 #heading id="walk-heading" tabindex="-1">{{ plan.phase === 'accepted' ? 'Новая программа выбрана' : plan.outcomes ? 'Какой рейс подойдёт?' : result() ? 'Что изменится' : plan.hotelEvent ? 'Когда нужно быть в гостинице?' : 'Какие места оставить?' }}</h3>
     </div>
-    <button type="button" class="back" id="trip-walk-cancel" (click)="returnRequested.emit()">{{ plan.previous ? 'Вернуться к принятой программе' : 'Вернуться к исходному варианту' }}</button>
+    <button type="button" class="back" id="trip-walk-cancel" (click)="returnRequested.emit()">{{savedReference()?'Оставить всё как было':plan.previous ? 'Вернуться к принятой программе' : 'Вернуться к исходному варианту' }}</button>
   </header>
   @if (plan.hotelEvent && (plan.outcomes || result())) {
     <p class="event-summary" data-event-summary>
@@ -40,10 +40,13 @@
           <button type="button" class="back" id="trip-event-remove" (click)="setEvent(null)">Убрать событие</button>
         </div>
         @if (issue()) {<p class="warning" role="alert">{{issue()}}</p>}
-        <strong>Какой вариант показать первым?</strong>
+        @if(!savedReference() || plan.original !== undefined){<strong>Какой вариант показать первым?</strong>}
       } @else {
         <button type="button" class="back" id="trip-event-add" (click)="setEvent({})">Добавить событие в гостинице</button>
       }
+      @if (savedReference() && plan.original === undefined) {
+        <p class="notice">Сохранённый рейс недоступен. После проверки выберите другой рейс вручную.</p>
+      } @else {
       <div class="targets">
         @for (option of options(); track $index; let i = $index) {
           <button type="button" class="target" [attr.data-walk-target]="i" [attr.aria-pressed]="plan.target === i" (click)="change(i)">
@@ -51,7 +54,8 @@
           </button>
         }
       </div>
-      <p class="hint">За всю группу, без питания и трансфера. {{plan.previous ? 'Принятая программа' : 'Исходный вариант'}} — {{ names()[base()] }}.</p>
+      }
+      <p class="hint">За всю группу, без питания и трансфера. {{referenceLabel()}} вариант — {{ referenceName() }}.</p>
       @for(day of requiredDays(); track day) { <p class="required">Обязательная прогулка {{ weekday(day) }}</p> }
       <div class="places">
         @for(place of places(); track place.id){
@@ -65,7 +69,7 @@
         }
       </div>
       <div class="actions">
-        <button type="button" class="primary" id="trip-walk-submit" [disabled]="!!issue() || (!plan.hotelEvent && !plan.pinned.length && !plan.excluded.length && !restorePair())" (click)="rebuild.emit()">{{plan.phase==='loading'?'Проверяем маршрут…':plan.hotelEvent ? (options().length === 2 ? 'Проверить оба варианта' : 'Проверить вариант') : restorePair() ? 'Показать вариант без события' : 'Пересобрать прогулки'}}</button>
+        <button type="button" class="primary" id="trip-walk-submit" [disabled]="!!issue() || (!savedReference() && !plan.hotelEvent && !plan.pinned.length && !plan.excluded.length && !restorePair())" (click)="rebuild.emit()">{{plan.phase==='loading'?'Проверяем маршрут…':plan.hotelEvent || savedReference() ? (options().length === 2 ? 'Проверить оба варианта' : 'Проверить вариант') : restorePair() ? 'Показать вариант без события' : 'Пересобрать прогулки'}}</button>
         <span>Закреплено {{plan.pinned.length}} · Исключено {{plan.excluded.length}}</span>
       </div>
     </fieldset>
@@ -82,7 +86,7 @@
               @for(stop of row.itinerary;track stop.day){
                 <p><b>{{stop.day}} · {{stop.start}}–{{stop.end}}</b><br/>{{stop.places}}@if(stop.back){<br/><span class="return-time">{{stop.back}}</span>}</p>
               }
-              <button type="button" [attr.data-event-view]="i" [attr.aria-pressed]="plan.target===i" (click)="showProgramme(i)">{{plan.target===i?'Показан ниже':'Показать программу'}}</button>
+              <button type="button" [attr.data-event-view]="i" [attr.aria-pressed]="!!result() && plan.target===i" (click)="showProgramme(i)">{{result() && plan.target===i?'Показан ниже':savedReference() && plan.original===undefined?'Выбрать рейс':'Показать программу'}}</button>
             }
           </section>
         }
@@ -93,13 +97,13 @@
     <section #comparison id="walk-comparison" class="compare" aria-label="Сравнение программ" tabindex="-1" data-walk-compare>
       @if (plan.previous?.hotelEvent && !plan.hotelEvent) {<p class="hint">В новой программе нет события в гостинице.</p>}
       <div class="head">
-        <div><small>{{ plan.previous ? 'Принятый' : 'Исходный' }}</small><strong>{{price(original())}}</strong>{{names()[base()]}}</div>
-        <div><small>Новый</small><strong>{{price(target())}}</strong>{{names()[plan.target]}}</div>
+        <div><small>{{referenceLabel()}} @if(partyChanged()){ · {{original().flight.adults}} взр.}</small><strong>{{price(original())}}</strong>{{referenceName()}}</div>
+        <div><small>Новый @if(partyChanged()){ · {{target().flight.adults}} взр.}</small><strong>{{price(target())}}</strong>{{names()[plan.target]}}</div>
       </div>
       @for(row of summary();track row.date){
         <h4>{{row.label}}</h4>
         <div class="pair">
-          <div>@if((plan.hotelEvent || plan.previous?.hotelEvent) && row.beforeStart){<span>{{row.beforeStart}}–{{row.beforeEnd}}</span>}{{row.before}}</div>
+          <div>@if((plan.hotelEvent || plan.previous?.hotelEvent || savedReference()) && row.beforeStart){<span>{{row.beforeStart}}–{{row.beforeEnd}}</span>}{{row.before}}</div>
           <div [class.lost]="row.lost">
             @if(row.start){ <span>{{row.start}}–{{row.end}}</span> }
             {{row.after}}
@@ -107,6 +111,7 @@
         </div>
       }
     </section>
+    @if (partyChanged()) { <p class="hint">Состав группы изменился. Цены показаны для разного числа путешественников.</p> }
     @if (difference(); as cost) {
       <p class="delta">Перелёт и проживание {{ cost.cheaper === 1 ? 'дешевле' : 'дороже' }} на {{cost.amount}}.</p>
     }
@@ -119,7 +124,7 @@
       }
     </ul>
     <div class="actions">
-      @if (plan.phase==='review' && plan.candidate?.selection) {
+      @if (!savedReference() && plan.phase==='review' && plan.candidate?.selection) {
         <button type="button" class="primary" id="trip-walk-accept" (click)="accept.emit()">Принять новую программу</button>
       }
       <button type="button" id="trip-walk-edit" (click)="change(plan.target)">Изменить условия</button>
@@ -128,7 +133,7 @@
     @else if(plan.phase==='accepted'){
       <p role="status">{{invalidEstimates()?'Проверьте оценки питания и трансфера в выбранном варианте.':'Новая программа выбрана. Сохраните поездку отдельной кнопкой ниже.'}}</p>
     }
-    @if (plan.hotelEvent && plan.candidate?.selection) {<p class="hint">При сохранении событие появится в личном календаре.</p>}
+    @if (!savedReference() && plan.hotelEvent && plan.candidate?.selection) {<p class="hint">При сохранении событие появится в личном календаре.</p>}
     @if (plan.candidate; as card) {
       <details>
         <summary>Расписание, переходы и расходы</summary>

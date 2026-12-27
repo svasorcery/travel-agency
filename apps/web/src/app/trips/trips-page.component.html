@@ -63,7 +63,7 @@
             type="button"
             class="secondary"
             (click)="state.loadList()"
-            [disabled]="state.pending() !== null"
+            [disabled]="state.pending() !== null || state.revisionWriting()"
           >
             Обновить список
           </button>
@@ -92,7 +92,7 @@
           <button
             class="secondary"
             type="button"
-            (click)="state.loadList(true)"
+            (click)="state.loadList(true)" [disabled]="state.revisionWriting()"
           >
             Ещё планы
           </button>
@@ -101,7 +101,7 @@
           type="button"
           class="secondary new-plan"
           (click)="newPlan()"
-          [disabled]="state.pending() !== null || state.mutationBlocked() || state.optionSave.phase() !== null"
+          [disabled]="state.revisionLocked() || state.pending() !== null || state.mutationBlocked() || state.optionSave.phase() !== null"
         >
           Новый план
         </button>
@@ -181,11 +181,11 @@
               />
             }
             @if (!rules()?.active()) {
-              <app-trips-brief-review [draft]="brief" [blocked]="itinerary.pending() !== null || railOpen() || state.optionSave.phase() !== null" (transferred)="transferBrief($event)" />
+              <app-trips-brief-review [draft]="brief" [blocked]="state.revisionLocked() || itinerary.pending() !== null || railOpen() || state.optionSave.phase() !== null" (transferred)="transferBrief($event)" />
             }
           }
           <form (ngSubmit)="submit()" novalidate>
-            <fieldset [disabled]="state.pending() === 'delete' || state.optionSave.phase() !== null">
+            <fieldset [disabled]="state.revisionLocked() || state.pending() === 'delete' || state.optionSave.phase() !== null">
               <legend class="sr-only">Пожелания к поездке</legend>
               <label for="trip-title">Название плана</label
               ><input
@@ -369,7 +369,7 @@
                 >
               }
             </fieldset>
-            <section class="itinerary" aria-labelledby="itinerary-title">
+            <section class="itinerary" [attr.inert]="state.revisionLocked() ? '' : null" aria-labelledby="itinerary-title">
               <h3 id="itinerary-title">Прогулочное предложение</h3>
               <p>Первый маршрут доступен для пустой основы. Сначала сохраните пустую основу без блоков и несохранённых правок. Существующие блоки можно удалить вручную и сохранить или создать отдельный план.</p>
               <p id="itinerary-status" class="status" role="status" aria-live="polite" tabindex="-1">{{ itineraryMessage() }}</p>
@@ -479,7 +479,7 @@
               }
             </section>
             @if (state.baseline()) {
-              <section class="stay" aria-labelledby="stay-heading">
+              <section class="stay" [attr.inert]="state.revisionLocked() ? '' : null" aria-labelledby="stay-heading">
                 @let stayDateIssue = state.stayIssueTarget() === 'stay-edit' ? state.message() : '';
                 <h3 id="stay-heading">Проживание</h3>
                 @if (plan.manualStays.length) {
@@ -492,10 +492,10 @@
                           <div class="actions">
                             <button type="button" class="secondary" id="stay-edit-{{ stay.checkInDate }}" (click)="openStay(stay.checkInDate)"
                               [attr.aria-describedby]="'stay-summary-' + stay.checkInDate + (stayDateIssue && state.excludedStayCheckIns().includes(stay.checkInDate) ? ' stay-date-issue' : '')"
-                              [disabled]="state.pending() === 'delete'">Изменить проживание</button>
+                              [disabled]="state.revisionLocked() || state.pending() === 'delete'">Изменить проживание</button>
                             <button type="button" class="secondary" (click)="removeStay(stay.checkInDate)"
                               [attr.aria-describedby]="'stay-summary-' + stay.checkInDate"
-                              [disabled]="state.pending() === 'delete'">Удалить проживание</button>
+                              [disabled]="state.revisionLocked() || state.pending() === 'delete'">Удалить проживание</button>
                           </div>
                         }
                       </li>
@@ -555,7 +555,15 @@
               <div class="calendar">
                 <h3>Календарная основа</h3>
                 @if (state.baseline(); as saved) {
-                  <app-trips-saved-option [id]="saved.tripId" />
+                  @if(revisionResult(); as result){
+                    @if (result.id === saved.tripId) {
+                      <p role="status" id="revision-result" tabindex="-1">
+                        {{result.action==='apply'?'Программа обновлена.':'Сохранён отдельный вариант.'}}
+                        <a href="/trips/{{ result.other }}" [routerLink]="['/trips',result.other]">{{result.action==='apply'?'Открыть предыдущую версию':'Открыть исходную поездку'}}</a>
+                      </p>
+                    }
+                  }
+                  <app-trips-saved-option [id]="saved.tripId" [blocked]="briefDirty() || itinerary.pending()!==null || railOpen()" (completed)="revised($event)" />
                 }
                 <p>
                   Время блоков плана: {{ timeZone() }}. Блоки плана отражают ваши намерения.
@@ -609,7 +617,7 @@
                     ) {
                       <fieldset
                         class="block"
-                        [disabled]="state.pending() === 'delete'"
+                        [disabled]="state.revisionLocked() || state.pending() === 'delete'"
                       >
                         <legend>Блок {{ index + 1 }}</legend>
                         <label for="block-{{ block.blockId }}"
@@ -755,7 +763,7 @@
                       type="button"
                       (click)="addBlock(day.date)"
                       [disabled]="
-                        day.blocks.length >= 8 ||
+                        state.revisionLocked() || day.blocks.length >= 8 ||
                         state.pending() === 'delete' ||
                         !state.isSavedDate(day.date)
                       "
@@ -767,7 +775,7 @@
                 <app-trips-flight-calendar-cards [cards]="flightsInCalendar().after" heading="После окончания поездки" />
               </div>
               @if (plan.expenseEstimates; as expenses) {
-                <fieldset class="estimates">
+                <fieldset class="estimates" [disabled]="state.revisionLocked()">
                   <legend>Питание и трансфер за всю поездку</legend>
                   <div class="fields">
                     <label for="trip-expense-meals">Питание, {{ plan.brief.currency }}</label>
@@ -833,6 +841,7 @@
                 [disabled]="
                   state.pending() !== null ||
                   state.optionSave.phase() !== null ||
+                  state.revisionLocked() ||
                   state.mutationBlocked() ||
                   state.status() === 'not-found'
                 "
@@ -850,7 +859,7 @@
                   type="button"
                   class="secondary"
                   (click)="refreshPlan()"
-                  [disabled]="state.pending() !== null"
+                  [disabled]="state.pending() !== null || state.revisionLocked()"
                 >
                   Перечитать план</button
                 ><button
@@ -860,7 +869,7 @@
                   (click)="confirmDelete()"
                   [disabled]="
                     state.pending() !== null ||
-                    state.status() === 'uncertain' ||
+                    state.revisionLocked() || state.status() === 'uncertain' ||
                     state.status() === 'conflict'
                   "
                 >
@@ -870,10 +879,10 @@
             </div>
           </form>
           @if (state.baseline()) {
-            <app-trips-flight-links [draftDirty]="briefDirty()" />
-            <app-trips-hotel-link [inCalendar]="hotelInCalendar().size > 0" />
+            <app-trips-flight-links [attr.inert]="state.revisionLocked() ? '' : null" [draftDirty]="briefDirty()" />
+            <app-trips-hotel-link [attr.inert]="state.revisionLocked() ? '' : null" [inCalendar]="hotelInCalendar().size > 0" />
           }
-          <section class="rail-picker" aria-label="Поезд как намерение">
+          <section class="rail-picker" [attr.inert]="state.revisionLocked() ? '' : null" aria-label="Поезд как намерение">
             <h2>Поезд как намерение</h2>
             <p>Расписание — отдельный поиск по станциям. В план можно перенести только вымышленное демо; покупка и проверка стыковок не выполняются.</p>
             <button id="open-rail" type="button" (click)="openRail()" [disabled]="railOpen() || briefDirty() || !state.canCaptureSavedFoundation()">Выбрать поезд</button>

@@ -22,6 +22,7 @@ interface SaveOperation {
   brief: TripBrief;
   preview: TripOptionPreview;
   expenseEstimates?: TripSavedExpenseEstimates;
+  walkDates?: string[];
 }
 type SaveResult =
   | { kind: 'saved'; tripId: string }
@@ -63,6 +64,7 @@ export class TripsOptionSaveState {
     brief: TripBrief,
     preview: TripOptionPreview,
     expenseEstimates?: TripSavedExpenseEstimates,
+    walkDates?: string[],
   ) {
     const owner = this.auth.status();
     if (!this.browser || owner.kind !== 'authenticated' || this.phase()) return null;
@@ -81,6 +83,7 @@ export class TripsOptionSaveState {
       brief: tripBrief(brief),
       preview,
       expenseEstimates,
+      walkDates,
     };
     this.operation.set(op);
     return this.perform(op, 'save');
@@ -112,7 +115,9 @@ export class TripsOptionSaveState {
         }
       } else {
         await firstValueFrom(
-          api.save(op.selection.selectionToken, op.title, id, token, op.expenseEstimates).pipe(takeUntil(this.cancel)),
+          api
+            .save(op.selection.selectionToken, op.title, id, token, op.expenseEstimates, op.walkDates)
+            .pipe(takeUntil(this.cancel)),
         );
         if (!this.current(op)) return null;
       }

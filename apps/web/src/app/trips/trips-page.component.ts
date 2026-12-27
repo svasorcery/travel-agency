@@ -52,6 +52,7 @@ import { TripsOptionPreviewComponent } from './trips-option-preview.component';
 import { projectRailIntention } from './trips-rail-projection';
 import { type ApplyRuleReview, TripsRulesReviewComponent } from './trips-rules-review.component';
 import { TripsSavedOptionComponent } from './trips-saved-option.component';
+import type { RevisionResult } from './trips-saved-rebuild.component';
 import { type TripsSavedFoundation, TripsStateService } from './trips-state.service';
 
 const labels: Record<TripInterest, string> = {
@@ -202,6 +203,13 @@ export class TripsPageComponent {
   private focusIntent = 0;
   private destroyed = false;
   private openingSavedOption = false;
+  readonly revisionResult = signal<RevisionResult | null>(null);
+  async revised(result: RevisionResult) {
+    this.revisionResult.set(result);
+    if (this.state.selectedId() === result.id) await this.enterPlan(result.id);
+    else await this.openSavedOption(result.id);
+    if (this.state.selectedId() === result.id) this.focus('revision-result');
+  }
   constructor() {
     this.route.paramMap.pipe(takeUntilDestroyed()).subscribe((params) => {
       this.deleteConfirmation.set(false);
@@ -309,7 +317,15 @@ export class TripsPageComponent {
     );
   }
   canLeave(): boolean {
+    if (this.state.revisionWriting()) return false;
     if (this.openingSavedOption) return true;
+    if (this.state.revisionUncertain()) {
+      return (
+        this.document.defaultView?.confirm(
+          'Результат сохранения программы неизвестен. Покинуть план и отказаться от восстановления?',
+        ) === true
+      );
+    }
     if (this.state.optionSave.phase()) {
       const leave =
         this.document.defaultView?.confirm('Покинуть восстановление? Исходное сохранение ещё могло завершиться.') ===
@@ -329,7 +345,7 @@ export class TripsPageComponent {
     return discard;
   }
   @HostListener('window:beforeunload', ['$event']) beforeUnload(event: BeforeUnloadEvent): void {
-    if (this.hasUnsavedChanges() || this.state.optionSave.phase()) {
+    if (this.hasUnsavedChanges() || this.state.optionSave.phase() || this.state.revisionLocked()) {
       event.preventDefault();
       event.returnValue = '';
     }
@@ -373,7 +389,7 @@ export class TripsPageComponent {
     this.briefDraft.set(value);
   }
   patchBrief<K extends keyof TripBrief>(key: K, value: TripBrief[K]): void {
-    if (this.state.optionSave.phase()) return;
+    if (this.state.optionSave.phase() || this.state.revisionLocked()) return;
     const b = this.briefDraft();
     if (b) {
       this.rules()?.markManual(key);
@@ -406,7 +422,7 @@ export class TripsPageComponent {
   }
   title(value: string): void {
     const d = this.state.buffer();
-    if (!d || this.state.optionSave.phase()) return;
+    if (!d || this.state.revisionLocked() || this.state.optionSave.phase()) return;
     const editTitle = () => this.state.edit({ ...d, title: value });
     const rules = this.rules();
     const update = () => (rules ? rules.changeTitle(editTitle) : editTitle());
@@ -415,7 +431,7 @@ export class TripsPageComponent {
     else update();
   }
   async submit(): Promise<void> {
-    if (this.state.optionSave.phase()) return;
+    if (this.state.optionSave.phase() || this.state.revisionLocked()) return;
     if (this.state.stayInputDirty()) {
       this.state.validation('Примените или отмените изменения проживания перед сохранением плана.');
       this.focus('stay-apply');

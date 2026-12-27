@@ -40,6 +40,13 @@ export class TripWalkRebuildComponent {
   readonly options = input.required<WalkingOption[]>();
   readonly draft = input.required<TripBrief>();
   readonly session = input.required<WalkSession>();
+  readonly savedReference = input<WalkingOption>();
+  readonly referenceName = computed(() =>
+    this.savedReference() ? comparisonNames([this.original()])[0] : this.names()[this.base()],
+  );
+  readonly referenceLabel = computed(() =>
+    this.savedReference() ? 'Сохранённый' : this.session().previous ? 'Принятый' : 'Исходный',
+  );
   readonly requiredDays = input.required<number[]>();
   readonly invalidEstimates = input(false);
   readonly edit = output<WalkDraft>();
@@ -92,10 +99,13 @@ export class TripWalkRebuildComponent {
   readonly names = computed(() => comparisonNames(this.options()));
   readonly places = computed(() => this.session().places);
   readonly base = computed(() => this.session().previous?.target ?? this.session().original ?? 0);
-  readonly original = computed(() => this.session().previous?.option ?? this.options()[this.base()]);
+  readonly original = computed(
+    () => this.savedReference() ?? this.session().previous?.option ?? this.options()[this.base()],
+  );
   readonly target = computed(() => this.options()[this.session().target]);
   readonly result = computed(() => this.session().candidate?.preview.option);
-  readonly difference = computed(() => savings([this.original(), this.target()]));
+  readonly partyChanged = computed(() => this.original().flight.adults !== this.target().flight.adults);
+  readonly difference = computed(() => (this.partyChanged() ? null : savings([this.original(), this.target()])));
   readonly summary = computed(() =>
     this.original().days.map((day, index) => {
       const next = this.result()?.days[index];

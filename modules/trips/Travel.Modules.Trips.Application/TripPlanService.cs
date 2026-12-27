@@ -283,7 +283,7 @@ public sealed class TripPlanService(
             : plan.Value;
     }
 
-    private async Task<ErrorOr<TripPlanRecord>> PrepareAsync(
+    internal async Task<ErrorOr<TripPlanRecord>> PrepareAsync(
         TripPlan plan,
         CancellationToken cancellationToken
     )
@@ -321,7 +321,7 @@ public sealed class TripPlanService(
     }
 
     // PostgreSQL timestamptz retains microseconds. Persist precisely the timestamp encoded in the protected snapshot.
-    private DateTimeOffset WriteNow()
+    internal DateTimeOffset WriteNow()
     {
         var now = timeProvider.GetUtcNow();
         return new DateTimeOffset(now.UtcTicks - now.UtcTicks % 10, TimeSpan.Zero);

@@ -2,6 +2,60 @@ using Travel.Modules.Trips.Core.Itineraries;
 
 namespace Travel.Modules.Trips.Core.Options;
 
+public sealed record RebuildSource(Guid TripId, string Revision, Guid? EventBlockId = null)
+{
+    public bool IsValid() =>
+        TripId != Guid.Empty
+        && EventBlockId != Guid.Empty
+        && long.TryParse(
+            Revision,
+            System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out var number
+        )
+        && number > 0
+        && Revision == number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    public override string ToString() => nameof(RebuildSource);
+}
+
+public sealed record SavedPlace(string Id, string Title);
+
+public sealed record WalkDecisions(
+    IReadOnlyList<SavedPlace> Pinned,
+    IReadOnlyList<SavedPlace> Excluded,
+    IReadOnlyList<DateOnly> WalkDates
+)
+{
+    public bool Matches(TripOption option)
+    {
+        if (
+            Pinned is null
+            || Excluded is null
+            || WalkDates is null
+            || Pinned.Count + Excluded.Count > WalkRebuild.MaximumPlaces
+            || WalkDates.Count > WalkRebuild.MaximumDays
+            || WalkDates.Distinct().Count() != WalkDates.Count
+        )
+            return false;
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        var visits = option.Days.SelectMany(d => d.Stops).ToArray();
+        return Pinned
+                .Concat(Excluded)
+                .All(p =>
+                    p is not null
+                    && p.Id is { Length: > 0 and <= 64 }
+                    && TripText.IsValid(p.Title, 200)
+                    && ids.Add(p.Id)
+                )
+            && Pinned.All(p => visits.Any(v => v.Id == p.Id && v.Title == p.Title))
+            && Excluded.All(p => !visits.Any(v => v.Id == p.Id))
+            && WalkDates.All(date => option.Days.Any(d => d.Date == date && d.Stops.Count > 0));
+    }
+
+    public override string ToString() => nameof(WalkDecisions);
+}
+
 /// <summary>Trip-wide place decisions. A required date promises a walk, not a particular order.</summary>
 public sealed record WalkRebuild(
     string FlightId,
@@ -9,7 +63,8 @@ public sealed record WalkRebuild(
     IReadOnlyList<string> Pinned,
     IReadOnlyList<string> Excluded,
     IReadOnlyList<DateOnly> WalkDates,
-    HotelAppointment? HotelEvent = null
+    HotelAppointment? HotelEvent = null,
+    RebuildSource? Source = null
 )
 {
     public const int MaximumPlaces = 24;
@@ -28,7 +83,8 @@ public sealed record WalkRebuild(
             || Excluded is null
             || WalkDates is null
             || Pinned.Count + Excluded.Count > MaximumPlaces
-            || (Pinned.Count + Excluded.Count == 0 && HotelEvent is null)
+            || (Pinned.Count + Excluded.Count == 0 && HotelEvent is null && Source is null)
+            || (Source is not null && (!Source.IsValid() || catalogue.Version != "C"))
             || (
                 HotelEvent is { } appointment
                 && (

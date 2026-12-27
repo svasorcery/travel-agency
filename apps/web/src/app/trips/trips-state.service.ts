@@ -94,6 +94,9 @@ export class TripsStateService {
   readonly message = signal('');
   readonly pending = signal<'create' | 'save' | 'delete' | null>(null);
   private readonly barrier = signal<'uncertain' | 'conflict' | null>(null);
+  readonly revisionWriting = signal(false);
+  readonly revisionUncertain = signal(false);
+  readonly revisionLocked = computed(() => this.revisionWriting() || this.revisionUncertain());
   readonly mutationBlocked = computed(() => this.barrier() !== null);
   readonly nextCursor = signal<string | null>(null);
   readonly authorized = computed(() => {
@@ -162,6 +165,8 @@ export class TripsStateService {
     return s.kind === 'authenticated' ? `${this.auth.identityEpoch()}:${s.userId.toLowerCase()}` : null;
   }
   private reset(key: string | null): void {
+    this.revisionWriting.set(false);
+    this.revisionUncertain.set(false);
     this.optionSave.clear();
     this.cancel.next();
     this.sessionKey = key;
@@ -465,7 +470,8 @@ export class TripsStateService {
     }
   }
   newPlan(): void {
-    if (!this.sync() || this.pending() || this.barrier() !== null || this.optionSave.phase()) return;
+    if (!this.sync() || this.revisionLocked() || this.pending() || this.barrier() !== null || this.optionSave.phase())
+      return;
     this.optionSave.clear();
     this.planEpoch++;
     this.itineraryScope.set({});
@@ -501,14 +507,14 @@ export class TripsStateService {
     this.status.set('ready');
   }
   touch(unappliedBrief = true): void {
-    if (this.sync() && this.pending() !== 'delete' && !this.optionSave.phase()) {
+    if (this.sync() && !this.revisionLocked() && this.pending() !== 'delete' && !this.optionSave.phase()) {
       this.editVersion++;
       this.foundationVersion.update((v) => v + 1);
       this.formDirty.set(unappliedBrief);
     }
   }
   edit(value: ReplaceTripWorkspace): void {
-    if (!this.sync() || this.pending() === 'delete' || this.optionSave.phase()) return;
+    if (!this.sync() || this.revisionLocked() || this.pending() === 'delete' || this.optionSave.phase()) return;
     this.editVersion++;
     this.foundationVersion.update((v) => v + 1);
     this.draft.set(structuredClone(value));
@@ -517,6 +523,7 @@ export class TripsStateService {
     return this.buffer()?.manualStays.find((stay) => stay.checkInDate === checkIn);
   }
   openStayForm(checkIn?: string): void {
+    if (this.revisionLocked()) return;
     if (!this.selectedId() || !this.buffer() || this.stayForm() || this.pending() === 'delete') return;
     const stay = this.findStay(checkIn ?? null);
     if (checkIn !== undefined && !stay) return;
@@ -593,7 +600,7 @@ export class TripsStateService {
   }
   changeBrief(brief: TripBrief): boolean {
     const d = this.buffer();
-    if (!d || this.pending() === 'delete' || this.optionSave.phase()) return false;
+    if (!d || this.revisionLocked() || this.pending() === 'delete' || this.optionSave.phase()) return false;
     const saved = this.baseline();
     this.stayIssueTarget.set(null);
     this.excludedStayCheckIns.set([]);
@@ -793,7 +800,7 @@ export class TripsStateService {
   }
   async refreshDetail(): Promise<void> {
     const id = this.selectedId();
-    if (!id || !this.sync()) return;
+    if (!id || !this.sync() || this.revisionLocked()) return;
     const t = this.ticket(true),
       wasDirty = this.dirty(),
       wasBlocked = this.barrier() !== null;
@@ -889,7 +896,14 @@ export class TripsStateService {
     await this.mutate('delete');
   }
   private async mutate(kind: 'create' | 'save' | 'delete'): Promise<void> {
-    if (!this.sync() || this.pending() || this.barrier() !== null || this.status() === 'not-found') return;
+    if (
+      !this.sync() ||
+      this.revisionLocked() ||
+      this.pending() ||
+      this.barrier() !== null ||
+      this.status() === 'not-found'
+    )
+      return;
     const draft = this.buffer(),
       saved = this.baseline();
     if (!draft) return;

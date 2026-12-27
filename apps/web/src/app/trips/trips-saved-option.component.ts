@@ -1,14 +1,25 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  output,
+  signal,
+  untracked,
+} from '@angular/core';
 import { type SavedTripOption, TripsSavedOptionsApiService } from '@travel/api-client';
 import { EMPTY, from, switchMap } from 'rxjs';
 import { TripOptionCardComponent } from './trip-option-card.component';
+import { type RevisionResult, TripsSavedRebuildComponent } from './trips-saved-rebuild.component';
 import { TripsStateService } from './trips-state.service';
 
 @Component({
   selector: 'app-trips-saved-option',
   standalone: true,
-  imports: [TripOptionCardComponent],
+  imports: [TripOptionCardComponent, TripsSavedRebuildComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (current(); as entry) {
@@ -21,7 +32,14 @@ import { TripsStateService } from './trips-state.service';
           @if (datesChanged()) {
             <p>Город или даты плана изменились. Здесь показаны исходные дни поездки в Петербург.</p>
           }
-          <app-trip-option-card [result]="item.preview" [brief]="item.brief" [historical]="true" />
+          @if (item.canRebuild && !datesChanged()) {
+            <app-trips-saved-rebuild #revision [saved]="item" [blocked]="blocked()" (completed)="completed.emit($event)" />
+            @if (!revision.session()) {
+              <app-trip-option-card [result]="item.preview" [brief]="item.brief" [historical]="true" />
+            }
+          } @else {
+            <app-trip-option-card [result]="item.preview" [brief]="item.brief" [historical]="true" />
+          }
         </section>
       } @else if (entry.unavailable) {
         <p role="status">Сохранённый вариант сейчас недоступен.</p>
@@ -34,13 +52,15 @@ import { TripsStateService } from './trips-state.service';
 })
 export class TripsSavedOptionComponent {
   readonly id = input.required<string>();
+  readonly blocked = input(false);
+  readonly completed = output<RevisionResult>();
   private readonly api = inject(TripsSavedOptionsApiService);
   private readonly editor = inject(TripsStateService);
   private readonly version = signal(0);
   private readonly scope = computed(() => {
     const id = this.id();
     return this.editor.authorized() && this.editor.baseline()?.tripId === id
-      ? `${this.editor.auth.identityEpoch()}:${id}`
+      ? `${this.editor.auth.identityEpoch()}:${id}:${this.editor.baseline()?.revision}`
       : null;
   });
   private readonly entry = signal<{ scope: string; saved: SavedTripOption | null; unavailable: boolean } | null>(null);

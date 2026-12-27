@@ -35,7 +35,9 @@ public static class TripsProblems
             "Trips.Forbidden" => 403,
             "Trips.NotFound" => 404,
             "Trips.RevisionMismatch" => 412,
-            "Trips.SelectionUnavailable"
+            "Trips.LinkedPlan"
+            or "Trips.CalendarConflict"
+            or "Trips.SelectionUnavailable"
             or "Trips.CapacityExceeded"
             or "Trips.FlightLinkLimitReached"
             or "Trips.HotelLinkOccupied"

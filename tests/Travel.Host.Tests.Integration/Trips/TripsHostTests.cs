@@ -249,6 +249,33 @@ public sealed class TripsHostTests
             .TryGetProperty("Location", out _)
             .ShouldBeTrue();
         var history = paths.GetProperty("/api/trips/{tripId}/saved-option").GetProperty("get");
+        var rebuildHeader = history
+            .GetProperty("responses")
+            .GetProperty("200")
+            .GetProperty("headers")
+            .GetProperty("X-Trips-Rebuild");
+        rebuildHeader.GetProperty("schema").GetProperty("pattern").GetString().ShouldBe("^1$");
+        rebuild
+            .GetProperty("requestBody")
+            .GetProperty("description")
+            .GetString()!
+            .ShouldContain("walk.source");
+        save.GetProperty("responses")
+            .GetProperty("201")
+            .GetProperty("description")
+            .GetString()!
+            .ShouldContain("apply");
+        save.GetProperty("responses")
+            .GetProperty("200")
+            .GetProperty("headers")
+            .TryGetProperty("Location", out _)
+            .ShouldBeTrue();
+        Resolve(save.GetProperty("requestBody"))
+            .GetProperty("properties")
+            .GetProperty("revisionAction")
+            .GetProperty("pattern")
+            .GetString()
+            .ShouldBe("^(apply|copy)$");
         Resolve(history.GetProperty("responses").GetProperty("200"))
             .GetProperty("properties")
             .TryGetProperty("savedOption", out _)

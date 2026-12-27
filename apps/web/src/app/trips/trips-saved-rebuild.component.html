@@ -1,0 +1,92 @@
+@if (prior(); as original) {
+  @if (session(); as s) {
+    <section class="replanning" aria-labelledby="revision-heading" id="trip-revision">
+      <div class="topline">
+        <div>
+          <span class="kicker">Сохранённая поездка · версия {{s.plan.revision}}</span>
+          <h3 id="revision-heading">Пересборка поездки</h3>
+        </div>
+        <span>{{s.plan.brief.adults}} взр. · {{s.plan.brief.startDate}} — {{s.plan.brief.endDate}}</span>
+      </div>
+      <p>Сравниваем вымышленные рейсы на те же даты. До подтверждения план не изменится.</p>
+      @if (original.hotelEvent; as priorEvent) {
+        <p data-old-event>В сохранённой программе — {{label(priorEvent.date)}}, {{priorEvent.start}}–{{priorEvent.end}} в гостинице. В форме показаны данные календаря.</p>
+      }
+      @if (s.plan.expenseEstimates; as expenses) {
+        <p class="expenses">Ваши оценки
+          @if(expenses.meals){ · питание {{amount(expenses.meals,s.plan.brief.currency)}} }
+          @if(expenses.transfers){ · трансфер {{amount(expenses.transfers,s.plan.brief.currency)}} }
+        </p>
+      }
+      @if (s.draft.phase==='edit' && s.draft.hotelEvent?.kind==='call') {
+        <label for="revision-request"><strong>Что изменилось?</strong></label>
+        <div class="request">
+          <input #request id="revision-request" form="" type="text" autocomplete="off" spellcheck="false"
+            placeholder="Созвон перенесли на 10:30–11:30"
+            (input)="typing.set(!!request.value.trim()); textIssue.set('')"
+            (keydown.enter)="$event.preventDefault(); parseRequest(request)" />
+          <button type="button" [disabled]="!typing()" (click)="parseRequest(request)">Уточнить время</button>
+          @if(typing()){<button type="button" (click)="discardText(request)">Отменить ввод</button>}
+        </div>
+        @if (textIssue()) { <p class="notice" role="alert">{{textIssue()}}</p> }
+      }
+      <fieldset [disabled]="busy() || uncertain() || typing()" class="controls">
+        @if (s.draft.phase==='edit' || s.draft.phase==='loading') {
+          <legend>В какие дни прогулка обязательна?</legend>
+          <div class="days">
+            @for(day of s.plan.days;track day.date){
+              <button type="button" [attr.data-keep-date]="day.date" [attr.aria-pressed]="s.days.includes(weekday(day.date))"
+                (click)="toggleDay(weekday(day.date))">{{label(day.date)}}</button>
+            }
+          </div>
+          @if (needsReview()) {
+            <label class="legacy"><input #ack id="revision-legacy" type="checkbox" [checked]="checked()" (change)="checked.set(ack.checked)" />
+              В старом плане нет всех исходных условий. Я проверил событие, дни и отметки мест.
+            </label>
+          }
+        }
+        <app-trip-walk-rebuild [session]="s.draft" [options]="s.options" [draft]="s.plan.brief" [requiredDays]="s.days"
+          [savedReference]="original" (inspectOption)="inspect($event)" (edit)="edit($event)" (rebuild)="calculate()" (returnRequested)="close()"/>
+      </fieldset>
+      @if(s.draft.outcomes && !s.draft.candidate){
+        @if (s.draft.original === undefined && hasAlternative()) {
+          <p class="notice" role="status">Сохранённого рейса нет среди подходящих вариантов. Выберите другой рейс, чтобы увидеть его программу.</p>
+        } @else {
+          <p class="notice" role="status">Для выбранного рейса нет подходящей программы. Можно изменить условия или оставить поездку без изменений.</p>
+        }
+      }
+      @if(s.draft.candidate?.selection){
+        @if(expired() && !uncertain()){
+          <p role="status">Срок выбора истёк. Измените условия и проверьте программу снова.</p>
+        } @else if(!action()){
+          <div class="decision">
+            <h4>Как сохранить изменения?</h4>
+            <p>Заметки, проживание и оценки расходов сохранятся. Для каждого способа нужно одно свободное место в списке поездок.</p>
+            <div class="buttons">
+              <button id="revision-apply" class="primary" type="button" (click)="action.set('apply')">Принять новую программу</button>
+              <button id="revision-copy" type="button" (click)="action.set('copy')">Сохранить как отдельный вариант</button>
+            </div>
+          </div>
+        } @else {
+          <div class="decision">
+            <h4>{{action()==='apply'?'Обновить эту поездку?':'Создать отдельный вариант?'}}</h4>
+            <p>{{action()==='apply'?'Предыдущая версия останется в списке поездок отдельным планом.':'Сохранённая поездка останется без изменений.'}}</p>
+            <div class="buttons">
+              @if(uncertain()){
+                <button type="button" id="revision-check" [disabled]="busy()" (click)="commit(true)">Проверить сохранение</button>
+              }
+              <button id="revision-confirm" type="button" class="primary" [disabled]="busy()" (click)="commit()">
+                {{uncertain()?'Повторить то же сохранение':action()==='apply'?'Обновить поездку':'Создать копию'}}
+              </button>
+              <button type="button" [disabled]="busy()" (click)="uncertain()?close():action.set(null)">{{uncertain()?'Выйти из восстановления':'Отмена'}}</button>
+            </div>
+          </div>
+        }
+      }
+    </section>
+  } @else {
+    <button class="primary" type="button" id="trip-saved-rebuild" [disabled]="locked()||busy()" (click)="start()">Пересобрать поездку</button>
+    @if (locked()){<p>Сначала сохраните или отмените правки календаря и параметров поездки.</p>}
+  }
+  <div role="status" aria-live="polite">@if(message()){<p class="notice" id="revision-message">{{message()}}</p>}</div>
+}

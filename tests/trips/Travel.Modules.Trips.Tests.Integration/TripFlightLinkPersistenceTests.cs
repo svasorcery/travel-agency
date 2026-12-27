@@ -170,7 +170,7 @@ public sealed class TripFlightLinkPersistenceTests : IntegrationTestBase
         var codec = new TripFlightLinkCodec();
         var protector = new TripFlightLinkProtector(ring.Provider);
         var service = LocalService(db, ring);
-        var planStore = new TripPlanStore(db);
+        var planStore = new TripPlanStore(db, ring.Provider);
         var plan = (await planStore.LoadAsync(Owner, trip, Ct)).Value!;
         var orderId = Guid.NewGuid();
         var links = (await service.GetAsync(Owner, trip, Ct))
@@ -195,7 +195,11 @@ public sealed class TripFlightLinkPersistenceTests : IntegrationTestBase
             await planStore.TryReplaceAsync(1, plan with { Revision = 2 }, Ct)
         ).IsError.ShouldBeFalse();
         (await service.GetAsync(Owner, trip, Ct)).Value.Revision.ShouldBe(1);
+        (await planStore.CheckUnlinkedAsync(Owner, trip, Ct)).FirstError.ShouldBe(
+            TripErrors.LinkedPlan
+        );
         var empty = (await service.PatchAsync(Owner, trip, 1, false, orderId, Ct)).Value;
+        (await planStore.CheckUnlinkedAsync(Owner, trip, Ct)).IsError.ShouldBeFalse();
         empty.Revision.ShouldBe(2);
         empty.Links.ShouldBeEmpty();
         (await store.CommitAsync(Binding(0), null, Ct)).FirstError.ShouldBe(
@@ -204,6 +208,9 @@ public sealed class TripFlightLinkPersistenceTests : IntegrationTestBase
         await db.Set<TripFlightLinkEntity>()
             .ExecuteUpdateAsync(x => x.SetProperty(e => e.ProtectedPayload, "damaged"), Ct);
         (await service.GetAsync(Owner, trip, Ct)).FirstError.ShouldBe(TripErrors.Unavailable);
+        (await planStore.CheckUnlinkedAsync(Owner, trip, Ct)).FirstError.ShouldBe(
+            TripErrors.Unavailable
+        );
         (await planStore.TryDeleteAsync(Owner, trip, 2, Ct)).IsError.ShouldBeFalse();
         (await db.Set<TripFlightLinkEntity>().CountAsync(Ct)).ShouldBe(0);
     }

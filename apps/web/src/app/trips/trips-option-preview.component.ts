@@ -647,6 +647,12 @@ export class TripsOptionPreviewComponent {
       view.draft,
       view.result,
       Object.keys(estimates).length ? estimates : undefined,
+      view.refinement?.days.length &&
+        view.comparison?.items.some((card) => card.selection?.selectionToken === view.selection?.selectionToken)
+        ? view.result.option.days
+            .filter((day) => view.refinement?.days.includes(new Date(day.date).getUTCDay()))
+            .map((day) => day.date)
+        : undefined,
     );
     if (scope !== this.scope()) return;
     if (result?.kind === 'saved') this.saved.emit(result.tripId);

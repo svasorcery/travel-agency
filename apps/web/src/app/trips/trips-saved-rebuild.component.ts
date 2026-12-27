@@ -1,0 +1,475 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  DestroyRef,
+  effect,
+  inject,
+  input,
+  output,
+  signal,
+  untracked,
+} from '@angular/core';
+import {
+  type SavedTripOption,
+  type TripComparisonAvailability,
+  TripsContractError,
+  TripsOptionApiService,
+  TripsSavedOptionsApiService,
+  type TripWalkRebuild,
+  type TripWorkspacePlan,
+} from '@travel/api-client';
+import { firstValueFrom, forkJoin, Subject, takeUntil } from 'rxjs';
+import { displayAmount } from './trip-option-comparison';
+import {
+  displayedPlaces,
+  eventConflict,
+  eventIssue,
+  placeName,
+  readPlaces,
+  samePackage,
+  type WalkDraft,
+  type WalkingOption,
+  type WalkSession,
+  walkRequest,
+} from './trip-walk-rebuild';
+import { TripWalkRebuildComponent } from './trip-walk-rebuild.component';
+import { tripsProblemCode } from './trips-problem';
+import { TripsStateService } from './trips-state.service';
+
+type Action = 'apply' | 'copy';
+interface Session {
+  ticket: object;
+  plan: TripWorkspacePlan;
+  discovery: TripComparisonAvailability;
+  options: WalkingOption[];
+  cards: NonNullable<WalkSession['candidate']>[];
+  days: number[];
+  source: NonNullable<TripWalkRebuild['source']>;
+  draft: WalkSession;
+}
+export interface RevisionResult {
+  id: string;
+  other: string;
+  action: Action;
+}
+
+export function savedDraft(saved: SavedTripOption, plan: TripWorkspacePlan, options: WalkingOption[]) {
+  const prior = saved.preview.option;
+  if (!prior) throw new TripsContractError();
+  const old = prior.hotelEvent;
+  const blocks = plan.days.flatMap((day) => day.blocks.map((block) => ({ date: day.date, block })));
+  const titles = { call: 'Созвон в гостинице', meeting: 'Встреча в гостинице', personal: 'Личное время в гостинице' };
+  const matches = blocks.filter(({ block }) =>
+    saved.eventBlockId ? block.blockId === saved.eventBlockId : old && block.title === titles[old.kind],
+  );
+  if (old && !saved.eventBlockId && matches.length !== 1) return null;
+  const linked = matches[0];
+  const event =
+    linked && old
+      ? { ...old, date: linked.date, start: linked.block.startTime ?? '', end: linked.block.endTime ?? '' }
+      : undefined;
+  const decisions = saved.decisions;
+  const original = options.findIndex(
+    (o) =>
+      o.hotel.id === prior.hotel.id &&
+      o.flight.id === prior.flight.id &&
+      o.flight.outbound.arrivesAt === prior.flight.outbound.arrivesAt &&
+      o.flight.outbound.departsAt === prior.flight.outbound.departsAt &&
+      o.flight.inbound.departsAt === prior.flight.inbound.departsAt &&
+      o.flight.inbound.arrivesAt === prior.flight.inbound.arrivesAt,
+  );
+  const draft: WalkSession = {
+    original: original >= 0 ? original : undefined,
+    target: Math.max(0, original),
+    phase: 'edit',
+    pinned: decisions?.pinned.map((p) => p.id) ?? [],
+    excluded: decisions?.excluded.map((p) => p.id) ?? [],
+    hotelEvent: event,
+    places: displayedPlaces(
+      [...options, prior],
+      [...(decisions?.pinned ?? []), ...(decisions?.excluded ?? [])].map((p) => ({
+        id: p.id,
+        name: placeName(p.title),
+      })),
+    ),
+  };
+  return {
+    draft,
+    days: decisions?.walkDates.map((date) => new Date(date).getUTCDay()) ?? [],
+    source: { tripId: plan.tripId, revision: plan.revision, ...(linked ? { eventBlockId: linked.block.blockId } : {}) },
+  };
+}
+
+export function reviseCall(text: string, draft: WalkSession, options: WalkingOption[]): WalkDraft | null {
+  if (text.length > 500 || draft.hotelEvent?.kind !== 'call') return null;
+  const normalized = text
+    .trim()
+    .toLowerCase()
+    .replace(/ё/gu, 'е')
+    .replace(/\s+/gu, ' ')
+    .replace(/[.!?]+$/u, '');
+  const match =
+    /^(?:(?:созвон перенесли|перенеси созвон) на )(\d\d:\d\d)\s*[-–—]\s*(\d\d:\d\d)(?:(?:\. перестрой поездку, но |,? )(?:сохрани|оставь) (.+))?$/u.exec(
+      normalized,
+    );
+  if (
+    !match ||
+    ![match[1], match[2]].every((value) => /^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(value)) ||
+    match[1] >= match[2]
+  )
+    return null;
+  const places = match[3]
+    ? readPlaces('оставь ' + match[3], options)
+    : { pinned: [] as string[], excluded: [] as string[] };
+  if (!places || places.excluded.length || places.pinned.some((id) => draft.excluded.includes(id))) return null;
+  return {
+    original: draft.original,
+    target: draft.target,
+    pinned: [...new Set([...draft.pinned, ...places.pinned])],
+    excluded: draft.excluded,
+    hotelEvent: { ...draft.hotelEvent, start: match[1], end: match[2] },
+  };
+}
+
+@Component({
+  selector: 'app-trips-saved-rebuild',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [TripWalkRebuildComponent],
+  templateUrl: './trips-saved-rebuild.component.html',
+  styleUrl: './trips-saved-rebuild.component.scss',
+})
+export class TripsSavedRebuildComponent {
+  readonly saved = input.required<SavedTripOption>();
+  readonly blocked = input(false);
+  readonly completed = output<RevisionResult>();
+  readonly editor = inject(TripsStateService);
+  private readonly api = inject(TripsOptionApiService);
+  private readonly history = inject(TripsSavedOptionsApiService);
+  readonly session = signal<Session | null>(null);
+  readonly message = signal('');
+  readonly checked = signal(false);
+  readonly typing = signal(false);
+  readonly textIssue = signal('');
+  parseRequest(field: HTMLInputElement) {
+    const s = this.session(),
+      prior = this.prior();
+    if (!s || !prior || this.busy()) return;
+    const draft = reviseCall(field.value, s.draft, [...s.options, prior]);
+    if (!draft) {
+      this.textIssue.set(
+        'Не удалось понять просьбу целиком. Проверьте время и места или отмените ввод, чтобы заполнить форму.',
+      );
+      return;
+    }
+    this.discardText(field);
+    this.edit(draft);
+  }
+  discardText(field: HTMLInputElement) {
+    field.value = '';
+    this.typing.set(false);
+    this.textIssue.set('');
+  }
+  readonly busy = signal(false);
+  readonly action = signal<Action | null>(null);
+  readonly uncertain = this.editor.revisionUncertain;
+  readonly expired = signal(false);
+  readonly amount = displayAmount;
+  readonly hasAlternative = computed(() => this.session()?.draft.outcomes?.some((outcome) => !!outcome.card));
+  readonly prior = computed(() => this.saved().preview.option);
+  readonly locked = computed(
+    () =>
+      this.blocked() ||
+      this.editor.dirty() ||
+      this.editor.mutationBlocked() ||
+      !!this.editor.pending() ||
+      !!this.editor.stayInput(),
+  );
+  readonly needsReview = computed(
+    () => !this.saved().decisions || (!!this.prior()?.hotelEvent && !this.saved().eventBlockId),
+  );
+  readonly usable = computed(() => {
+    const s = this.session();
+    if (!s || this.editor.baseline() !== s.plan) return false;
+    // Refreshing the list invalidates a preview ticket, not the command already sent.
+    return (
+      this.editor.revisionWriting() ||
+      this.uncertain() ||
+      (!this.locked() && this.editor.isBriefTicketCurrent(s.ticket))
+    );
+  });
+  private epoch = 0;
+  private readonly cancel = new Subject<void>();
+  constructor() {
+    effect(() => {
+      const s = this.session();
+      if (s && !this.usable() && !this.editor.revisionWriting()) untracked(() => this.close());
+    });
+    effect((onCleanup) => {
+      const selection = this.session()?.draft.candidate?.selection;
+      const delay = selection ? Date.parse(selection.expiresAtUtc) - Date.now() : 0;
+      this.expired.set(delay <= 0);
+      if (delay > 0) {
+        const timer = setTimeout(() => this.expired.set(true), Math.min(delay, 2147483647));
+        onCleanup(() => clearTimeout(timer));
+      }
+    });
+    inject(DestroyRef).onDestroy(() => {
+      this.epoch++;
+      this.cancel.next();
+      this.uncertain.set(false);
+      this.editor.revisionWriting.set(false);
+    });
+  }
+
+  close() {
+    if (this.editor.revisionWriting()) return;
+    this.epoch++;
+    this.cancel.next();
+    this.session.set(null);
+    this.busy.set(false);
+    this.action.set(null);
+    this.uncertain.set(false);
+    this.checked.set(false);
+    this.typing.set(false);
+    this.textIssue.set('');
+    this.message.set('');
+  }
+
+  async start() {
+    const plan = this.editor.baseline(),
+      ticket = this.editor.captureBriefTicket();
+    if (!plan || !ticket || this.locked() || this.busy() || this.session()) return;
+    const epoch = ++this.epoch;
+    const identity = this.editor.auth.identityEpoch();
+    const current = () =>
+      epoch === this.epoch &&
+      this.editor.baseline() === plan &&
+      this.editor.isBriefTicketCurrent(ticket) &&
+      !this.locked();
+    this.busy.set(true);
+    this.message.set('Проверяем варианты на сохранённые даты…');
+    try {
+      const token = await this.editor.auth.accessToken();
+      if (!current()) return;
+      const discovery = await firstValueFrom(this.api.comparisonAvailability(token).pipe(takeUntil(this.cancel)));
+      if (!current()) return;
+      if (discovery.profileId !== 'compare-spb-options') throw new TripsContractError();
+      const response = await firstValueFrom(
+        this.api.compare(plan.brief, discovery, token).pipe(takeUntil(this.cancel)),
+      );
+      if (!current()) return;
+      const cards = response.items,
+        options = cards.flatMap((c) => (c.preview.option ? [c.preview.option] : []));
+      if (!options.length) {
+        this.message.set(
+          'Для сохранённых параметров нет подходящих рейсов и проживания. Исходная поездка не изменилась.',
+        );
+        return;
+      }
+      const initial = savedDraft(this.saved(), plan, options);
+      if (!initial) {
+        this.message.set(
+          'Не удаётся однозначно определить событие в старом календаре. Проверьте записи. План не изменён.',
+        );
+        return;
+      }
+      this.session.set({ plan, ticket, discovery, cards, options, ...initial });
+      this.message.set('');
+    } catch (error) {
+      if (epoch === this.epoch && this.denied(error, identity)) return;
+      if (current()) this.failure(error);
+    } finally {
+      if (epoch === this.epoch) this.busy.set(false);
+    }
+  }
+  weekday(date: string) {
+    return new Date(date).getUTCDay();
+  }
+  label(date: string) {
+    return new Date(date).toLocaleDateString('ru-RU', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      timeZone: 'UTC',
+    });
+  }
+  toggleDay(day: number) {
+    const s = this.session();
+    if (!s || this.busy() || s.draft.phase !== 'edit') return;
+    this.session.set({ ...s, days: s.days.includes(day) ? s.days.filter((x) => x !== day) : [...s.days, day] });
+  }
+  edit(draft: WalkDraft) {
+    const s = this.session();
+    if (!s || this.busy() || this.uncertain()) return;
+    this.action.set(null);
+    this.message.set('');
+    this.session.set({ ...s, draft: { ...draft, phase: 'edit', places: s.draft.places } });
+  }
+  inspect(index: number) {
+    const s = this.session(),
+      candidate = s?.draft.outcomes?.[index]?.card;
+    if (!candidate || !s || this.busy() || this.uncertain()) return;
+    this.action.set(null);
+    this.message.set('');
+    this.session.set({ ...s, draft: { ...s.draft, target: index, candidate } });
+  }
+  async calculate() {
+    const s = this.session();
+    if (
+      !s ||
+      !this.usable() ||
+      this.typing() ||
+      this.busy() ||
+      s.draft.phase !== 'edit' ||
+      eventIssue(s.draft.hotelEvent)
+    )
+      return;
+    if (this.needsReview() && !this.checked()) {
+      this.message.set('Подтвердите проверку условий старого плана.');
+      return;
+    }
+    const epoch = ++this.epoch;
+    const identity = this.editor.auth.identityEpoch();
+    const requests = s.options.map((option) => {
+      const request = walkRequest(option, s.draft, s.days);
+      if (!request) throw new TripsContractError();
+      return { ...request, source: s.source };
+    });
+    this.busy.set(true);
+    this.message.set('');
+    this.session.set({ ...s, draft: { ...s.draft, phase: 'loading' } });
+    const current = () => epoch === this.epoch && this.usable();
+    try {
+      const token = await this.editor.auth.accessToken();
+      if (!current()) return;
+      const responses = await firstValueFrom(
+        forkJoin(requests.map((w) => this.api.rebuild(s.plan.brief, w, s.discovery, token))).pipe(
+          takeUntil(this.cancel),
+        ),
+      );
+      if (!current()) return;
+      const seen = s.cards.map((c) => c.selection);
+      const outcomes = responses.map((response, index) => {
+        if (response.outcome !== 'options')
+          return {
+            reason: response.reasons.includes('calendarConflict')
+              ? 'Время пересекается с ручной записью, день заполнен или удаление события затронет ваши данные. Проверьте календарь.'
+              : eventConflict(s.options[index], requests[index], response.reasons, s.plan.brief.pace),
+          };
+        const card = response.items[0],
+          selection = card.selection;
+        if (
+          !samePackage(s.cards[index], card) ||
+          (selection &&
+            seen.some(
+              (other) => other?.tripId === selection.tripId || other?.selectionToken === selection.selectionToken,
+            ))
+        )
+          throw new TripsContractError();
+        seen.push(selection);
+        return { card };
+      });
+      const places = displayedPlaces(
+        outcomes.flatMap((r) => (r.card?.preview.option ? [r.card.preview.option] : [])),
+        s.draft.places,
+      );
+      this.session.set({
+        ...s,
+        draft: {
+          ...s.draft,
+          phase: 'review',
+          outcomes,
+          candidate: s.draft.original === undefined ? undefined : outcomes[s.draft.target].card,
+          places,
+        },
+      });
+    } catch (error) {
+      if (epoch === this.epoch && this.denied(error, identity)) return;
+      if (current()) {
+        this.session.set(s);
+        this.failure(error);
+      }
+    } finally {
+      if (epoch === this.epoch) this.busy.set(false);
+    }
+  }
+  async commit(check = false) {
+    if (check && !this.uncertain()) return;
+    const s = this.session(),
+      choice = s?.draft.candidate?.selection,
+      action = this.action();
+    if (!s || !choice || !action || !this.usable() || this.busy() || s.draft.phase !== 'review') return;
+    if (!this.uncertain() && Date.parse(choice.expiresAtUtc) <= Date.now()) {
+      this.expired.set(true);
+      return;
+    }
+    const epoch = ++this.epoch;
+    const identity = this.editor.auth.identityEpoch();
+    this.busy.set(true);
+    this.editor.revisionWriting.set(true);
+    this.message.set(check ? 'Проверяем результат сохранения…' : 'Сохраняем выбранную программу…');
+    const id = action === 'apply' ? s.plan.tripId : choice.tripId;
+    try {
+      const token = await this.editor.auth.accessToken();
+      if (!this.usable() || epoch !== this.epoch) return;
+      if (check) {
+        // For apply the issued ID identifies the previous-version copy. The source
+        // alone already existed before the write and cannot prove success.
+        const receipt = await firstValueFrom(this.history.read(choice.tripId, token).pipe(takeUntil(this.cancel)));
+        if (receipt?.createdAs !== (action === 'apply' ? 'previous' : 'copy')) throw new TripsContractError();
+      } else {
+        await firstValueFrom(
+          this.history.revise(choice.selectionToken, action, id, token).pipe(takeUntil(this.cancel)),
+        );
+      }
+      if (epoch !== this.epoch || !this.usable()) return;
+      this.uncertain.set(false);
+      this.editor.revisionWriting.set(false);
+      this.completed.emit({ id, other: action === 'apply' ? choice.tripId : s.plan.tripId, action });
+    } catch (error) {
+      if (epoch !== this.epoch || this.denied(error, identity)) return;
+      if (
+        !this.uncertain() &&
+        error instanceof HttpErrorResponse &&
+        [400, 404, 409, 412, 413, 429].includes(error.status)
+      ) {
+        this.action.set(null);
+        this.failure(error);
+      } else {
+        this.uncertain.set(true);
+        this.message.set('Результат сохранения неизвестен. Проверьте сохранение или повторите то же действие.');
+      }
+    } finally {
+      if (epoch === this.epoch) {
+        this.editor.revisionWriting.set(false);
+        this.busy.set(false);
+      }
+    }
+  }
+  private denied(error: unknown, identity: number) {
+    if (!(error instanceof HttpErrorResponse) || (error.status !== 401 && error.status !== 403)) return false;
+    this.editor.auth.deny(identity);
+    this.editor.revisionWriting.set(false);
+    this.close();
+    return true;
+  }
+  private failure(error: unknown) {
+    const code = error instanceof HttpErrorResponse ? tripsProblemCode(error) : '';
+    this.message.set(
+      code === 'Trips.RevisionMismatch'
+        ? 'План изменён в другой вкладке. Перечитайте его перед пересборкой.'
+        : code === 'Trips.LinkedPlan'
+          ? 'К поездке привязаны заказы. Пересборка доступна для поездок без заказов.'
+          : code === 'Trips.CapacityExceeded'
+            ? 'Для новой версии нужно свободное место в списке поездок.'
+            : code === 'Trips.CalendarConflict'
+              ? 'Проверьте записи календаря. Изменения не применены.'
+              : error instanceof HttpErrorResponse && error.status === 404
+                ? 'Поездка или пересборка больше недоступна.'
+                : 'Не удалось проверить программу. Исходная поездка не изменена. Повторите расчёт.',
+    );
+  }
+}

@@ -14,6 +14,10 @@ public static class TripErrors
         Error.NotFound("Trips.NotFound", "The trip plan was not found.");
     public static Error Unavailable =>
         Error.Failure("Trips.Unavailable", "Trips is temporarily unavailable.");
+    public static Error CalendarConflict =>
+        Error.Conflict("Trips.CalendarConflict", "The calendar needs review.");
+    public static Error LinkedPlan =>
+        Error.Conflict("Trips.LinkedPlan", "Linked journeys cannot be rebuilt.");
     public static Error RevisionMismatch =>
         Error.Conflict("Trips.RevisionMismatch", "The saved revision has changed.");
     public static Error FlightLinkLimitReached =>

@@ -19,7 +19,9 @@ public sealed record IssuedOption(
     DateTimeOffset IssuedAtUtc,
     DateTimeOffset ExpiresAtUtc,
     TripBriefInput Brief,
-    TripOptionPreview Preview
+    TripOptionPreview Preview,
+    WalkDecisions? Decisions = null,
+    RebuildSource? Source = null
 )
 {
     public override string ToString() => nameof(IssuedOption);
@@ -29,7 +31,19 @@ public sealed record HistoricalTripOption(
     int Version,
     TripBriefInput Brief,
     TripOptionPreview Preview,
-    DateTimeOffset SavedAtUtc
+    DateTimeOffset SavedAtUtc,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    )]
+        WalkDecisions? Decisions = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    )]
+        Guid? EventBlockId = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    )]
+        string? CreatedAs = null
 )
 {
     public override string ToString() => nameof(HistoricalTripOption);
@@ -46,7 +60,9 @@ public interface ISavedOptionProtection
         OwnerIdentity owner,
         TripBriefInput brief,
         TripOptionPreview preview,
-        DateTimeOffset now
+        DateTimeOffset now,
+        WalkDecisions? decisions = null,
+        RebuildSource? source = null
     );
     ErrorOr<IssuedOption> OpenSelection(OwnerIdentity owner, string token);
     ErrorOr<string> ProtectHistory(OwnerIdentity owner, Guid tripId, HistoricalTripOption option);

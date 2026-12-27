@@ -5,11 +5,60 @@ using Microsoft.EntityFrameworkCore;
 using Travel.Modules.Trips.Application;
 using Travel.Modules.Trips.Application.SavedOptions;
 using Travel.Modules.Trips.Core;
+using Travel.Modules.Trips.Infrastructure.Privacy;
+using Travel.Modules.Trips.Infrastructure.Serialization;
 
 namespace Travel.Modules.Trips.Infrastructure.Persistence;
 
 public sealed partial class TripPlanStore
 {
+    public Task<ErrorOr<Success>> CheckUnlinkedAsync(
+        OwnerIdentity owner,
+        Guid tripId,
+        CancellationToken ct
+    ) =>
+        Guard<Success>(async () =>
+        {
+            // An empty collection or hotel slot retains its revision. Read the bounded
+            // owner-bound records on this transaction even if the linking UI is disabled.
+            var flights = await new TripFlightLinkStore(db).LoadAsync(owner, tripId, ct);
+            if (flights.IsError)
+                return flights.Errors;
+            if (flights.Value is { } flight)
+            {
+                if (protection is null)
+                    return TripErrors.Unavailable;
+                var text = new TripFlightLinkProtector(protection).Unprotect(
+                    flight.ProtectedPayload,
+                    flight.Binding
+                );
+                if (text.IsError)
+                    return TripErrors.Unavailable;
+                var collection = new TripFlightLinkCodec().Deserialize(text.Value, flight.Binding);
+                if (collection.IsError)
+                    return TripErrors.Unavailable;
+                if (collection.Value.Links.Count > 0)
+                    return TripErrors.LinkedPlan;
+            }
+            var hotels = await new TripHotelLinkStore(db).LoadAsync(owner, tripId, ct);
+            if (hotels.IsError)
+                return hotels.Errors;
+            if (hotels.Value is { } hotel)
+            {
+                if (protection is null)
+                    return TripErrors.Unavailable;
+                var reservation = new TripHotelLinkProtector(protection).Unprotect(
+                    hotel.ProtectedPayload,
+                    hotel.Binding
+                );
+                if (reservation.IsError)
+                    return TripErrors.Unavailable;
+                if (reservation.Value.HasValue)
+                    return TripErrors.LinkedPlan;
+            }
+            return Result.Success;
+        });
+
     public Task<ErrorOr<SavedOptionWrite>> TrySaveAsync(
         OwnerIdentity owner,
         Guid tripId,
@@ -63,6 +112,63 @@ public sealed partial class TripPlanStore
             )
                 return TripErrors.Unavailable;
 
+            if (prepared.Value.Source is { } source)
+            {
+                var revisions = await db
+                    .Database.SqlQuery<long>(
+                        $"""
+                        SELECT revision AS "Value" FROM trips.trip_plans
+                        WHERE trip_id = {source.TripId} AND owner_issuer = {owner.Issuer} AND owner_subject = {owner.Subject}
+                        AND protected_option IS NOT NULL FOR UPDATE
+                        """
+                    )
+                    .ToArrayAsync(ct);
+                if (revisions.Length != 1)
+                    return TripErrors.NotFound;
+                var revision = revisions[0];
+                if (
+                    revision.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    != source.Revision
+                )
+                    return TripErrors.RevisionMismatch;
+                var unlinked = await CheckUnlinkedAsync(owner, source.TripId, ct);
+                if (unlinked.IsError)
+                    return unlinked.Errors;
+                if (prepared.Value.Replacement is { } replacement)
+                {
+                    var updated = replacement.Plan;
+                    if (
+                        updated.TripId != source.TripId
+                        || updated.Owner != owner
+                        || updated.Revision != revision + 1
+                        || string.IsNullOrEmpty(replacement.ProtectedOption)
+                        || Encoding.UTF8.GetByteCount(replacement.ProtectedOption)
+                            > NewSavedOption.MaximumEnvelopeBytes
+                    )
+                        return TripErrors.Unavailable;
+                    var changed = await db
+                        .Plans.Where(x =>
+                            x.TripId == source.TripId
+                            && x.OwnerIssuer == owner.Issuer
+                            && x.OwnerSubject == owner.Subject
+                            && x.Revision == revision
+                        )
+                        .ExecuteUpdateAsync(
+                            setters =>
+                                setters
+                                    .SetProperty(x => x.Revision, updated.Revision)
+                                    .SetProperty(x => x.UpdatedAt, updated.UpdatedAt)
+                                    .SetProperty(x => x.ProtectedPayload, updated.ProtectedPayload)
+                                    .SetProperty(
+                                        x => x.ProtectedOption,
+                                        replacement.ProtectedOption
+                                    ),
+                            ct
+                        );
+                    if (changed != 1)
+                        return TripErrors.RevisionMismatch;
+                }
+            }
             var plan = TripPlanEntity.From(record);
             plan.ProtectedOption = protectedOption;
             db.Plans.Add(plan);

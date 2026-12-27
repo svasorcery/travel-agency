@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Shouldly;
 using Travel.Modules.Trips.Application;
+using Travel.Modules.Trips.Application.HotelLinks;
 using Travel.Modules.Trips.Application.SavedOptions;
 using Travel.Modules.Trips.Core;
 using Travel.Modules.Trips.Core.Options;
@@ -22,6 +23,7 @@ namespace Travel.Modules.Trips.Tests.Integration;
 public sealed class SavedOptionPostgres : IntegrationTestBase
 {
     private readonly TripsTestRing ring = new();
+    internal TripHotelLinkProtector HotelLinks => new(ring.Provider);
     private TripsHttpFixture? http;
     private IInterceptor activeInterceptor = null!;
 
@@ -41,6 +43,7 @@ public sealed class SavedOptionPostgres : IntegrationTestBase
                 services.AddScoped(_ => Db(activeInterceptor));
                 services.AddScoped<ITripPlanStore, TripPlanStore>();
                 services.AddScoped<ISavedOptionStore, TripPlanStore>();
+                services.AddSingleton(ring.Provider);
                 services.AddSingleton<ITripPlanProtector>(ring.Protector);
                 services.AddSingleton<ISavedOptionProtection>(
                     new SavedOptionProtection(ring.Provider)
@@ -288,6 +291,199 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
         (await observer.Plans.CountAsync(x => x.OwnerSubject == Other.Subject, Ct)).ShouldBe(1);
         if (same && !rollback)
             await EditAndReplay(fixture.Client, selectionId, token!, brief);
+    }
+
+    [Fact]
+    public async Task Saved_rebuild_copies_or_replaces_once_and_refuses_a_stale_source()
+    {
+        await using var db = Db();
+        await db.Plans.ExecuteDeleteAsync(Ct);
+        var gate = new CommitGate(false);
+        gate.Release.SetResult();
+        var client = (await postgres.Http(gate)).Client;
+        const string rebuild = "/api/trips/option-comparison/rebuild";
+        const string save = "/api/trips/saved-options";
+        var brief = new TripBriefInput(
+            "saint-petersburg",
+            "moscow",
+            new(2026, 10, 31),
+            new(2026, 11, 1),
+            2,
+            "RUB",
+            null,
+            ["architecture"],
+            "relaxed"
+        );
+        async Task<JsonElement> Proposal(
+            string flight,
+            string start,
+            string end,
+            object? origin = null,
+            HttpStatusCode expected = HttpStatusCode.OK
+        )
+        {
+            var walk = new Dictionary<string, object>
+            {
+                ["flightId"] = flight,
+                ["hotelId"] = "H4",
+                ["pinned"] = new[] { "spb-general-staff", "spb-pevchesky-bridge" },
+                ["excluded"] = new[] { "spb-green-bridge" },
+                ["walkDates"] = Array.Empty<string>(),
+                ["hotelEvent"] = new
+                {
+                    date = "2026-11-01",
+                    start,
+                    end,
+                    kind = "call",
+                },
+            };
+            if (origin is not null)
+                walk.Add("source", origin);
+            using var response = await client.PostAsJsonAsync(rebuild, new { brief, walk }, Ct);
+            response.StatusCode.ShouldBe(expected);
+            using var parsed = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(Ct));
+            return parsed.RootElement.Clone();
+        }
+        async Task<JsonElement> History(Guid id)
+        {
+            using var response = JsonDocument.Parse(
+                await client.GetByteArrayAsync($"/api/trips/{id}/saved-option", Ct)
+            );
+            return response.RootElement.GetProperty("savedOption").Clone();
+        }
+        var original = (await Proposal("RT6", "10:00", "10:30"))
+            .GetProperty("items")[0]
+            .GetProperty("selection");
+        var id = original.GetProperty("tripId").GetGuid();
+        using var created = await client.PostAsJsonAsync(
+            save,
+            new
+            {
+                selectionToken = original.GetProperty("selectionToken").GetString(),
+                title = "Выходные",
+                expenseEstimates = new { meals = "650.00" },
+            },
+            Ct
+        );
+        created.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var initial = await History(id);
+        initial.GetProperty("decisions").GetProperty("pinned").GetArrayLength().ShouldBe(2);
+        initial
+            .GetProperty("decisions")
+            .GetProperty("excluded")[0]
+            .GetProperty("id")
+            .GetString()
+            .ShouldBe("spb-green-bridge");
+        var eventBlockId = initial.GetProperty("eventBlockId").GetGuid();
+        var source = new
+        {
+            tripId = id,
+            revision = "1",
+            eventBlockId,
+        };
+        (await Proposal("RT6", "10:30", "11:30", source))
+            .GetProperty("outcome")
+            .GetString()
+            .ShouldBe("noMatch");
+        async Task<JsonElement> SelectMorning() =>
+            (await Proposal("RT5", "10:30", "11:30", source))
+                .GetProperty("items")[0]
+                .GetProperty("selection");
+        var copy = await SelectMorning();
+        var apply = await SelectMorning();
+        var stale = await SelectMorning();
+        (await db.Plans.CountAsync(Ct)).ShouldBe(1);
+        async Task<HttpStatusCode> Commit(
+            JsonElement item,
+            string revisionAction,
+            bool foreign = false
+        )
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, save)
+            {
+                Content = JsonContent.Create(
+                    new
+                    {
+                        selectionToken = item.GetProperty("selectionToken").GetString(),
+                        revisionAction,
+                    }
+                ),
+            };
+            if (foreign)
+                request.Headers.Add("X-Trips-Owner", Guid.NewGuid().ToString());
+            using var response = await client.SendAsync(request, Ct);
+            if (response.IsSuccessStatusCode)
+            {
+                using var result = JsonDocument.Parse(
+                    await response.Content.ReadAsByteArrayAsync(Ct)
+                );
+                result
+                    .RootElement.GetProperty("tripId")
+                    .GetGuid()
+                    .ShouldBe(
+                        revisionAction == "apply" ? id : item.GetProperty("tripId").GetGuid()
+                    );
+            }
+            return response.StatusCode;
+        }
+        // A reservation can be linked after the proposal was issued. The pending
+        // copy must still be rejected, then remain usable after the last detach.
+        async Task SetHotelLink(long revision, Guid? reservation)
+        {
+            var next = new TripHotelLinkBinding(Owner, id, revision + 1);
+            var payload = postgres.HotelLinks.Protect(reservation, next).Value;
+            var links = new TripHotelLinkStore(db);
+            var result = await links.CommitAsync(new(Owner, id, revision), new(next, payload), Ct);
+            result.IsError.ShouldBeFalse();
+        }
+        await SetHotelLink(0, Guid.NewGuid());
+        var blocked = await Proposal("RT5", "10:30", "11:30", source, HttpStatusCode.Conflict);
+        blocked.GetProperty("code").GetString().ShouldBe("Trips.LinkedPlan");
+        (await Commit(copy, "copy")).ShouldBe(HttpStatusCode.Conflict);
+        (await db.Plans.CountAsync(Ct)).ShouldBe(1);
+        (await db.SavedOptionReceipts.CountAsync(Ct)).ShouldBe(1);
+        await SetHotelLink(1, null);
+        (await Proposal("RT5", "10:30", "11:30", source))
+            .GetProperty("outcome")
+            .GetString()
+            .ShouldBe("options");
+        (await Commit(copy, "copy", true)).ShouldBe(HttpStatusCode.Conflict);
+        (await Commit(copy, "copy")).ShouldBe(HttpStatusCode.Created);
+        (await Commit(copy, "copy")).ShouldBe(HttpStatusCode.OK);
+        (await Commit(copy, "apply")).ShouldBe(HttpStatusCode.Conflict);
+        JsonElement.DeepEquals(initial, await History(id)).ShouldBeTrue();
+        (await Commit(apply, "apply")).ShouldBe(HttpStatusCode.Created);
+        (await Commit(apply, "apply")).ShouldBe(HttpStatusCode.OK);
+        (await Commit(stale, "apply")).ShouldBe(HttpStatusCode.PreconditionFailed);
+        (await db.Plans.CountAsync(Ct)).ShouldBe(3);
+        (await db.SavedOptionReceipts.CountAsync(Ct)).ShouldBe(3);
+        var previous = await History(apply.GetProperty("tripId").GetGuid());
+        JsonElement
+            .DeepEquals(previous.GetProperty("preview"), initial.GetProperty("preview"))
+            .ShouldBeTrue();
+        foreach (var trip in new[] { id, copy.GetProperty("tripId").GetGuid() })
+        {
+            var result = await History(trip);
+            result
+                .GetProperty("preview")
+                .GetProperty("option")
+                .GetProperty("flight")
+                .GetProperty("id")
+                .GetString()
+                .ShouldBe("RT5");
+            result.GetProperty("eventBlockId").GetGuid().ShouldBe(eventBlockId);
+            using var detail = await client.GetAsync($"/api/trips/{trip}", Ct);
+            detail.Headers.ETag!.Tag.ShouldBe(trip == id ? "\"2\"" : "\"1\"");
+            using var record = JsonDocument.Parse(await detail.Content.ReadAsByteArrayAsync(Ct));
+            record
+                .RootElement.GetProperty("days")[1]
+                .GetProperty("blocks")
+                .EnumerateArray()
+                .Single()
+                .GetProperty("startTime")
+                .GetString()
+                .ShouldBe("10:30");
+        }
     }
 
     [Fact]

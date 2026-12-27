@@ -192,3 +192,29 @@ one validated card with its own optional selection. Infeasible walks return
 `noMatch` with `noWalks`. A malformed constraint set is rejected. Acceptance
 and saving remain separate actions. The saved snapshot needs no live data
 to reopen. [Try the weekend example](../../tools/trips/README.md#compare-two-petersburg-journeys-and-reopen-the-saved-choice).
+
+### Revise a saved private programme
+
+In the fictional comparison profile the owner's successful saved-option GET
+can advertise `X-Trips-Rebuild: 1`. New histories store structured pinned and
+excluded places, required dates and the identity of the editable event block
+when present. No conversation is stored. Older snapshots remain readable.
+An older event needs one unambiguous calendar entry and explicit review.
+
+The owner may send a fresh rebuild with `walk.source` containing `tripId`,
+the decimal string `revision` and an optional `eventBlockId`. Only a saved
+source can rebuild without any remaining place or event requirement.
+Authoritative times, cost and schedule are derived from the catalogue.
+Source-bound selections are separate from regular creation. Existing
+`POST /api/trips/saved-options` accepts this selection with `revisionAction`
+of `copy` or `apply` only. Ordinary saves also accept verified `walkDates`
+for a weekday request that did not need a rebuild.
+
+Both decisions require a free owner slot. Copy creates the reviewed variant.
+Apply creates the previous version at the selection's new ID and updates
+the source ID at its next revision in the same transaction. Both actions
+check ownership, revision and absence of flight/hotel links. They preserve
+manual stays, calendar blocks, notes and estimates. A timed overlap with an
+existing manual block or destructive removal of an annotated event is
+refused. Replays acknowledge only the same action. A changed source returns
+412 and must be reread. The browser never automatically replays a write.

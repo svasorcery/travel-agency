@@ -102,15 +102,46 @@ public sealed class TripOptionComparisonEndpoint
         var owner = TripsEndpoint.Owner(context);
         if (owner.IsError)
             return TripsEndpoint.Failure(owner.FirstError);
+        (TripPlan Plan, HistoricalTripOption History)? baseline = null;
+        if (body.Walk.Source is { } source)
+        {
+            var feature = context.RequestServices.GetRequiredService<TripOptionFeature>();
+            if (!feature.SaveEnabled)
+                return TripsProblems.Error(TripErrors.NotFound);
+            var saved = context.RequestServices.GetRequiredService<SavedOptionService>();
+            var current = await saved.CheckSourceAsync(owner.Value, source, body.Brief, ct);
+            if (current.IsError)
+                return TripsProblems.Error(current.FirstError);
+            baseline = current.Value;
+        }
         var result = await service.RebuildAsync(body.Brief, body.Walk, ct);
         if (result.IsError)
             return TripsProblems.Error(result.FirstError);
+        if (baseline is { } savedSource && result.Value.First.Option is { } proposal)
+        {
+            var block = body.Walk.Source!.EventBlockId;
+            var check = PlanRevision.Build(
+                savedSource.Plan,
+                savedSource.Plan.TripId,
+                savedSource.Plan.Title,
+                savedSource.Plan.UpdatedAt,
+                block,
+                proposal.HotelEvent is null ? null : block ?? Guid.NewGuid(),
+                savedSource.History.Preview.Option!.HotelEvent,
+                proposal
+            );
+            if (check.IsError)
+                return check.FirstError.Code == "Trips.CalendarConflict"
+                    ? Results.Json(new TripComparisonResponse("noMatch", ["calendarConflict"], []))
+                    : TripsProblems.Error(check.FirstError);
+        }
         return await RespondAsync(
             result.Value,
             body.Brief,
             owner.Value,
             context.RequestServices,
-            ct
+            ct,
+            body.Walk.Source
         );
     }
 
@@ -119,7 +150,8 @@ public sealed class TripOptionComparisonEndpoint
         TripBriefInput brief,
         OwnerIdentity owner,
         IServiceProvider services,
-        CancellationToken ct
+        CancellationToken ct,
+        RebuildSource? source = null
     )
     {
         if (ranked.First.Option is null)
@@ -156,7 +188,14 @@ public sealed class TripOptionComparisonEndpoint
                 ct.ThrowIfCancellationRequested();
                 if (!feature.CanCreate(items[i].Preview))
                     continue;
-                var issued = protect.Issue(owner, brief, items[i].Preview, now);
+                var issued = protect.Issue(
+                    owner,
+                    brief,
+                    items[i].Preview,
+                    now,
+                    ranked.Decisions,
+                    source
+                );
                 if (!issued.IsError)
                     items[i] = items[i] with { Selection = issued.Value };
             }
