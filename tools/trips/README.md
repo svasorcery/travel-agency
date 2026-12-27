@@ -307,6 +307,31 @@ the success message. Either action consumes one free slot. Ordinary manual
 edits remain separate. The planner does not guess the location of notes or
 the time needed to reach an arbitrary place.
 
+### Move a saved walk around calendar meetings
+
+Start with the saved morning option above, the two pinned places and the
+Sunday 10:30–11:30 call. Add a Saturday 14:30–15:30 calendar block, save
+and reopen. Choose **Пересобрать поездку**. Mark the entry under
+**Какие записи проходят в гостинице?** and select **После 15:30**.
+The same draft can be prepared locally by entering «В субботу с 14:30 до
+15:30 у меня встреча в гостинице. Перенеси прогулку на попозже. Арку
+Главного штаба и Певческий мост оставь. Воскресный созвон не трогай.»
+This requires a single matching timed entry. Review the marks before
+pressing **Проверить оба варианта**.
+
+The walk moves from 14:20–15:04 to 15:50–16:34 with a return at 16:54.
+Cancel and add a second Saturday meeting at 16:00–18:00. Save the calendar,
+mark both meetings at the hotel and require the walk after 15:30 again.
+Only 30 minutes remain for a round trip requiring 40 minutes of travel.
+The evening flight misses the meeting. Neither result offers a save action.
+
+On a phone, opening the saved editor or choosing **Изменить условия**
+brings the start of the form into view. Add a Sunday walking requirement
+to the first example to see why the call blocks Sunday. The review compares
+a proposed call with the latest saved calendar, including explicit removal.
+If a previously marked meeting moves, loses its time or is deleted, review
+the old condition, choose any replacement and confirm before calculating.
+
 The original 28–30 October offers remain available for weekday requests.
 Those dates conflict with a weekend request. **Указать другие даты** keeps
 the weekend condition and lets you choose the weekend example.

@@ -100,5 +100,30 @@ internal static class OptionSchedule
             new(600, Math.Min(1080, Minute(stay.CheckOutAt)))
         );
 
+    internal static IEnumerable<StopWindow> FreeWindows(
+        StopWindow bounds,
+        DateOnly date,
+        WalkRebuild request
+    )
+    {
+        var cursor = bounds.Start;
+        var after = request.HotelBlocks.FirstOrDefault(b => b.Date == date && b.WalkAfter);
+        if (after is not null)
+            cursor = Math.Max(cursor, after.Appointment.EndMinute);
+        foreach (
+            var item in request.Appointments.Where(a => a.Date == date).OrderBy(a => a.StartMinute)
+        )
+        {
+            var end = Math.Min(bounds.End, item.StartMinute);
+            if (cursor < end)
+                yield return new(cursor, end);
+            cursor = Math.Max(cursor, item.EndMinute);
+            if (cursor >= bounds.End)
+                yield break;
+        }
+        if (cursor < bounds.End)
+            yield return new(cursor, bounds.End);
+    }
+
     private static int Minute(DateTimeOffset time) => time.Hour * 60 + time.Minute;
 }

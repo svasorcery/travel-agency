@@ -193,6 +193,17 @@ internal static class TripOptionRoutes
         return value.ValueKind == JsonValueKind.Object
             && value.EnumerateObject().Count()
                 == (value.TryGetProperty("eventBlockId", out var block) ? 3 : 2)
+                    + (value.TryGetProperty("hotelBlockIds", out var entries) ? 1 : 0)
+                    + (value.TryGetProperty("walkAfterBlockId", out var after) ? 1 : 0)
+            && (
+                entries.ValueKind == JsonValueKind.Undefined
+                || (
+                    entries.ValueKind == JsonValueKind.Array
+                    && entries.GetArrayLength() is > 0 and <= RebuildSource.MaximumBlocks
+                    && entries.EnumerateArray().All(Id)
+                )
+            )
+            && (after.ValueKind == JsonValueKind.Undefined || Id(after))
             && (block.ValueKind == JsonValueKind.Undefined || Id(block))
             && value.TryGetProperty("tripId", out var trip)
             && Id(trip)

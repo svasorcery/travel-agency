@@ -24,7 +24,7 @@ public sealed record HotelAppointment(DateOnly Date, string Start, string End, s
             _ => "Личное время в гостинице",
         };
 
-    private static int Minute(string value) =>
+    internal static int Minute(string value) =>
         (int)
             TimeOnly
                 .ParseExact(value, "HH:mm", CultureInfo.InvariantCulture)

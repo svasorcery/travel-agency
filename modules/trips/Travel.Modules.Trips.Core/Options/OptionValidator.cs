@@ -81,32 +81,32 @@ public static class OptionValidator
                     : OptionHotelWalks.Minutes(day.Stops[^1].Id, december);
             if (approach is null || back is null)
                 return false;
-            if (
-                day.Stops.Count > 0
-                && option.HotelEvent is { } appointment
-                && appointment.Date == date
-            )
+            if (rebuild is not null && day.Stops.Count > 0)
             {
                 if (
                     !TryMinute(day.Stops[0].Start, out var first)
                     || !TryMinute(day.Stops[^1].End, out var last)
                 )
                     return false;
-                if (last + back.Value <= appointment.StartMinute)
-                    returnToHotel = Math.Min(returnToHotel, appointment.StartMinute);
-                else if (first - approach.Value >= appointment.EndMinute)
-                    leaveHotel = Math.Max(leaveHotel, appointment.EndMinute);
-                else
-                    return false;
+                // Replay travel against every commitment independently of the gap search.
+                foreach (var appointment in rebuild.Appointments.Where(a => a.Date == date))
+                {
+                    if (last + back.Value <= appointment.StartMinute)
+                        returnToHotel = Math.Min(returnToHotel, appointment.StartMinute);
+                    else if (first - approach.Value >= appointment.EndMinute)
+                        leaveHotel = Math.Max(leaveHotel, appointment.EndMinute);
+                    else
+                        return false;
+                }
             }
-            if (day.Stops.Count == 0 && option.HotelEvent is { } reserved && reserved.Date == date)
+            else if (rebuild is not null)
             {
-                var beforeEnd = Math.Min(returnToHotel, reserved.StartMinute);
-                var afterStart = Math.Max(leaveHotel, reserved.EndMinute);
-                if (beforeEnd - leaveHotel >= returnToHotel - afterStart)
-                    returnToHotel = beforeEnd;
-                else
-                    leaveHotel = afterStart;
+                var longest = OptionSchedule
+                    .FreeWindows(new(leaveHotel, returnToHotel), date, rebuild)
+                    .OrderByDescending(w => w.End - w.Start)
+                    .FirstOrDefault();
+                leaveHotel = longest.Start;
+                returnToHotel = longest.End;
             }
             var earliest = leaveHotel + approach.Value;
             var latest = returnToHotel - back.Value;

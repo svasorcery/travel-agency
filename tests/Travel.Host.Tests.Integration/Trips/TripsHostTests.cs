@@ -191,6 +191,20 @@ public sealed class TripsHostTests
             .Select(p => p.Name)
             .Order()
             .ShouldBe(["brief", "walk"]);
+        var walk = Deref(
+            Resolve(rebuild.GetProperty("requestBody"))
+                .GetProperty("properties")
+                .GetProperty("walk")
+        );
+        var source = Deref(walk.GetProperty("properties").GetProperty("source"))
+            .GetProperty("properties");
+        source
+            .GetProperty("hotelBlockIds")
+            .GetProperty("items")
+            .GetProperty("format")
+            .GetString()
+            .ShouldBe("uuid");
+        source.GetProperty("walkAfterBlockId").GetProperty("format").GetString().ShouldBe("uuid");
         Resolve(rebuild.GetProperty("responses").GetProperty("200"))
             .GetProperty("oneOf")[0]
             .GetProperty("properties")

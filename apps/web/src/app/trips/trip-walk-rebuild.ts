@@ -187,7 +187,7 @@ export function walkRequest(target: WalkingOption, draft: WalkDraft, weekdays: n
   };
 }
 
-export function samePackage(previous: WalkCard, candidate: WalkCard): boolean {
+export function samePackage(previous: WalkCard, candidate: WalkCard, hotelDates: string[] = []): boolean {
   const a = previous.preview,
     b = candidate.preview;
   return (
@@ -202,7 +202,8 @@ export function samePackage(previous: WalkCard, candidate: WalkCard): boolean {
     a.option.days.every(
       (day, i) =>
         (day.emptyReason === 'noWalkingWindow') === (b.option?.days[i].emptyReason === 'noWalkingWindow') ||
-        (day.date === b.option?.hotelEvent?.date && b.option.days[i].emptyReason === 'noWalkingWindow'),
+        ((day.date === b.option?.hotelEvent?.date || hotelDates.includes(day.date)) &&
+          b.option?.days[i].emptyReason === 'noWalkingWindow'),
     ) &&
     JSON.stringify([a.option.flight, a.option.hotel, a.option.price]) ===
       JSON.stringify([b.option.flight, b.option.hotel, b.option.price])

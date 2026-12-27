@@ -797,6 +797,69 @@ public sealed class TripOptionPlannerTests
             .Reasons.ShouldBe(["hotelUnavailable"]);
     }
 
+    [Fact]
+    public void Saved_walk_uses_a_middle_gap_with_both_transfers_and_respects_after_choice()
+    {
+        var input = Input with { StartDate = new(2026, 10, 31), EndDate = new(2026, 11, 1) };
+        var first = Guid.NewGuid();
+        var last = Guid.NewGuid();
+        var id = Guid.NewGuid();
+        var owner = OwnerIdentity.Create("https://example.test", Guid.NewGuid()).Value;
+        var source = new RebuildSource(id, "1", HotelBlockIds: [last, first]);
+        var request = new WalkRebuild(
+            "RT5",
+            "H4",
+            ["p0"],
+            ["p4"],
+            [input.StartDate],
+            new(input.EndDate, "10:30", "11:30", "call"),
+            source
+        );
+        var ct = TestContext.Current.CancellationToken;
+        var brief = TripBrief.Create(input).Value;
+        var catalogue = FictionalOptionCatalogue.For("C", brief);
+
+        WalkRebuild Bind(string until, string next)
+        {
+            var day = new TripDayInput(
+                input.StartDate,
+                [
+                    new(last, "Last", null, next, "18:00"),
+                    new(first, "First", "Private", "14:30", until),
+                ]
+            );
+            var plan = TripPlan.Create(id, owner, "Weekend", input, AsOf, initialDay: day).Value;
+            return request.BindCalendar(plan).Value;
+        }
+        TripOptionPreview Run(WalkRebuild walk) =>
+            OptionPlanner.Rank(brief, Facts, AsOf, catalogue, true, ct, walk).Value.First;
+
+        var exact = Bind("15:30", "16:40");
+        var option = Run(exact).Option.ShouldNotBeNull();
+        var day = option.Days[0];
+        day.Stops.Single().Start.ShouldBe("15:50");
+        day.Stops.Single().End.ShouldBe("16:20");
+        day.WindowEnd.ShouldBe("16:20");
+        Run(Bind("15:31", "16:40")).Reasons.ShouldBe(["noWalks"]);
+        Run(Bind("15:30", "16:39")).Reasons.ShouldBe(["noWalks"]);
+        Run(Bind("15:31", "15:30")).Reasons.ShouldBe(["calendarConflict"]);
+        Run(exact with { FlightId = "RT6" }).Reasons.ShouldBe(["timeIncompatible"]);
+        request = request with { Source = source with { WalkAfterBlockId = last }, WalkDates = [] };
+        Run(Bind("15:30", "16:40")).Reasons.ShouldBe(["noWalks"]);
+        OptionValidator
+            .IsValid(
+                brief,
+                Facts,
+                AsOf,
+                catalogue.Flights[0],
+                catalogue.Hotels[0],
+                option,
+                ct,
+                Bind("15:31", "16:40")
+            )
+            .ShouldBeFalse();
+    }
+
     private static DateTimeOffset Local(int day, int hour, int minute) =>
         new(2026, 10, day, hour, minute, 0, TimeSpan.FromHours(3));
 }

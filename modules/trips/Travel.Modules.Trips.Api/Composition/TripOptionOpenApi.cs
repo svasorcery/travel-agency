@@ -165,7 +165,7 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
                     save
                         ? "Owner-bound selection, optional title, walking dates and whole-trip estimates. A revision-bound selection requires only revisionAction (apply or copy) and selectionToken. Maximum 128 KiB."
                     : rebuild
-                        ? "Brief and walk constraints. Without walk.source supply a hotelEvent or a place. A saved journey may omit both with walk.source containing tripId, revision as a decimal string and optional eventBlockId. Use up to 24 distinct places and 3 walking dates. A hotelEvent has a date, local start and end (HH:mm), and kind (call, meeting or personal). Maximum 4096 UTF-8 bytes."
+                        ? "Brief and walk constraints. Without walk.source supply a hotelEvent or a place. A saved journey may omit both with walk.source containing tripId, revision as a decimal string and optional eventBlockId. For saved fictional plans hotelBlockIds can name 1–24 distinct timed manual blocks at the hotel. Optional walkAfterBlockId requires a walk that day after one of those blocks. Use up to 24 distinct places and 3 walking dates. A hotelEvent has a date, local start and end (HH:mm), and kind (call, meeting or personal). Maximum 4096 UTF-8 bytes."
                     : "Current unsaved structured brief; maximum 4096 UTF-8 bytes.",
                 Content = new Dictionary<string, OpenApiMediaType>
                 {

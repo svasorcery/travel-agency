@@ -3,11 +3,32 @@
   <header>
     <div>
       <span class="eyebrow">Петербург · прогулки</span>
-      <h3 #heading id="walk-heading" tabindex="-1">{{ plan.phase === 'accepted' ? 'Новая программа выбрана' : plan.outcomes ? 'Какой рейс подойдёт?' : result() ? 'Что изменится' : plan.hotelEvent ? 'Когда нужно быть в гостинице?' : 'Какие места оставить?' }}</h3>
+      <h3 #heading id="walk-heading" tabindex="-1">{{ calendarHeading() || (plan.phase === 'accepted' ? 'Новая программа выбрана' : plan.outcomes ? 'Какой рейс подойдёт?' : result() ? 'Что изменится' : plan.hotelEvent ? 'Когда нужно быть в гостинице?' : 'Какие места оставить?') }}</h3>
     </div>
     <button type="button" class="back" id="trip-walk-cancel" (click)="returnRequested.emit()">{{savedReference()?'Оставить всё как было':plan.previous ? 'Вернуться к принятой программе' : 'Вернуться к исходному варианту' }}</button>
   </header>
-  @if (plan.hotelEvent && (plan.outcomes || result())) {
+  @if (plan.outcomes && savedReference() && (hotelEntries().length || calendarEvent() || plan.hotelEvent)) {
+    <div class="calendar-summary" data-calendar-summary>
+      @for(entry of hotelEntries(); track entry.blockId){
+        <div><strong>{{entry.start}}–{{entry.end}}</strong> · {{entry.title}} · {{dayLabel(entry.date)}}@if(entry.walkAfter){ · прогулка после {{entry.end}}}</div>
+      }
+      @if (calendarEvent(); as before) {
+        @if (!sameEvent()) {
+          <div [class.removal]="!plan.hotelEvent" data-event-before>
+            В календаре · {{eventNames[before.kind]}} · {{dayLabel(before.date)}} · <strong>{{before.start && before.end ? before.start+'–'+before.end : 'без времени'}}</strong>
+            @if (!plan.hotelEvent) { <strong> · в новой программе этой записи не будет</strong> }
+          </div>
+        }
+      }
+      @if (plan.hotelEvent; as event) {
+        <div data-event-summary>
+          @if (!sameEvent()) { В новой программе · }
+          <strong>{{event.start}}–{{event.end}}</strong> · {{eventNames[event.kind]}} · {{dayLabel(event.date)}}@if(sameEvent()){ · без изменений}
+        </div>
+      }
+      <span>В гостинице · время Петербурга</span>
+    </div>
+  } @else if (plan.hotelEvent && (plan.outcomes || result())) {
     <p class="event-summary" data-event-summary>
       <strong>{{eventNames[plan.hotelEvent.kind]}} в гостинице · {{plan.hotelEvent.start}}–{{plan.hotelEvent.end}}</strong>
       <span>{{dayLabel(plan.hotelEvent.date)}} · время Петербурга</span>
@@ -68,8 +89,9 @@
           </div>
         }
       </div>
+      @if (reviewPending()) {<p class="warning">Сначала подтвердите условия у изменённых записей календаря.</p>}
       <div class="actions">
-        <button type="button" class="primary" id="trip-walk-submit" [disabled]="!!issue() || (!savedReference() && !plan.hotelEvent && !plan.pinned.length && !plan.excluded.length && !restorePair())" (click)="rebuild.emit()">{{plan.phase==='loading'?'Проверяем маршрут…':plan.hotelEvent || savedReference() ? (options().length === 2 ? 'Проверить оба варианта' : 'Проверить вариант') : restorePair() ? 'Показать вариант без события' : 'Пересобрать прогулки'}}</button>
+        <button type="button" class="primary" id="trip-walk-submit" [disabled]="reviewPending() || !!issue() || (!savedReference() && !plan.hotelEvent && !plan.pinned.length && !plan.excluded.length && !restorePair())" (click)="rebuild.emit()">{{plan.phase==='loading'?'Проверяем маршрут…':plan.hotelEvent || savedReference() ? (options().length === 2 ? 'Проверить оба варианта' : 'Проверить вариант') : restorePair() ? 'Показать вариант без события' : 'Пересобрать прогулки'}}</button>
         <span>Закреплено {{plan.pinned.length}} · Исключено {{plan.excluded.length}}</span>
       </div>
     </fieldset>

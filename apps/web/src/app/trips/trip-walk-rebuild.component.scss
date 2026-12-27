@@ -47,6 +47,9 @@ details{margin-top:.7rem}
 }
 
 .event-summary,.event-line{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.3rem .8rem}
+.calendar-summary{margin:1rem 0;padding:.75rem 1rem;border-left:4px solid #236453;background:#edf7f2;display:grid;gap:.35rem}
+.calendar-summary .removal{background:#fff4db;color:#633f12;padding:.5rem}
+.calendar-summary span{color:#425852;font-size:.9rem}
 .event-summary{padding:.75rem 1rem;border-left:4px solid #236453;background:#edf7f2}
 .event-line,.event-summary span{font-size:.9rem;color:#425852}
 .event-line{margin:.4rem 0 1rem}

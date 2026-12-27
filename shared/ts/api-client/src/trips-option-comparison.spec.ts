@@ -106,6 +106,29 @@ it('accepts a hotel event only when requested or read from saved history', () =>
   expect(read()?.preview.option?.hotelEvent).toEqual(preview.option.hotelEvent);
 });
 
+it('rejects saved hotel entries that collide with either journey or reuse a block', () => {
+  const preview = sample().items[0].preview;
+  preview.option.selectionReason = 'singleDisplayedMatch';
+  const block = {
+    blockId: 'ab000000-0000-4000-8000-000000000022',
+    date: brief.startDate,
+    start: '15:20',
+    end: '16:00',
+    walkAfter: false,
+  };
+  const read = (...hotelBlocks: (typeof block)[]) =>
+    decodeSavedTripOption({
+      savedOption: { ...historical, preview, decisions: { pinned: [], excluded: [], walkDates: [], hotelBlocks } },
+    });
+  expect(read(block)?.decisions?.hotelBlocks).toEqual([block]);
+  expect(() => read({ ...block, start: '15:19' })).toThrow(TripsContractError);
+  expect(() => read({ ...block, walkAfter: true })).toThrow(TripsContractError);
+  expect(() => read(block, { ...block, start: '16:00', end: '17:00' })).toThrow(TripsContractError);
+  const early = { ...block, date: brief.endDate, start: '06:00', end: '06:40' };
+  expect(read(early)?.decisions?.hotelBlocks).toEqual([early]);
+  expect(() => read({ ...early, end: '06:41' })).toThrow(TripsContractError);
+});
+
 it('accepts one distinct option without saving and explicit empty outcomes', () => {
   const first = sample().items[0].preview;
   first.option.selectionReason = 'singleDisplayedMatch';

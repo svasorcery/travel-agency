@@ -103,7 +103,8 @@ public sealed class TripOptionComparisonEndpoint
         if (owner.IsError)
             return TripsEndpoint.Failure(owner.FirstError);
         (TripPlan Plan, HistoricalTripOption History)? baseline = null;
-        if (body.Walk.Source is { } source)
+        var walk = body.Walk;
+        if (walk.Source is { } source)
         {
             var feature = context.RequestServices.GetRequiredService<TripOptionFeature>();
             if (!feature.SaveEnabled)
@@ -113,8 +114,12 @@ public sealed class TripOptionComparisonEndpoint
             if (current.IsError)
                 return TripsProblems.Error(current.FirstError);
             baseline = current.Value;
+            var bound = walk.BindCalendar(current.Value.Plan);
+            if (bound.IsError)
+                return TripsProblems.Error(bound.FirstError);
+            walk = bound.Value;
         }
-        var result = await service.RebuildAsync(body.Brief, body.Walk, ct);
+        var result = await service.RebuildAsync(body.Brief, walk, ct);
         if (result.IsError)
             return TripsProblems.Error(result.FirstError);
         if (baseline is { } savedSource && result.Value.First.Option is { } proposal)

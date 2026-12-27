@@ -40,6 +40,7 @@ public sealed class SavedOptionProtection(TripsProtectionProvider keys) : ISaved
             normalized.IsError
             || !HistoricalOptionV1.Matches(normalized.Value.ToInput(), preview)
             || (decisions is not null && !decisions.Matches(preview.Option!))
+            || !HotelBlock.MatchesSource(decisions?.HotelBlocks, source)
             || (
                 source is not null
                 && (!source.IsValid() || decisions is null || preview.CatalogueVersion != "C")
@@ -87,6 +88,7 @@ public sealed class SavedOptionProtection(TripsProtectionProvider keys) : ISaved
             && selection.ExpiresAtUtc.Offset == TimeSpan.Zero
             && selection.ExpiresAtUtc - selection.IssuedAtUtc == SelectionLifetime
             && HistoricalOptionV1.Matches(selection.Brief, selection.Preview)
+            && HotelBlock.MatchesSource(selection.Decisions?.HotelBlocks, selection.Source)
             && (
                 selection.Decisions is null
                 || selection.Decisions.Matches(selection.Preview.Option!)
@@ -133,6 +135,13 @@ public sealed class SavedOptionProtection(TripsProtectionProvider keys) : ISaved
         && (
             value.EventBlockId is null
             || (value.EventBlockId != Guid.Empty && value.Preview.Option!.HotelEvent is not null)
+        )
+        && (
+            value.Decisions?.HotelBlocks is not { } blocks
+            || (
+                value.Preview.CatalogueVersion == "C"
+                && blocks.All(b => b.BlockId != value.EventBlockId)
+            )
         )
         && value.CreatedAs is null or "copy" or "previous";
 

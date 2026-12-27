@@ -95,6 +95,12 @@ public sealed partial class SavedOptionService
             if (checkedSource.IsError)
                 return checkedSource.Errors;
             var (current, prior) = checkedSource.Value;
+            var entries = source.Resolve(current);
+            if (
+                entries.IsError
+                || !entries.Value.SequenceEqual(selected.Decisions?.HotelBlocks ?? [])
+            )
+                return TripErrors.CalendarConflict;
             var now = plans.WriteNow();
             var option = selected.Preview.Option!;
             Guid? eventId = option.HotelEvent is null
