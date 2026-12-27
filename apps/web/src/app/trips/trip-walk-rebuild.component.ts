@@ -15,6 +15,7 @@ import type { TripBrief, TripHotelEvent } from '@travel/api-client';
 import { TripOptionCardComponent } from './trip-option-card.component';
 import { comparisonNames, savings } from './trip-option-comparison';
 import { walkDay } from './trip-option-refinement';
+import { type CalendarEntry, hotelJourney } from './trip-walk-calendar';
 import {
   defaultHotelEvent,
   eventIssue,
@@ -41,6 +42,28 @@ export class TripWalkRebuildComponent {
   readonly draft = input.required<TripBrief>();
   readonly session = input.required<WalkSession>();
   readonly savedReference = input<WalkingOption>();
+  readonly hotelEntries = input<CalendarEntry[]>([]);
+  readonly calendarEvent = input<TripHotelEvent>();
+  readonly editHeading = input<HTMLElement>();
+  readonly reviewPending = input(false);
+  readonly sameEvent = computed(() => {
+    const before = this.calendarEvent(),
+      next = this.session().hotelEvent;
+    return (
+      !!before &&
+      !!next &&
+      before.date === next.date &&
+      before.start === next.start &&
+      before.end === next.end &&
+      before.kind === next.kind
+    );
+  });
+  readonly calendarHeading = computed(() => {
+    if (!this.hotelEntries().length || !this.session().outcomes) return '';
+    if (!this.session().outcomes?.some((o) => o.card)) return 'Прогулка не помещается в расписание';
+    const moved = this.summary().find((row) => row.start && row.beforeStart && row.start !== row.beforeStart);
+    return moved ? 'Прогулка с ' + moved.beforeStart + ' переносится на ' + moved.start : 'Прогулки с учётом календаря';
+  });
   readonly referenceName = computed(() =>
     this.savedReference() ? comparisonNames([this.original()])[0] : this.names()[this.base()],
   );
@@ -67,7 +90,7 @@ export class TripWalkRebuildComponent {
             day: this.dayLabel(day.date),
             start: first.start,
             end: last.end,
-            back: hotelReturn(option, day),
+            back: this.hotelEntries().length ? hotelJourney(option, day) : hotelReturn(option, day),
             places: day.stops.map((s) => placeName(s.title)).join(' → '),
           };
         });
@@ -155,7 +178,8 @@ export class TripWalkRebuildComponent {
         () => {
           if (this.phase() !== phase) return;
           const warning = this.warning()?.nativeElement;
-          const target = warning ?? this.heading()?.nativeElement;
+          const target =
+            warning ?? (phase === 'edit' ? this.editHeading() : undefined) ?? this.heading()?.nativeElement;
           target?.focus({ preventScroll: true });
           target?.scrollIntoView?.({ block: warning ? 'center' : 'start', behavior: 'instant' });
         },

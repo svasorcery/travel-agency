@@ -293,8 +293,12 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
             await EditAndReplay(fixture.Client, selectionId, token!, brief);
     }
 
-    [Fact]
-    public async Task Saved_rebuild_copies_or_replaces_once_and_refuses_a_stale_source()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Saved_rebuild_copies_or_replaces_once_and_refuses_a_stale_source(
+        bool calendar
+    )
     {
         await using var db = Db();
         await db.Plans.ExecuteDeleteAsync(Ct);
@@ -375,12 +379,109 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
             .GetString()
             .ShouldBe("spb-green-bridge");
         var eventBlockId = initial.GetProperty("eventBlockId").GetGuid();
-        var source = new
+        object source = new
         {
             tripId = id,
             revision = "1",
             eventBlockId,
         };
+        var meeting = Guid.NewGuid();
+        if (calendar)
+        {
+            var next = Guid.NewGuid();
+            var untimed = Guid.NewGuid();
+            var days = new[]
+            {
+                new TripDayInput(
+                    brief.StartDate,
+                    [
+                        new(
+                            meeting,
+                            "Запись",
+                            "Ручная заметка",
+                            "14:30",
+                            "15:30",
+                            new("350.00", "RUB")
+                        ),
+                        new(next, "Вторая встреча", null, "17:00", "18:00"),
+                        new(untimed, "В гостинице", "Без времени"),
+                    ]
+                ),
+                new TripDayInput(
+                    brief.EndDate,
+                    [new(eventBlockId, "Созвон в гостинице", "Наушники", "10:00", "10:30")]
+                ),
+            };
+            using var update = new HttpRequestMessage(HttpMethod.Put, $"/api/trips/{id}")
+            {
+                Content = JsonContent.Create(
+                    new
+                    {
+                        title = "Выходные",
+                        brief,
+                        days,
+                    }
+                ),
+            };
+            update.Headers.Add("If-Match", "\"1\"");
+            using var modified = await client.SendAsync(update, Ct);
+            modified.StatusCode.ShouldBe(HttpStatusCode.OK);
+            await Proposal("RT5", "10:30", "11:30", source, HttpStatusCode.PreconditionFailed);
+            object Mark(params Guid[] ids) =>
+                new
+                {
+                    tripId = id,
+                    revision = "2",
+                    eventBlockId,
+                    hotelBlockIds = ids,
+                };
+            foreach (
+                var bad in new[]
+                {
+                    Mark(),
+                    Mark(meeting, meeting),
+                    Mark(eventBlockId),
+                    Mark(untimed),
+                    Mark(Guid.NewGuid()),
+                }
+            )
+                await Proposal("RT5", "10:30", "11:30", bad, HttpStatusCode.BadRequest);
+            var unmarked = await Proposal(
+                "RT5",
+                "10:30",
+                "11:30",
+                new
+                {
+                    tripId = id,
+                    revision = "2",
+                    eventBlockId,
+                }
+            );
+            unmarked.GetProperty("reasons")[0].GetString().ShouldBe("calendarConflict");
+            var impossible = await Proposal(
+                "RT5",
+                "10:30",
+                "11:30",
+                new
+                {
+                    tripId = id,
+                    revision = "2",
+                    eventBlockId,
+                    hotelBlockIds = new[] { next, meeting },
+                    walkAfterBlockId = next,
+                }
+            );
+            impossible.GetProperty("reasons")[0].GetString().ShouldBe("noWalks");
+            impossible.GetProperty("items").GetArrayLength().ShouldBe(0);
+            source = new
+            {
+                tripId = id,
+                revision = "2",
+                eventBlockId,
+                hotelBlockIds = new[] { next, meeting },
+                walkAfterBlockId = meeting,
+            };
+        }
         (await Proposal("RT6", "10:30", "11:30", source))
             .GetProperty("outcome")
             .GetString()
@@ -473,8 +574,32 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
                 .ShouldBe("RT5");
             result.GetProperty("eventBlockId").GetGuid().ShouldBe(eventBlockId);
             using var detail = await client.GetAsync($"/api/trips/{trip}", Ct);
-            detail.Headers.ETag!.Tag.ShouldBe(trip == id ? "\"2\"" : "\"1\"");
+            detail.Headers.ETag!.Tag.ShouldBe(
+                trip == id ? (calendar ? "\"3\"" : "\"2\"") : "\"1\""
+            );
             using var record = JsonDocument.Parse(await detail.Content.ReadAsByteArrayAsync(Ct));
+            if (calendar)
+            {
+                var marks = result.GetProperty("decisions").GetProperty("hotelBlocks");
+                marks.GetArrayLength().ShouldBe(2);
+                marks[0].GetProperty("walkAfter").GetBoolean().ShouldBeTrue();
+                var stops = result
+                    .GetProperty("preview")
+                    .GetProperty("option")
+                    .GetProperty("days")[0]
+                    .GetProperty("stops");
+                stops[0].GetProperty("start").GetString().ShouldBe("15:50");
+                stops[1].GetProperty("end").GetString().ShouldBe("16:34");
+                var blocks = record.RootElement.GetProperty("days")[0].GetProperty("blocks");
+                blocks.GetArrayLength().ShouldBe(3);
+                blocks[0].GetProperty("blockId").GetGuid().ShouldBe(meeting);
+                blocks[0].GetProperty("note").GetString().ShouldBe("Ручная заметка");
+                blocks[0]
+                    .GetProperty("estimate")
+                    .GetProperty("amount")
+                    .GetString()
+                    .ShouldBe("350.00");
+            }
             record
                 .RootElement.GetProperty("days")[1]
                 .GetProperty("blocks")

@@ -204,7 +204,15 @@ An older event needs one unambiguous calendar entry and explicit review.
 The owner may send a fresh rebuild with `walk.source` containing `tripId`,
 the decimal string `revision` and an optional `eventBlockId`. Only a saved
 source can rebuild without any remaining place or event requirement.
-Authoritative times, cost and schedule are derived from the catalogue.
+Optional `source.hotelBlockIds` lists 1–24 distinct timed manual entries at
+the hotel, excluding the editable event. `source.walkAfterBlockId` can select
+one of them to require a walk after it on the same day. The server reads
+their intervals from that revision, checks the stay and searches all gaps
+with both hotel journeys. Untimed notes impose no constraints. Other timed
+entries still veto collisions. No location is inferred from free text.
+Protected `decisions.hotelBlocks` retain the IDs, dates, times and
+`walkAfter` choice. The editor restores only unchanged intervals.
+Flight, stay and price facts are derived from the catalogue.
 Source-bound selections are separate from regular creation. Existing
 `POST /api/trips/saved-options` accepts this selection with `revisionAction`
 of `copy` or `apply` only. Ordinary saves also accept verified `walkDates`

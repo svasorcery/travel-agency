@@ -4,12 +4,12 @@
       <div class="topline">
         <div>
           <span class="kicker">Сохранённая поездка · версия {{s.plan.revision}}</span>
-          <h3 id="revision-heading">Пересборка поездки</h3>
+          <h3 #revisionHeading id="revision-heading" tabindex="-1">Пересборка поездки</h3>
         </div>
         <span>{{s.plan.brief.adults}} взр. · {{s.plan.brief.startDate}} — {{s.plan.brief.endDate}}</span>
       </div>
       <p>Сравниваем вымышленные рейсы на те же даты. До подтверждения план не изменится.</p>
-      @if (original.hotelEvent; as priorEvent) {
+      @if (s.draft.phase==='edit' && original.hotelEvent; as priorEvent) {
         <p data-old-event>В сохранённой программе — {{label(priorEvent.date)}}, {{priorEvent.start}}–{{priorEvent.end}} в гостинице. В форме показаны данные календаря.</p>
       }
       @if (s.plan.expenseEstimates; as expenses) {
@@ -25,7 +25,7 @@
             placeholder="Созвон перенесли на 10:30–11:30"
             (input)="typing.set(!!request.value.trim()); textIssue.set('')"
             (keydown.enter)="$event.preventDefault(); parseRequest(request)" />
-          <button type="button" [disabled]="!typing()" (click)="parseRequest(request)">Уточнить время</button>
+          <button type="button" [disabled]="!typing()" (click)="parseRequest(request)">{{s.entries.length ? 'Разобрать просьбу' : 'Уточнить время'}}</button>
           @if(typing()){<button type="button" (click)="discardText(request)">Отменить ввод</button>}
         </div>
         @if (textIssue()) { <p class="notice" role="alert">{{textIssue()}}</p> }
@@ -35,10 +35,44 @@
           <legend>В какие дни прогулка обязательна?</legend>
           <div class="days">
             @for(day of s.plan.days;track day.date){
-              <button type="button" [attr.data-keep-date]="day.date" [attr.aria-pressed]="s.days.includes(weekday(day.date))"
+              <button type="button" [attr.data-keep-date]="day.date" [attr.aria-pressed]="s.days.includes(weekday(day.date)) || after()?.date===day.date" [disabled]="after()?.date===day.date"
                 (click)="toggleDay(weekday(day.date))">{{label(day.date)}}</button>
             }
           </div>
+          @if (s.entries.length) {
+            <fieldset class="calendar">
+              <legend>Какие записи проходят в гостинице?</legend>
+              <p>Отметьте встречи, чтобы мы учли дорогу туда и обратно. Для остальных записей проверим только пересечение по времени.</p>
+              @for(entry of s.entries; track entry.blockId){
+                <label class="entry">
+                  <input #hotelEntry type="checkbox" [attr.data-hotel-entry]="entry.start" [checked]="entry.selected" (change)="mark(entry.blockId,hotelEntry.checked)" />
+                  <span><strong>{{entry.title}}</strong> · {{label(entry.date)}}, {{entry.start}}–{{entry.end}}</span>
+                </label>
+              }
+              @if(marked().length){
+                <label class="after">Когда гулять?
+                  <select #later id="revision-after" (change)="chooseAfter(later.value)">
+                    <option value="" [selected]="!after()">В любое свободное время</option>
+                    @for(entry of marked();track entry.blockId){
+                      <option [value]="entry.blockId" [selected]="entry.walkAfter">После {{entry.end}} в тот же день · {{label(entry.date)}} · {{entry.title}}</option>
+                    }
+                  </select>
+                </label>
+              }
+            </fieldset>
+          }
+          @if (s.outdated.length) {
+            <div class="notice" data-calendar-review>
+              <strong>Время встречи изменилось или запись удалена</strong>
+              @for(entry of s.outdated;track entry.blockId){
+                <p>Было в гостинице · {{label(entry.date)}}, {{entry.start}}–{{entry.end}}@if(entry.walkAfter){ · прогулка только после этой встречи}</p>
+              }
+              <p>Прежние отметки для этих записей сняты. Если условия по-прежнему важны, выберите их заново.</p>
+              <label class="entry"><input #ackCalendar id="revision-calendar-review" type="checkbox" [checked]="calendarReviewed()" (change)="calendarReviewed.set(ackCalendar.checked); message.set('')" />
+                Я проверил записи и подтверждаю текущие условия прогулки.
+              </label>
+            </div>
+          }
           @if (needsReview()) {
             <label class="legacy"><input #ack id="revision-legacy" type="checkbox" [checked]="checked()" (change)="checked.set(ack.checked)" />
               В старом плане нет всех исходных условий. Я проверил событие, дни и отметки мест.
@@ -46,13 +80,13 @@
           }
         }
         <app-trip-walk-rebuild [session]="s.draft" [options]="s.options" [draft]="s.plan.brief" [requiredDays]="s.days"
-          [savedReference]="original" (inspectOption)="inspect($event)" (edit)="edit($event)" (rebuild)="calculate()" (returnRequested)="close()"/>
+          [savedReference]="original" [hotelEntries]="marked()" [calendarEvent]="s.calendarEvent" [editHeading]="revisionHeading" [reviewPending]="!!s.outdated.length && !calendarReviewed()" (inspectOption)="inspect($event)" (edit)="edit($event)" (rebuild)="calculate()" (returnRequested)="close()"/>
       </fieldset>
       @if(s.draft.outcomes && !s.draft.candidate){
         @if (s.draft.original === undefined && hasAlternative()) {
           <p class="notice" role="status">Сохранённого рейса нет среди подходящих вариантов. Выберите другой рейс, чтобы увидеть его программу.</p>
         } @else {
-          <p class="notice" role="status">Для выбранного рейса нет подходящей программы. Можно изменить условия или оставить поездку без изменений.</p>
+          <p class="notice" role="status">{{hasAlternative() ? 'Для выбранного рейса нет подходящей программы. Выберите другой рейс или измените условия.' : 'Условия несовместимы. Поездка не изменена. Можно изменить условия или оставить всё как было.'}}</p>
         }
       }
       @if(s.draft.candidate?.selection){

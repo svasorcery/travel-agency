@@ -12,8 +12,11 @@ import {
   untracked,
 } from '@angular/core';
 import {
+  fitsHotelBlocks,
   type SavedTripOption,
   type TripComparisonAvailability,
+  type TripHotelBlock,
+  type TripHotelEvent,
   TripsContractError,
   TripsOptionApiService,
   TripsSavedOptionsApiService,
@@ -22,6 +25,7 @@ import {
 } from '@travel/api-client';
 import { firstValueFrom, forkJoin, Subject, takeUntil } from 'rxjs';
 import { displayAmount } from './trip-option-comparison';
+import { type CalendarEntry, calendarConflict, laterWalk } from './trip-walk-calendar';
 import {
   displayedPlaces,
   eventConflict,
@@ -48,6 +52,9 @@ interface Session {
   days: number[];
   source: NonNullable<TripWalkRebuild['source']>;
   draft: WalkSession;
+  entries: CalendarEntry[];
+  calendarEvent?: TripHotelEvent;
+  outdated: TripHotelBlock[];
 }
 export interface RevisionResult {
   id: string;
@@ -71,6 +78,25 @@ export function savedDraft(saved: SavedTripOption, plan: TripWorkspacePlan, opti
       ? { ...old, date: linked.date, start: linked.block.startTime ?? '', end: linked.block.endTime ?? '' }
       : undefined;
   const decisions = saved.decisions;
+  const entries = blocks
+    .flatMap(({ block, date }) => {
+      if (block.blockId === linked?.block.blockId || !block.startTime || !block.endTime) return [];
+      const confirmed = decisions?.hotelBlocks?.find(
+        (b) => b.blockId === block.blockId && b.date === date && b.start === block.startTime && b.end === block.endTime,
+      );
+      return [
+        {
+          blockId: block.blockId,
+          title: block.title,
+          date,
+          start: block.startTime,
+          end: block.endTime,
+          selected: !!confirmed,
+          walkAfter: confirmed?.walkAfter ?? false,
+        },
+      ];
+    })
+    .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
   const original = options.findIndex(
     (o) =>
       o.hotel.id === prior.hotel.id &&
@@ -97,6 +123,11 @@ export function savedDraft(saved: SavedTripOption, plan: TripWorkspacePlan, opti
   };
   return {
     draft,
+    entries,
+    calendarEvent: event,
+    outdated: (decisions?.hotelBlocks ?? []).filter(
+      (old) => !entries.some((b) => b.blockId === old.blockId && b.selected),
+    ),
     days: decisions?.walkDates.map((date) => new Date(date).getUTCDay()) ?? [],
     source: { tripId: plan.tripId, revision: plan.revision, ...(linked ? { eventBlockId: linked.block.blockId } : {}) },
   };
@@ -151,16 +182,43 @@ export class TripsSavedRebuildComponent {
   readonly session = signal<Session | null>(null);
   readonly message = signal('');
   readonly checked = signal(false);
+  readonly calendarReviewed = signal(false);
   readonly typing = signal(false);
   readonly textIssue = signal('');
+  readonly marked = computed(() => this.session()?.entries.filter((b) => b.selected) ?? []);
+  readonly after = computed(() => this.marked().find((b) => b.walkAfter));
+  mark(id: string, selected: boolean) {
+    const s = this.session();
+    if (!s || this.busy() || s.draft.phase !== 'edit') return;
+    this.calendarReviewed.set(false);
+    this.session.set({
+      ...s,
+      entries: s.entries.map((b) => (b.blockId === id ? { ...b, selected, walkAfter: selected && b.walkAfter } : b)),
+    });
+  }
+  chooseAfter(id: string) {
+    const s = this.session();
+    if (!s || this.busy() || s.draft.phase !== 'edit') return;
+    this.calendarReviewed.set(false);
+    this.session.set({ ...s, entries: s.entries.map((b) => ({ ...b, walkAfter: b.selected && b.blockId === id })) });
+  }
   parseRequest(field: HTMLInputElement) {
     const s = this.session(),
       prior = this.prior();
     if (!s || !prior || this.busy()) return;
-    const draft = reviseCall(field.value, s.draft, [...s.options, prior]);
+    const options = [...s.options, prior];
+    const move = laterWalk(field.value, s.draft, options, s.entries);
+    if (move) {
+      this.calendarReviewed.set(false);
+      this.discardText(field);
+      this.message.set('');
+      this.session.set({ ...s, entries: move.entries, draft: { ...s.draft, pinned: move.pinned } });
+      return;
+    }
+    const draft = reviseCall(field.value, s.draft, options);
     if (!draft) {
       this.textIssue.set(
-        'Не удалось понять просьбу целиком. Проверьте время и места или отмените ввод, чтобы заполнить форму.',
+        'Не удалось понять просьбу целиком. Проверьте время, запись в календаре и места или отмените ввод, чтобы заполнить форму.',
       );
       return;
     }
@@ -233,6 +291,7 @@ export class TripsSavedRebuildComponent {
     this.action.set(null);
     this.uncertain.set(false);
     this.checked.set(false);
+    this.calendarReviewed.set(false);
     this.typing.set(false);
     this.textIssue.set('');
     this.message.set('');
@@ -327,16 +386,27 @@ export class TripsSavedRebuildComponent {
       eventIssue(s.draft.hotelEvent)
     )
       return;
+    if (s.outdated.length && !this.calendarReviewed()) {
+      this.message.set('Проверьте изменённые записи календаря и подтвердите условия прогулки.');
+      return;
+    }
     if (this.needsReview() && !this.checked()) {
       this.message.set('Подтвердите проверку условий старого плана.');
       return;
     }
     const epoch = ++this.epoch;
     const identity = this.editor.auth.identityEpoch();
+    const blocks = this.marked(),
+      after = this.after();
+    const source = {
+      ...s.source,
+      ...(blocks.length ? { hotelBlockIds: blocks.map((b) => b.blockId) } : {}),
+      ...(after ? { walkAfterBlockId: after.blockId } : {}),
+    };
     const requests = s.options.map((option) => {
       const request = walkRequest(option, s.draft, s.days);
       if (!request) throw new TripsContractError();
-      return { ...request, source: s.source };
+      return { ...request, source };
     });
     this.busy.set(true);
     this.message.set('');
@@ -355,14 +425,20 @@ export class TripsSavedRebuildComponent {
       const outcomes = responses.map((response, index) => {
         if (response.outcome !== 'options')
           return {
-            reason: response.reasons.includes('calendarConflict')
-              ? 'Время пересекается с ручной записью, день заполнен или удаление события затронет ваши данные. Проверьте календарь.'
-              : eventConflict(s.options[index], requests[index], response.reasons, s.plan.brief.pace),
+            reason:
+              calendarConflict(s.options[index], requests[index], blocks, response.reasons) ??
+              eventConflict(s.options[index], requests[index], response.reasons, s.plan.brief.pace),
           };
         const card = response.items[0],
           selection = card.selection;
         if (
-          !samePackage(s.cards[index], card) ||
+          !samePackage(
+            s.cards[index],
+            card,
+            blocks.map((b) => b.date),
+          ) ||
+          !card.preview.option ||
+          !fitsHotelBlocks(card.preview.option, blocks) ||
           (selection &&
             seen.some(
               (other) => other?.tripId === selection.tripId || other?.selectionToken === selection.selectionToken,

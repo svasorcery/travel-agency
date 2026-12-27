@@ -17,6 +17,7 @@ import {
 import { tripsExample } from '@travel/api-client/testing/trips';
 import { BehaviorSubject, of } from 'rxjs';
 import type { TravelAuthStatus } from '../auth/keycloak-session';
+import { calendarConflict, laterWalk } from './trip-walk-calendar';
 import { TripsAuthService } from './trips-auth.service';
 import { TripsAvailabilityService } from './trips-availability.service';
 import { TripsOptionSaveState } from './trips-option-save-state.service';
@@ -291,7 +292,12 @@ describe('Rebuilding a saved journey', () => {
   const previous = { kind: 'call', date, start: '13:30', end: '14:00' };
   const moved = { ...previous, start: '13:00', end: '13:45' };
   const prompt = 'Созвон перенесли на 13:00–13:45. Перестрой поездку, но сохрани Арку Главного штаба.';
-  async function scene(legacy = false, change?: 'other-flight' | 'party') {
+  const manualId = 'cccccccc-0000-4000-8000-000000000002';
+  async function scene(
+    legacy = false,
+    change?: 'other-flight' | 'party' | 'calendar',
+    stored?: 'moved' | 'removed' | 'untimed' | 'same',
+  ) {
     const comparison = comparisonExample();
     const card = structuredClone(comparison.items[1]);
     card.preview.option.selectionReason = 'singleDisplayedMatch';
@@ -310,6 +316,9 @@ describe('Rebuilding a saved journey', () => {
                 pinned: [{ id: place.id, title: place.title }],
                 excluded: [{ id: 'spb-green-bridge', title: 'Зелёный мост' }],
                 walkDates: [date],
+                ...(stored
+                  ? { hotelBlocks: [{ blockId: manualId, date, start: '12:00', end: '13:00', walkAfter: true }] }
+                  : {}),
               },
             }),
       },
@@ -342,15 +351,25 @@ describe('Rebuilding a saved journey', () => {
                 {
                   blockId,
                   title: 'Созвон в гостинице',
-                  startTime: '13:35',
-                  endTime: '14:00',
-                  note: 'Заметка',
+                  startTime: '13:35' as string | null,
+                  endTime: '14:00' as string | null,
+                  note: change === 'calendar' ? null : 'Заметка',
                   estimate: null,
                 },
               ]
             : [],
       })),
     };
+    if (change === 'calendar' && stored !== 'removed') {
+      plan.days[1].blocks.push({
+        blockId: manualId,
+        title: 'Встреча в гостинице',
+        note: 'Личное',
+        estimate: null,
+        startTime: stored === 'untimed' ? null : stored === 'same' ? '12:00' : '14:30',
+        endTime: stored === 'untimed' ? null : stored === 'same' ? '13:00' : '15:30',
+      });
+    }
     const current = signal(true),
       dirty = signal(false);
     const editor = {
@@ -453,6 +472,225 @@ describe('Rebuilding a saved journey', () => {
       other: mode === 'apply' ? card.selection.tripId : plan.tripId,
       action: mode,
     });
+  });
+  it.each(['moved', 'removed', 'untimed'] as const)(
+    'requires review of a %s hotel interval before sending a request',
+    async (stored) => {
+      const { root, click, http } = await scene(false, 'calendar', stored);
+      expect(root.querySelector('[data-calendar-review]')?.textContent).toContain('12:00–13:00');
+      expect(root.querySelector('[data-calendar-review]')?.textContent).toContain('после');
+      expect(root.querySelector('[data-hotel-entry]:checked,#revision-after')).toBeNull();
+      await click('#trip-walk-submit');
+      http.expectNone(comparisonUrl + '/rebuild');
+      await click('#revision-calendar-review');
+      if (stored === 'moved') {
+        await click('[data-hotel-entry]');
+        expect(root.querySelector<HTMLInputElement>('#revision-calendar-review')?.checked).toBe(false);
+        await click('#trip-walk-submit');
+        http.expectNone(comparisonUrl + '/rebuild');
+        await click('#revision-calendar-review');
+      }
+      await click('#trip-walk-submit');
+      const requests = http.match(comparisonUrl + '/rebuild');
+      expect(requests).toHaveLength(2);
+      for (const request of requests) {
+        const source = request.request.body.walk.source;
+        expect(source.hotelBlockIds).toEqual(stored === 'moved' ? [manualId] : undefined);
+        expect(source.walkAfterBlockId).toBeUndefined();
+        request.flush(JSON.stringify({ outcome: 'noMatch', reasons: ['noWalks'], items: [] }));
+      }
+      http.expectNone(createUrl);
+    },
+  );
+  it('restores a matching interval without an extra confirmation and focuses the saved editor on return', async () => {
+    const { root, click, http, render } = await scene(false, 'calendar', 'same');
+    expect(root.ownerDocument.activeElement?.id).toBe('revision-heading');
+    expect(root.querySelector('#revision-calendar-review')).toBeNull();
+    expect(root.querySelector<HTMLInputElement>('[data-hotel-entry]')?.checked).toBe(true);
+    expect(root.querySelector<HTMLSelectElement>('#revision-after')?.value).toBe(manualId);
+    await click('#trip-walk-submit');
+    for (const request of http.match(comparisonUrl + '/rebuild')) {
+      expect(request.request.body.walk.source.walkAfterBlockId).toBe(manualId);
+      request.flush(JSON.stringify({ outcome: 'noMatch', reasons: ['noWalks'], items: [] }));
+    }
+    await render();
+    expect(root.ownerDocument.activeElement?.id).toBe('walk-heading');
+    await click('#trip-walk-edit');
+    expect(root.ownerDocument.activeElement?.id).toBe('revision-heading');
+    http.expectNone(createUrl);
+  });
+  it.each(['change', 'remove', 'keep'])('compares the call with the current saved calendar on %s', async (action) => {
+    const { root, click, http, card, render } = await scene(false, 'calendar', 'same');
+    if (action === 'change') {
+      const input = root.querySelector<HTMLInputElement>('#trip-event-start');
+      if (!input) throw new Error('Missing start');
+      input.value = previous.start;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await render();
+    }
+    if (action === 'remove') await click('#trip-event-remove');
+    await click('#trip-walk-submit');
+    const [early, late] = http.match(comparisonUrl + '/rebuild');
+    early.flush(JSON.stringify({ outcome: 'noMatch', reasons: ['noWalks'], items: [] }));
+    Object.assign(card.preview.option, { hotelEvent: late.request.body.walk.hotelEvent });
+    card.selection = {
+      ...selection,
+      tripId: 'aa000000-0000-4000-8000-000000000008',
+      selectionToken: 'calendar-ticket',
+    };
+    late.flush(JSON.stringify({ outcome: 'options', reasons: [], items: [card] }));
+    await render();
+    const review = root.querySelector('[data-calendar-summary]')?.textContent;
+    expect(review).toContain('13:35–14:00');
+    if (action === 'keep') expect(review).toContain('без изменений');
+    else {
+      expect(review).not.toContain('без изменений');
+      expect(review).toContain(action === 'remove' ? 'этой записи не будет' : '13:30–14:00');
+    }
+    expect(root.querySelector('#revision-apply')).not.toBeNull();
+    http.expectNone(createUrl);
+  });
+  it('only sends marked IDs and refuses an overlapping calendar response before any write', async () => {
+    const { root, click, render, http, card, plan } = await scene(false, 'calendar');
+    const selector = '[data-hotel-entry]';
+    expect(root.querySelector<HTMLInputElement>(selector)?.checked).toBe(false);
+    await click(selector);
+    const after = root.querySelector<HTMLSelectElement>('#revision-after');
+    if (!after) throw new Error('Missing calendar choice');
+    after.selectedIndex = 1;
+    after.dispatchEvent(new Event('change'));
+    await render();
+    http.expectNone(comparisonUrl + '/rebuild');
+    await click('#trip-walk-submit');
+    const checks = http.match(comparisonUrl + '/rebuild');
+    expect(checks).toHaveLength(2);
+    const id = plan.days[1].blocks[1].blockId;
+    for (const check of checks) {
+      expect(check.request.body.walk.source).toEqual({
+        tripId: plan.tripId,
+        revision: '3',
+        eventBlockId: blockId,
+        hotelBlockIds: [id],
+        walkAfterBlockId: id,
+      });
+      expect(JSON.stringify(check.request.body)).not.toContain('Личное');
+    }
+    checks[0].flush(JSON.stringify({ outcome: 'noMatch', reasons: ['noWalks'], items: [] }));
+    Object.assign(card.preview.option, { hotelEvent: { ...previous, start: '13:35' } });
+    card.selection = { ...selection, tripId: 'aa000000-0000-4000-8000-000000000008', selectionToken: 'invalid' };
+    checks[1].flush(JSON.stringify({ outcome: 'options', reasons: [], items: [card] }));
+    await render();
+    expect(root.querySelector('#revision-message')?.textContent).toContain('Не удалось проверить');
+    expect(root.querySelector('#revision-copy,#revision-apply')).toBeNull();
+    http.expectNone(createUrl);
+  });
+  it('matches the complete later-walk request locally without replacing the call or guessing from notes', () => {
+    const request =
+      'В субботу с 14:30 до 15:30 у меня встреча в гостинице. Перенеси прогулку на попозже. Арку Главного штаба и Певческий мост оставь. Воскресный созвон не трогай.';
+    const candidate = decodeSavedTripOption(history)?.preview.option;
+    if (!candidate) throw new Error('Missing walking option');
+    candidate.days[0].date = '2026-10-31';
+    candidate.days[0].stops[0].title = 'Арка Главного штаба';
+    candidate.days[0].stops.push({
+      ...candidate.days[0].stops[0],
+      id: 'spb-pevchesky-bridge',
+      title: 'Певческий мост',
+    });
+    const draft = {
+      target: 0,
+      hotelEvent: { ...previous, kind: 'call' as const, date: '2026-11-01', start: '10:30', end: '11:30' },
+      pinned: ['spb-general-staff'],
+      excluded: ['spb-green-bridge'],
+    };
+    const meeting = {
+      title: 'Личное',
+      blockId: 'manual',
+      date: '2026-10-31',
+      start: '14:30',
+      end: '15:30',
+      walkAfter: false,
+      selected: false,
+    };
+    candidate.days[0].stops.push({ ...candidate.days[0].stops[0], id: 'spb-green-bridge', title: 'Зелёный мост' });
+    const match = laterWalk(request, draft, [candidate], [meeting]);
+    expect(match?.entries).toEqual([{ ...meeting, walkAfter: true, selected: true }]);
+    expect(match?.pinned).toEqual(['spb-general-staff', 'spb-pevchesky-bridge']);
+    expect(draft.hotelEvent.start).toBe('10:30');
+    const conflicting = request.replace('гостинице.', 'гостинице, оставь Зелёный мост.');
+    expect(laterWalk(conflicting, draft, [candidate], [meeting])).toBeNull();
+    const combined = laterWalk(conflicting, { ...draft, excluded: [] }, [candidate], [meeting]);
+    expect(combined?.pinned).toContain('spb-green-bridge');
+    for (const start of ['', '11:45']) {
+      expect(
+        laterWalk(request, { ...draft, hotelEvent: { ...draft.hotelEvent, start } }, [candidate], [meeting]),
+      ).toBeNull();
+    }
+    expect(meeting.selected).toBe(false);
+    expect(laterWalk(request, draft, [candidate], [meeting, { ...meeting, blockId: 'other' }])).toBeNull();
+    expect(laterWalk(request, draft, [candidate], [])).toBeNull();
+    expect(laterWalk(request + ' Убери созвон.', draft, [candidate], [meeting])).toBeNull();
+    expect(laterWalk(request, { ...draft, excluded: ['spb-general-staff'] }, [candidate], [meeting])).toBeNull();
+  });
+  it('explains a blocked mandatory Sunday despite a Saturday meeting', () => {
+    const candidate = decodeSavedTripOption(history)?.preview.option;
+    if (!candidate) throw new Error('Missing walking option');
+    candidate.hotel.checkInAt = '2026-10-31T14:00:00+03:00';
+    candidate.hotel.checkOutAt = '2026-11-01T12:00:00+03:00';
+    const saturday = '2026-10-31',
+      sunday = '2026-11-01';
+    const meeting = {
+      title: 'Встреча',
+      blockId: manualId,
+      date: saturday,
+      start: '14:30',
+      end: '15:30',
+      walkAfter: true,
+      selected: true,
+    };
+    const walk = {
+      flightId: 'RT5',
+      hotelId: 'H4',
+      pinned: [],
+      excluded: [],
+      walkDates: [sunday],
+      hotelEvent: { date: sunday, kind: 'call' as const, start: '10:30', end: '11:30' },
+    };
+    const message = calendarConflict(candidate, walk, [meeting], ['noWalks']);
+    expect(message).toContain('воскресенье');
+    expect(message).toContain('30 мин');
+    expect(message).toContain('40 мин');
+    expect(message).toContain('12:00');
+    expect(
+      calendarConflict(
+        candidate,
+        { ...walk, walkDates: [] },
+        [meeting, { ...meeting, blockId: 'second', start: '16:00', end: '18:00', walkAfter: false }],
+        ['noWalks'],
+      ),
+    ).toContain('30 мин');
+  });
+  it.each(['18:00', '22:30'])('explains the walking deadline for an event ending at %s', (end) => {
+    const candidate = decodeSavedTripOption(history)?.preview.option;
+    if (!candidate) throw new Error('Missing walking option');
+    const meeting = {
+      title: 'Встреча',
+      blockId: manualId,
+      date: brief.startDate,
+      start: '17:00',
+      end,
+      walkAfter: true,
+      selected: true,
+    };
+    const message = calendarConflict(
+      candidate,
+      { flightId: 'RT1', hotelId: 'H1', pinned: [], excluded: [], walkDates: [] },
+      [meeting],
+      ['noWalks'],
+    );
+    expect(message).toContain('18:00');
+    expect(message).toContain(end);
+    expect(message).not.toContain('промежуток');
+    expect(message).not.toContain('После ' + end + ' до');
   });
   it('requires an explicit flight choice when only the other flight fits the budget', async () => {
     const { root, click, ask, render, http, card } = await scene(false, 'other-flight');

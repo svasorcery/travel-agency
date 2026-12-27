@@ -1,12 +1,29 @@
+using System.Text.Json.Serialization;
+using ErrorOr;
 using Travel.Modules.Trips.Core.Itineraries;
 
 namespace Travel.Modules.Trips.Core.Options;
 
-public sealed record RebuildSource(Guid TripId, string Revision, Guid? EventBlockId = null)
+public sealed record RebuildSource(
+    Guid TripId,
+    string Revision,
+    Guid? EventBlockId = null,
+    IReadOnlyList<Guid>? HotelBlockIds = null,
+    Guid? WalkAfterBlockId = null
+)
 {
     public bool IsValid() =>
         TripId != Guid.Empty
         && EventBlockId != Guid.Empty
+        && (
+            HotelBlockIds is null
+            || (
+                HotelBlockIds.Count is > 0 and <= MaximumBlocks
+                && HotelBlockIds.All(id => id != Guid.Empty && id != EventBlockId)
+                && HotelBlockIds.Distinct().Count() == HotelBlockIds.Count
+            )
+        )
+        && (WalkAfterBlockId is null || HotelBlockIds?.Contains(WalkAfterBlockId.Value) == true)
         && long.TryParse(
             Revision,
             System.Globalization.NumberStyles.None,
@@ -16,6 +33,39 @@ public sealed record RebuildSource(Guid TripId, string Revision, Guid? EventBloc
         && number > 0
         && Revision == number.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
+    public const int MaximumBlocks = 8 * WalkRebuild.MaximumDays;
+
+    public ErrorOr<HotelBlock[]> Resolve(TripPlan plan)
+    {
+        if (
+            !IsValid()
+            || TripId != plan.TripId
+            || Revision != plan.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        )
+            return TripErrors.InvalidInput;
+        if (HotelBlockIds is null)
+            return Array.Empty<HotelBlock>();
+        var entries = plan
+            .Days.SelectMany(day =>
+                day.Blocks.Where(block =>
+                        HotelBlockIds.Contains(block.BlockId)
+                        && block.StartTime != null
+                        && block.EndTime != null
+                    )
+                    .Select(block => new HotelBlock(
+                        block.BlockId,
+                        day.Date,
+                        block.StartTime!,
+                        block.EndTime!,
+                        block.BlockId == WalkAfterBlockId
+                    ))
+            )
+            .OrderBy(b => b.Date)
+            .ThenBy(b => b.Start, StringComparer.Ordinal)
+            .ToArray();
+        return entries.Length == HotelBlockIds.Count ? entries : TripErrors.InvalidInput;
+    }
+
     public override string ToString() => nameof(RebuildSource);
 }
 
@@ -24,13 +74,16 @@ public sealed record SavedPlace(string Id, string Title);
 public sealed record WalkDecisions(
     IReadOnlyList<SavedPlace> Pinned,
     IReadOnlyList<SavedPlace> Excluded,
-    IReadOnlyList<DateOnly> WalkDates
+    IReadOnlyList<DateOnly> WalkDates,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        IReadOnlyList<HotelBlock>? HotelBlocks = null
 )
 {
     public bool Matches(TripOption option)
     {
         if (
-            Pinned is null
+            !HotelBlock.Matches(HotelBlocks, option)
+            || Pinned is null
             || Excluded is null
             || WalkDates is null
             || Pinned.Count + Excluded.Count > WalkRebuild.MaximumPlaces
@@ -70,6 +123,20 @@ public sealed record WalkRebuild(
     public const int MaximumPlaces = 24;
     public const int MaximumDays = 3;
 
+    internal IReadOnlyList<HotelBlock> HotelBlocks { get; private init; } = [];
+
+    public ErrorOr<WalkRebuild> BindCalendar(TripPlan plan)
+    {
+        if (Source is null)
+            return TripErrors.InvalidInput;
+        return Source.Resolve(plan).Then(blocks => this with { HotelBlocks = blocks });
+    }
+
+    internal IEnumerable<HotelAppointment> Appointments =>
+        HotelBlocks
+            .Select(block => block.Appointment)
+            .Concat(HotelEvent is null ? [] : [HotelEvent]);
+
     public override string ToString() => nameof(WalkRebuild);
 
     internal bool ValidFor(
@@ -84,6 +151,7 @@ public sealed record WalkRebuild(
             || WalkDates is null
             || Pinned.Count + Excluded.Count > MaximumPlaces
             || (Pinned.Count + Excluded.Count == 0 && HotelEvent is null && Source is null)
+            || !HotelBlock.MatchesSource(HotelBlocks, Source)
             || (Source is not null && (!Source.IsValid() || catalogue.Version != "C"))
             || (
                 HotelEvent is { } appointment
@@ -114,6 +182,7 @@ public sealed record WalkRebuild(
         return option.Flight.Id == FlightId
             && option.Hotel.Id == HotelId
             && option.HotelEvent == HotelEvent
+            && HotelBlock.Matches(HotelBlocks.Count == 0 ? null : HotelBlocks, option)
             && Pinned.All(stops.Contains)
             && !Excluded.Any(stops.Contains)
             && WalkDates.All(date => option.Days.Any(d => d.Date == date && d.Stops.Count > 0));

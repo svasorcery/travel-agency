@@ -33,7 +33,13 @@ export interface TripWalkRebuild {
   excluded: string[];
   walkDates: string[];
   hotelEvent?: TripHotelEvent;
-  source?: { tripId: string; revision: string; eventBlockId?: string };
+  source?: {
+    tripId: string;
+    revision: string;
+    eventBlockId?: string;
+    hotelBlockIds?: string[];
+    walkAfterBlockId?: string;
+  };
 }
 
 // decodeTripComparison already checks dates, stop order and each visit within its

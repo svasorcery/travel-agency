@@ -59,30 +59,21 @@ internal sealed class OptionWalks(
             var date = brief.StartDate.AddDays(index);
             var window = windows.For(index, count);
             var routes = new List<OptionDay>();
-            // Split time at the hotel, before deducting approach and return journeys.
-            if (request.HotelEvent is { } appointment && appointment.Date == date)
+            var longest = default(StopWindow);
+            foreach (var gap in OptionSchedule.FreeWindows(window, date, request))
             {
-                var before = new StopWindow(
-                    window.Start,
-                    Math.Min(window.End, appointment.StartMinute)
-                );
-                var after = new StopWindow(
-                    Math.Max(window.Start, appointment.EndMinute),
-                    window.End
-                );
-                if (!before.IsEmpty)
-                    SelectDay(date, before, excluded, [], token, routes);
-                if (!after.IsEmpty)
-                    SelectDay(date, after, excluded, [], token, routes);
-                // Even an unused day must never advertise a window across the event.
-                window = before.End - before.Start >= after.End - after.Start ? before : after;
+                SelectDay(date, gap, excluded, [], token, routes);
+                if (gap.End - gap.Start > longest.End - longest.Start)
+                    longest = gap;
             }
-            else
-                SelectDay(date, window, excluded, [], token, routes);
-            if (!request.WalkDates.Contains(date))
+            if (
+                !request.WalkDates.Contains(date)
+                && !request.HotelBlocks.Any(b => b.Date == date && b.WalkAfter)
+            )
             {
+                // Even an unused day must never advertise a window across a commitment.
                 var transfer = OptionHotelWalks.MinimumMinutes(december);
-                var free = new StopWindow(window.Start + transfer, window.End - transfer);
+                var free = new StopWindow(longest.Start + transfer, longest.End - transfer);
                 routes.Add(
                     new OptionDay(
                         date,

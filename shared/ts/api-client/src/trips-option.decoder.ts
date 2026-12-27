@@ -530,6 +530,11 @@ export function decodeSavedTripOption(value: unknown) {
   if (eventBlockId && !preview.option.hotelEvent) return fail();
   const createdAs = Object.hasOwn(s, 'createdAs') ? oneOf(s['createdAs'], ['copy', 'previous'] as const) : undefined;
   const decisions = Object.hasOwn(s, 'decisions') ? decodeDecisions(s['decisions'], preview.option) : undefined;
+  if (
+    decisions?.hotelBlocks &&
+    (preview.catalogueVersion !== 'C' || decisions.hotelBlocks.some((b) => b.blockId === eventBlockId))
+  )
+    return fail();
   return {
     version: 1 as const,
     brief,
@@ -542,7 +547,7 @@ export function decodeSavedTripOption(value: unknown) {
 }
 
 function decodeDecisions(value: unknown, option: HistoricalOption) {
-  const d = tripRecord(value, ['pinned', 'excluded', 'walkDates']);
+  const d = tripRecord(value, ['pinned', 'excluded', 'walkDates'], ['hotelBlocks']);
   const place = (item: unknown) => {
     const p = tripRecord(item, ['id', 'title']);
     const id = tripText(p['id'], 64);
@@ -563,7 +568,61 @@ function decodeDecisions(value: unknown, option: HistoricalOption) {
     excluded.some((p) => stops.some((stop) => stop.id === p.id))
   )
     return fail();
-  return { pinned, excluded, walkDates };
+  const hotelBlocks = Object.hasOwn(d, 'hotelBlocks')
+    ? list(d['hotelBlocks'], 24, (item) => {
+        const b = tripRecord(item, ['blockId', 'date', 'start', 'end', 'walkAfter']);
+        return {
+          blockId: tripGuid(b['blockId']),
+          date: tripDate(b['date']),
+          start: time(b['start']),
+          end: time(b['end']),
+          walkAfter: flag(b['walkAfter']),
+        };
+      })
+    : undefined;
+  if (hotelBlocks && (!hotelBlocks.length || !fitsHotelBlocks(option, hotelBlocks))) return fail();
+  return { pinned, excluded, walkDates, ...(hotelBlocks ? { hotelBlocks } : {}) };
+}
+
+export interface TripHotelBlock {
+  blockId: string;
+  date: string;
+  start: string;
+  end: string;
+  walkAfter: boolean;
+}
+
+// Recheck the whole displayed interval, including both hotel journeys, on read and before review.
+export function fitsHotelBlocks(option: HistoricalOption, blocks: TripHotelBlock[]) {
+  if (!blocks.length) return true;
+  if (
+    option.selectionReason !== 'singleDisplayedMatch' ||
+    new Set(blocks.map((b) => b.blockId)).size !== blocks.length ||
+    blocks.filter((b) => b.walkAfter).length > 1 ||
+    option.hotelToWalkMinutes !== 20 ||
+    option.walkToHotelMinutes !== 20
+  )
+    return false;
+  const minute = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+  const events = option.hotelEvent ? [...blocks, option.hotelEvent] : blocks;
+  return blocks.every((b) => {
+    const day = option.days.find((d) => d.date === b.date);
+    if (
+      !day ||
+      b.start >= b.end ||
+      (b.walkAfter && !day.stops.length) ||
+      b.date + 'T' + b.start < option.hotel.checkInAt.slice(0, 16) ||
+      b.date + 'T' + b.end > option.hotel.checkOutAt.slice(0, 16) ||
+      events.some((e) => e !== b && e.date === b.date && e.start < b.end && e.end > b.start)
+    )
+      return false;
+    return (
+      !day.windowStart ||
+      !day.windowEnd ||
+      minute(day.windowStart) - option.hotelToWalkMinutes >= minute(b.end) ||
+      (!b.walkAfter && minute(day.windowEnd) + option.walkToHotelMinutes <= minute(b.start))
+    );
+  });
 }
 export type SavedTripOption = NonNullable<ReturnType<typeof decodeSavedTripOption>> & { canRebuild?: boolean };
 

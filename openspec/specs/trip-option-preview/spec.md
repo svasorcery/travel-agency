@@ -465,3 +465,45 @@ The saved rebuild SHALL require a separate flight decision whenever the saved fl
 
 - **WHEN** a plan for two is changed to one adult
 - **THEN** the old and new amounts show the corresponding group sizes without a saving claim.
+
+### Requirement: Schedule saved walks around confirmed hotel entries
+
+For a saved fictional Petersburg rebuild the owner SHALL be able to mark multiple timed manual blocks at the hotel and optionally require a walk after a selected block on its date. Trips SHALL resolve distinct references against the owned revision, respect the separate event, stay, transfers, walking limits, budget, required dates, pins and exclusions, and consider every eligible gap including both hotel journeys. Titles and notes SHALL NOT determine manual locations. Unmarked entries SHALL retain collision protection.
+
+#### Scenario: An afternoon meeting displaces the saved walk
+- **WHEN** a traveler marks the 31 October 14:30–15:30 meeting, keeps the Sunday 10:30–11:30 call and both pins, and requests a later walk
+- **THEN** the morning flight can retain both places after the meeting, allowing travel each way. The review explains the changed times and the alternative's constraints before saving.
+
+#### Scenario: No complete walk fits
+- **WHEN** events leave insufficient time including approach and return or fall outside the stay for every displayed flight
+- **THEN** each flight has a reason, no option can be saved and cancellation leaves the source unchanged.
+
+#### Scenario: Local request is ambiguous
+- **WHEN** a written request cannot be matched completely to a unique timed entry, confirmed call and known places
+- **THEN** no partial edits or calculation are made and the owner can correct the request or select entries manually.
+
+### Requirement: Review walks against the current saved calendar
+
+The saved editor SHALL use the current workspace event as the baseline for additions, changes and removals. It SHALL preserve the draft on ambiguous requests, require review of outdated hotel decisions, and explain blocked dates using local walking limits.
+
+#### Scenario: An instruction contradicts an earlier decision
+
+- **WHEN** a request contains a conflicting place in either clause or asks to retain an incomplete call
+- **THEN** the text remains available for correction and no partial choices, calculations or writes occur.
+
+#### Scenario: Calendar changed since the previous programme
+
+- **WHEN** the current call differs from the historical one
+- **THEN** review shows the actual before and after times or explicit removal and only labels identical calendar events unchanged.
+- **WHEN** a previously marked hotel interval moves, loses its time or disappears
+- **THEN** the old choice is disclosed and calculation waits for explicit review without silently reapplying it.
+
+#### Scenario: The requested day has no time for a walk
+
+- **WHEN** another day has a hotel meeting or the selected meeting ends at or after the walking deadline
+- **THEN** the explanation names the blocked required day or the deadline and does not display a reversed interval.
+
+#### Scenario: Enter or return to the saved editor on a phone
+
+- **WHEN** the owner opens the saved editor or edits the conditions again
+- **THEN** focus starts at the saved form heading before the calendar controls. Calculation still brings the result heading into view.

@@ -74,6 +74,8 @@ public static class OptionPlanner
             return Unavailable;
         if (rebuild is not null && (!comparing || !rebuild.ValidFor(brief, facts, catalogue)))
             return TripErrors.InvalidInput;
+        if (rebuild is not null && HotelBlock.Overlap(rebuild.Appointments))
+            return new RankedTripOptions(Response("noMatch", ["calendarConflict"]));
         var flights = catalogue
             .Flights.Where(f =>
                 (rebuild is null || f.Id == rebuild.FlightId) && OptionSchedule.Matches(f, brief)
@@ -103,7 +105,7 @@ public static class OptionPlanner
         {
             cancellationToken.ThrowIfCancellationRequested();
             var stay = OptionSchedule.Stay(flight, hotel, brief);
-            if (stay is null || (rebuild?.HotelEvent is { } appointment && !appointment.Fits(stay)))
+            if (stay is null || rebuild?.Appointments.Any(a => !a.Fits(stay)) == true)
                 continue;
             fitsTime = true;
             var price = OptionPricing.Calculate(brief, flight, hotel);
@@ -190,7 +192,8 @@ public static class OptionPlanner
                 Decisions = new WalkDecisions(
                     rebuild.Pinned.Select(Place).ToArray(),
                     rebuild.Excluded.Select(Place).ToArray(),
-                    rebuild.WalkDates.ToArray()
+                    rebuild.WalkDates.ToArray(),
+                    rebuild.HotelBlocks.Count > 0 ? rebuild.HotelBlocks : null
                 ),
             };
         }
