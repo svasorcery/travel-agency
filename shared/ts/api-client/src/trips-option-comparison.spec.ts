@@ -54,6 +54,71 @@ function sample() {
   };
 }
 const decode = (body: unknown) => decodeTripComparison(JSON.stringify(body), brief, discovery);
+it('accepts timing advice only for the matching bounded flexible request and rejects contradictory choices', () => {
+  const flex = { blockId: '80000000-0000-4000-8000-000000000003', maxDelayMinutes: 30, bufferMinutes: 15 };
+  const meeting = {
+    leaveMinute: 930,
+    returnMinute: 1014,
+    minimumDelay: 54,
+    quarterDelay: 60,
+    bufferedDelay: 69,
+    suggestedDelay: 75,
+    selectedDelay: null,
+    stops: [
+      {
+        id: 'p0',
+        title: 'Площадь',
+        start: '15:50',
+        end: '16:34',
+        dwellMinutes: 44,
+        incomingEdgeId: null,
+        walkFromPreviousMinutes: 0,
+        accessHoursKnown: false,
+      },
+    ],
+  };
+  const body = { outcome: 'noMatch', reasons: ['calendarConflict'], items: [], meeting };
+  const check = (patch: object) =>
+    decodeTripComparison(
+      JSON.stringify({ ...body, meeting: { ...meeting, ...patch } }),
+      brief,
+      discovery,
+      undefined,
+      flex,
+    );
+  expect(check({}).meeting).toEqual(meeting);
+  expect(() =>
+    decodeTripComparison(JSON.stringify(body), brief, discovery, undefined, { ...flex, maxDelayMinutes: 90 }),
+  ).toThrow(TripsContractError);
+  expect(() =>
+    decodeTripComparison(JSON.stringify({ ...body, reasons: ['budgetExceeded'] }), brief, discovery, undefined, flex),
+  ).toThrow(TripsContractError);
+  expect(() => decode(body)).toThrow(TripsContractError);
+  for (const patch of [
+    { unknown: 0 },
+    { returnMinute: 929 },
+    { leaveMinute: 0 },
+    { selectedDelay: 75 },
+    { minimumDelay: 54.1 },
+    { stops: [] },
+    { stops: [...meeting.stops, ...meeting.stops] },
+    { stops: [{ ...meeting.stops[0], start: '15:49' }] },
+    { returnMinute: 1015 },
+    { quarterDelay: null },
+    { bufferedDelay: 60, suggestedDelay: 55 },
+    { bufferedDelay: 50 },
+    { suggestedDelay: 61 },
+    { quarterDelay: 1440 },
+  ])
+    expect(() => check(patch)).toThrow(TripsContractError);
+  const item = sample().items[0];
+  item.preview.option.selectionReason = 'singleDisplayedMatch';
+  const success = { outcome: 'options', reasons: [], items: [item] };
+  for (const extra of [{}, { meeting }, { meeting: { ...meeting, selectedDelay: 75 } }])
+    expect(() =>
+      decodeTripComparison(JSON.stringify({ ...success, ...extra }), brief, discovery, undefined, flex),
+    ).toThrow(TripsContractError);
+});
 it('binds captured December discovery to its own profile, dates and catalogue', () => {
   const december = {
     profileId: 'compare-spb-december-2026',

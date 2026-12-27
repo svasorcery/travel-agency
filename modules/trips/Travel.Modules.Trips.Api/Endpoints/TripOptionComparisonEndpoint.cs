@@ -29,7 +29,11 @@ public sealed record TripComparisonAvailability(
 public sealed record TripComparisonResponse(
     string Outcome,
     IReadOnlyList<string> Reasons,
-    IReadOnlyList<NegotiatedTripOption> Items
+    IReadOnlyList<NegotiatedTripOption> Items,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    )]
+        MeetingAdvice? Meeting = null
 );
 
 public sealed record TripRebuildRequest(TripBriefInput Brief, WalkRebuild Walk)
@@ -114,7 +118,11 @@ public sealed class TripOptionComparisonEndpoint
             if (current.IsError)
                 return TripsProblems.Error(current.FirstError);
             baseline = current.Value;
-            var bound = walk.BindCalendar(current.Value.Plan);
+            var bound = walk.BindCalendar(
+                current.Value.Plan,
+                current.Value.History.Preview.Option,
+                current.Value.History.Decisions
+            );
             if (bound.IsError)
                 return TripsProblems.Error(bound.FirstError);
             walk = bound.Value;
@@ -122,6 +130,12 @@ public sealed class TripOptionComparisonEndpoint
         var result = await service.RebuildAsync(body.Brief, walk, ct);
         if (result.IsError)
             return TripsProblems.Error(result.FirstError);
+        var issuedSource = body.Walk.Source;
+        if (
+            issuedSource?.Flexibility is { } flex
+            && result.Value.Meeting?.SelectedDelay is { } delay
+        )
+            issuedSource = issuedSource with { Flexibility = flex with { DelayMinutes = delay } };
         if (baseline is { } savedSource && result.Value.First.Option is { } proposal)
         {
             var block = body.Walk.Source!.EventBlockId;
@@ -133,7 +147,11 @@ public sealed class TripOptionComparisonEndpoint
                 block,
                 proposal.HotelEvent is null ? null : block ?? Guid.NewGuid(),
                 savedSource.History.Preview.Option!.HotelEvent,
-                proposal
+                proposal,
+                issuedSource,
+                result.Value.Decisions,
+                savedSource.History.Preview.Option,
+                savedSource.History.Decisions
             );
             if (check.IsError)
                 return check.FirstError.Code == "Trips.CalendarConflict"
@@ -146,7 +164,7 @@ public sealed class TripOptionComparisonEndpoint
             owner.Value,
             context.RequestServices,
             ct,
-            body.Walk.Source
+            issuedSource
         );
     }
 
@@ -161,7 +179,12 @@ public sealed class TripOptionComparisonEndpoint
     {
         if (ranked.First.Option is null)
             return Results.Json(
-                new TripComparisonResponse(ranked.First.Outcome, ranked.First.Reasons, [])
+                new TripComparisonResponse(
+                    ranked.First.Outcome,
+                    ranked.First.Reasons,
+                    [],
+                    ranked.Meeting
+                )
             );
         NegotiatedTripOption[] items = ranked.Alternative is { } alternative
             ? [new(ranked.First, null), new(alternative, null)]
@@ -176,7 +199,7 @@ public sealed class TripOptionComparisonEndpoint
             )
         )
             return TripsProblems.Error(TripErrors.Unavailable);
-        var response = new TripComparisonResponse("options", [], items);
+        var response = new TripComparisonResponse("options", [], items, ranked.Meeting);
         var readable = JsonSerializer.SerializeToUtf8Bytes(response, json);
         if (readable.Length > TripPlanService.MaximumBodyBytes)
             return TripsProblems.Error(TripErrors.Unavailable);

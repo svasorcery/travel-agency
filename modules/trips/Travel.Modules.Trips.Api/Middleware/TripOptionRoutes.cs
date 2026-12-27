@@ -195,6 +195,28 @@ internal static class TripOptionRoutes
                 == (value.TryGetProperty("eventBlockId", out var block) ? 3 : 2)
                     + (value.TryGetProperty("hotelBlockIds", out var entries) ? 1 : 0)
                     + (value.TryGetProperty("walkAfterBlockId", out var after) ? 1 : 0)
+                    + (value.TryGetProperty("flexibility", out var flex) ? 1 : 0)
+            && (
+                flex.ValueKind == JsonValueKind.Undefined
+                || (
+                    flex.ValueKind == JsonValueKind.Object
+                    && flex.EnumerateObject().Count()
+                        == (flex.TryGetProperty("delayMinutes", out var delay) ? 4 : 3)
+                    && flex.TryGetProperty("blockId", out var movable)
+                    && Id(movable)
+                    && flex.TryGetProperty("maxDelayMinutes", out var max)
+                    && max.TryGetInt32(out var limit)
+                    && flex.TryGetProperty("bufferMinutes", out var buffer)
+                    && buffer.TryGetInt32(out var minutes)
+                    && (delay.ValueKind == JsonValueKind.Undefined || delay.TryGetInt32(out _))
+                    && new MeetingFlexibility(
+                        movable.GetGuid(),
+                        limit,
+                        minutes,
+                        delay.ValueKind == JsonValueKind.Undefined ? null : delay.GetInt32()
+                    ).IsValid()
+                )
+            )
             && (
                 entries.ValueKind == JsonValueKind.Undefined
                 || (

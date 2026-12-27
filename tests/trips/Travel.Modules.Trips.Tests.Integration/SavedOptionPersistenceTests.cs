@@ -294,12 +294,18 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
     public async Task Saved_rebuild_copies_or_replaces_once_and_refuses_a_stale_source(
-        bool calendar
+        bool calendar,
+        bool flexible,
+        bool callEdited
     )
     {
+        var callStart = callEdited ? "11:00" : "10:30";
+        var callEnd = callEdited ? "11:45" : "11:30";
         await using var db = Db();
         await db.Plans.ExecuteDeleteAsync(Ct);
         var gate = new CommitGate(false);
@@ -355,7 +361,11 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
             );
             return response.RootElement.GetProperty("savedOption").Clone();
         }
-        var original = (await Proposal("RT6", "10:00", "10:30"))
+        var original = (
+            flexible
+                ? await Proposal("RT5", "10:30", "11:30")
+                : await Proposal("RT6", "10:00", "10:30")
+        )
             .GetProperty("items")[0]
             .GetProperty("selection");
         var id = original.GetProperty("tripId").GetGuid();
@@ -386,9 +396,9 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
             eventBlockId,
         };
         var meeting = Guid.NewGuid();
+        var next = Guid.NewGuid();
         if (calendar)
         {
-            var next = Guid.NewGuid();
             var untimed = Guid.NewGuid();
             var days = new[]
             {
@@ -403,13 +413,28 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
                             "15:30",
                             new("350.00", "RUB")
                         ),
-                        new(next, "Вторая встреча", null, "17:00", "18:00"),
+                        new(
+                            next,
+                            "Вторая встреча",
+                            "Папка",
+                            flexible ? "16:00" : "17:00",
+                            "18:00",
+                            new("90.00", "RUB")
+                        ),
                         new(untimed, "В гостинице", "Без времени"),
                     ]
                 ),
                 new TripDayInput(
                     brief.EndDate,
-                    [new(eventBlockId, "Созвон в гостинице", "Наушники", "10:00", "10:30")]
+                    [
+                        new(
+                            eventBlockId,
+                            "Созвон в гостинице",
+                            "Наушники",
+                            flexible ? callStart : "10:00",
+                            flexible ? callEnd : "10:30"
+                        ),
+                    ]
                 ),
             };
             using var update = new HttpRequestMessage(HttpMethod.Put, $"/api/trips/{id}")
@@ -486,8 +511,103 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
             .GetProperty("outcome")
             .GetString()
             .ShouldBe("noMatch");
+        if (flexible)
+        {
+            object Flexible(object flexibility) =>
+                new
+                {
+                    tripId = id,
+                    revision = "2",
+                    eventBlockId,
+                    hotelBlockIds = new[] { next, meeting },
+                    walkAfterBlockId = meeting,
+                    flexibility,
+                };
+            object Shift(int max, int buffer, int? delay = null) =>
+                Flexible(new MeetingFlexibility(next, max, buffer, delay));
+            async Task<JsonElement> Check(int max, int buffer, int? delay = null) =>
+                await Proposal("RT5", callStart, callEnd, Shift(max, buffer, delay));
+            foreach (
+                var invalid in new object[]
+                {
+                    new MeetingFlexibility(meeting, 90, 15),
+                    new MeetingFlexibility(Guid.NewGuid(), 90, 15),
+                    new MeetingFlexibility(next, -1, 0),
+                    new MeetingFlexibility(next, 30, 0, 31),
+                    new
+                    {
+                        blockId = next,
+                        maxDelayMinutes = 90,
+                        bufferMinutes = 15,
+                        extra = 1,
+                    },
+                }
+            )
+                await Proposal(
+                    "RT5",
+                    "10:30",
+                    "11:30",
+                    Flexible(invalid),
+                    HttpStatusCode.BadRequest
+                );
+            await Proposal("RT6", "10:30", "11:30", Shift(90, 15), HttpStatusCode.Conflict);
+            await Proposal("RT5", "10:00", "10:30", Shift(90, 15), HttpStatusCode.Conflict);
+            var limited = await Check(30, 15);
+            limited.GetProperty("items").GetArrayLength().ShouldBe(0);
+            var advice = limited.GetProperty("meeting");
+            advice.GetProperty("leaveMinute").GetInt32().ShouldBe(930);
+            advice.GetProperty("returnMinute").GetInt32().ShouldBe(1014);
+            advice.GetProperty("minimumDelay").GetInt32().ShouldBe(54);
+            advice.GetProperty("quarterDelay").GetInt32().ShouldBe(60);
+            advice.GetProperty("bufferedDelay").GetInt32().ShouldBe(69);
+            advice.GetProperty("suggestedDelay").GetInt32().ShouldBe(75);
+            var proposedStops = advice.GetProperty("stops");
+            proposedStops.GetArrayLength().ShouldBe(2);
+            proposedStops[0].GetProperty("start").GetString().ShouldBe("15:50");
+            proposedStops[1].GetProperty("end").GetString().ShouldBe("16:34");
+            foreach (
+                var item in new[]
+                {
+                    await Check(53, 0),
+                    await Check(68, 15),
+                    await Check(90, 15, 68),
+                }
+            )
+                item.GetProperty("items").GetArrayLength().ShouldBe(0);
+            foreach (
+                var (max, buffer, selected) in new[]
+                {
+                    (54, 0, 54),
+                    (69, 15, 69),
+                    (74, 15, 69),
+                    (75, 15, 75),
+                    (90, 15, 75),
+                }
+            )
+            {
+                var response = await Check(max, buffer);
+                response
+                    .GetProperty("meeting")
+                    .GetProperty("selectedDelay")
+                    .GetInt32()
+                    .ShouldBe(selected);
+                response.GetProperty("items").GetArrayLength().ShouldBe(1);
+                JsonElement
+                    .DeepEquals(
+                        proposedStops,
+                        response
+                            .GetProperty("items")[0]
+                            .GetProperty("preview")
+                            .GetProperty("option")
+                            .GetProperty("days")[0]
+                            .GetProperty("stops")
+                    )
+                    .ShouldBeTrue();
+            }
+            source = Shift(90, 15, 75);
+        }
         async Task<JsonElement> SelectMorning() =>
-            (await Proposal("RT5", "10:30", "11:30", source))
+            (await Proposal("RT5", callStart, callEnd, source))
                 .GetProperty("items")[0]
                 .GetProperty("selection");
         var copy = await SelectMorning();
@@ -544,7 +664,7 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
         (await db.Plans.CountAsync(Ct)).ShouldBe(1);
         (await db.SavedOptionReceipts.CountAsync(Ct)).ShouldBe(1);
         await SetHotelLink(1, null);
-        (await Proposal("RT5", "10:30", "11:30", source))
+        (await Proposal("RT5", callStart, callEnd, source))
             .GetProperty("outcome")
             .GetString()
             .ShouldBe("options");
@@ -592,6 +712,53 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
                 stops[1].GetProperty("end").GetString().ShouldBe("16:34");
                 var blocks = record.RootElement.GetProperty("days")[0].GetProperty("blocks");
                 blocks.GetArrayLength().ShouldBe(3);
+                if (flexible)
+                {
+                    marks[1].GetProperty("start").GetString().ShouldBe("17:15");
+                    marks[1].GetProperty("end").GetString().ShouldBe("19:15");
+                    blocks[1].GetProperty("blockId").GetGuid().ShouldBe(next);
+                    blocks[1].GetProperty("title").GetString().ShouldBe("Вторая встреча");
+                    blocks[1].GetProperty("startTime").GetString().ShouldBe("17:15");
+                    blocks[1].GetProperty("endTime").GetString().ShouldBe("19:15");
+                    blocks[1].GetProperty("note").GetString().ShouldBe("Папка");
+                    blocks[1]
+                        .GetProperty("estimate")
+                        .GetProperty("amount")
+                        .GetString()
+                        .ShouldBe("90.00");
+                    if (callEdited)
+                    {
+                        var programme = result.GetProperty("preview").GetProperty("option");
+                        programme
+                            .GetProperty("hotelEvent")
+                            .GetProperty("start")
+                            .GetString()
+                            .ShouldBe(callStart);
+                        programme
+                            .GetProperty("hotelEvent")
+                            .GetProperty("end")
+                            .GetString()
+                            .ShouldBe(callEnd);
+                        programme
+                            .GetProperty("days")[1]
+                            .GetProperty("stops")
+                            .GetArrayLength()
+                            .ShouldBe(0);
+                    }
+                    else
+                        JsonElement
+                            .DeepEquals(
+                                initial
+                                    .GetProperty("preview")
+                                    .GetProperty("option")
+                                    .GetProperty("days")[1],
+                                result
+                                    .GetProperty("preview")
+                                    .GetProperty("option")
+                                    .GetProperty("days")[1]
+                            )
+                            .ShouldBeTrue();
+                }
                 blocks[0].GetProperty("blockId").GetGuid().ShouldBe(meeting);
                 blocks[0].GetProperty("note").GetString().ShouldBe("Ручная заметка");
                 blocks[0]
@@ -607,7 +774,7 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
                 .Single()
                 .GetProperty("startTime")
                 .GetString()
-                .ShouldBe("10:30");
+                .ShouldBe(callStart);
         }
     }
 

@@ -17,6 +17,7 @@ import {
   type TripComparisonAvailability,
   type TripHotelBlock,
   type TripHotelEvent,
+  type TripMeetingFlexibility,
   TripsContractError,
   TripsOptionApiService,
   TripsSavedOptionsApiService,
@@ -24,6 +25,8 @@ import {
   type TripWorkspacePlan,
 } from '@travel/api-client';
 import { firstValueFrom, forkJoin, Subject, takeUntil } from 'rxjs';
+import { type MeetingReview, meetingReview } from './trip-meeting';
+import { TripMeetingComponent } from './trip-meeting.component';
 import { displayAmount } from './trip-option-comparison';
 import { type CalendarEntry, calendarConflict, laterWalk } from './trip-walk-calendar';
 import {
@@ -55,6 +58,7 @@ interface Session {
   entries: CalendarEntry[];
   calendarEvent?: TripHotelEvent;
   outdated: TripHotelBlock[];
+  meeting?: MeetingReview;
 }
 export interface RevisionResult {
   id: string;
@@ -168,7 +172,7 @@ export function reviseCall(text: string, draft: WalkSession, options: WalkingOpt
   selector: 'app-trips-saved-rebuild',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TripWalkRebuildComponent],
+  imports: [TripWalkRebuildComponent, TripMeetingComponent],
   templateUrl: './trips-saved-rebuild.component.html',
   styleUrl: './trips-saved-rebuild.component.scss',
 })
@@ -186,6 +190,23 @@ export class TripsSavedRebuildComponent {
   readonly typing = signal(false);
   readonly textIssue = signal('');
   readonly marked = computed(() => this.session()?.entries.filter((b) => b.selected) ?? []);
+  private readonly stalePlan = signal<TripWorkspacePlan | null>(null);
+  readonly stale = computed(() => this.stalePlan() !== null && this.stalePlan() === this.editor.baseline());
+  readonly canMove = computed(() => {
+    const s = this.session(),
+      i = s?.draft.original;
+    return (
+      !!s &&
+      i !== undefined &&
+      s.draft.target === i &&
+      s.draft.phase === 'review' &&
+      !!s.draft.outcomes?.[i]?.reason &&
+      (!!s.meeting || !s.draft.candidate) &&
+      this.marked().some((b) => !b.walkAfter) &&
+      !!this.saved().decisions &&
+      JSON.stringify(s.calendarEvent) === JSON.stringify(s.draft.hotelEvent)
+    );
+  });
   readonly after = computed(() => this.marked().find((b) => b.walkAfter));
   mark(id: string, selected: boolean) {
     const s = this.session();
@@ -240,6 +261,7 @@ export class TripsSavedRebuildComponent {
   readonly locked = computed(
     () =>
       this.blocked() ||
+      this.stale() ||
       this.editor.dirty() ||
       this.editor.mutationBlocked() ||
       !!this.editor.pending() ||
@@ -374,6 +396,77 @@ export class TripsSavedRebuildComponent {
     this.action.set(null);
     this.message.set('');
     this.session.set({ ...s, draft: { ...s.draft, target: index, candidate } });
+  }
+  resetMeeting() {
+    const s = this.session();
+    if (!s || this.busy() || this.uncertain()) return;
+    this.action.set(null);
+    this.message.set('');
+    this.session.set({ ...s, meeting: undefined, draft: { ...s.draft, candidate: undefined } });
+  }
+  chooseMeeting() {
+    const s = this.session(),
+      card = s?.meeting?.response.items[0];
+    if (!s || !card || this.busy() || !this.usable() || this.uncertain()) return;
+    this.session.set({ ...s, draft: { ...s.draft, candidate: card } });
+  }
+  async suggest(flexibility: TripMeetingFlexibility) {
+    const s = this.session(),
+      i = s?.draft.original;
+    if (!s || i === undefined || !this.canMove() || !this.usable() || this.busy() || this.uncertain()) return;
+    const blocks = this.marked(),
+      request = walkRequest(s.options[i], s.draft, s.days);
+    if (!request || !blocks.some((b) => !b.walkAfter && b.blockId === flexibility.blockId)) return;
+    const source = {
+      ...s.source,
+      hotelBlockIds: blocks.map((b) => b.blockId),
+      walkAfterBlockId: this.after()?.blockId,
+      flexibility,
+    };
+    const epoch = ++this.epoch,
+      identity = this.editor.auth.identityEpoch();
+    const current = () => epoch === this.epoch && this.usable();
+    this.busy.set(true);
+    this.action.set(null);
+    this.message.set('Проверяем время возвращения и остальные дни…');
+    try {
+      const token = await this.editor.auth.accessToken();
+      if (!current()) return;
+      const response = await firstValueFrom(
+        this.api.rebuild(s.plan.brief, { ...request, source }, s.discovery, token).pipe(takeUntil(this.cancel)),
+      );
+      if (!current()) return;
+      const card = response.items[0],
+        prior = this.prior();
+      if (
+        !prior ||
+        (card &&
+          (!samePackage(
+            s.cards[i],
+            card,
+            blocks.map((b) => b.date),
+          ) ||
+            (card.selection &&
+              s.cards.some(
+                (c) =>
+                  c.selection?.tripId === card.selection?.tripId ||
+                  c.selection?.selectionToken === card.selection?.selectionToken,
+              ))))
+      )
+        throw new TripsContractError();
+      const meeting = meetingReview(flexibility, response, s.entries, prior, s.calendarEvent);
+      this.session.set({
+        ...s,
+        meeting,
+        draft: { ...s.draft, candidate: flexibility.delayMinutes === undefined ? undefined : card },
+      });
+      this.message.set('');
+    } catch (error) {
+      if (epoch === this.epoch && this.denied(error, identity)) return;
+      if (current()) this.failure(error);
+    } finally {
+      if (epoch === this.epoch) this.busy.set(false);
+    }
   }
   async calculate() {
     const s = this.session();
@@ -534,6 +627,15 @@ export class TripsSavedRebuildComponent {
   }
   private failure(error: unknown) {
     const code = error instanceof HttpErrorResponse ? tripsProblemCode(error) : '';
+    if (error instanceof HttpErrorResponse && error.status === 412) {
+      // The server already refused this revision. Discard all other selections
+      // based on it, including an earlier rounded proposal still on screen.
+      this.stalePlan.set(this.editor.baseline());
+      this.session.set(null);
+      this.action.set(null);
+      this.message.set('План изменён в другой вкладке. Перечитайте его перед пересборкой.');
+      return;
+    }
     this.message.set(
       code === 'Trips.RevisionMismatch'
         ? 'План изменён в другой вкладке. Перечитайте его перед пересборкой.'

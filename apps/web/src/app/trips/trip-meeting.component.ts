@@ -1,0 +1,131 @@
+import {
+  afterNextRender,
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  type ElementRef,
+  effect,
+  Injector,
+  inject,
+  input,
+  output,
+  signal,
+  viewChild,
+} from '@angular/core';
+import type { TripBrief, TripMeetingFlexibility } from '@travel/api-client';
+import { describeMeeting, type MeetingReview, meetingIntent } from './trip-meeting';
+import { displayAmount } from './trip-option-comparison';
+import { type CalendarEntry, minute } from './trip-walk-calendar';
+import { type WalkingOption, type WalkSession, walkPrice } from './trip-walk-rebuild';
+
+@Component({
+  selector: 'app-trip-meeting',
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './trip-meeting.component.html',
+  styleUrl: './trip-meeting.component.scss',
+})
+export class TripMeetingComponent {
+  readonly entries = input.required<CalendarEntry[]>();
+  readonly draft = input.required<WalkSession>();
+  readonly prior = input.required<WalkingOption>();
+  readonly brief = input.required<TripBrief>();
+  readonly review = input<MeetingReview>();
+  readonly chosen = input(false);
+  readonly check = output<TripMeetingFlexibility>();
+  readonly reset = output<void>();
+  readonly cancel = output<void>();
+  readonly choose = output<void>();
+  readonly choices = computed(() => this.entries().filter((b) => !b.walkAfter));
+  readonly excluded = computed(() =>
+    this.draft()
+      .places.filter((p) => this.draft().excluded.includes(p.id))
+      .map((p) => p.name)
+      .join(', '),
+  );
+  readonly block = signal('');
+  readonly limit = signal(90);
+  readonly buffer = signal(15);
+  readonly selected = computed(() => this.choices().find((b) => b.blockId === this.block()));
+  readonly valid = computed(() => {
+    const entry = this.selected();
+    return (
+      entry &&
+      [this.limit(), this.buffer()].every((n) => Number.isInteger(n) && n >= 0 && n < 1440) &&
+      minute(entry.start) + this.limit() < 1440
+    );
+  });
+  readonly message = signal('');
+  readonly text = signal('');
+  readonly details = computed(() => {
+    const review = this.review();
+    return review ? describeMeeting(review, this.prior()) : null;
+  });
+  readonly heading = viewChild<ElementRef<HTMLElement>>('heading');
+  readonly amount = displayAmount;
+  readonly price = walkPrice;
+  readonly injector = inject(Injector);
+  constructor() {
+    effect(() => {
+      const review = this.review();
+      if (!review) return;
+      this.chosen();
+      afterNextRender(() => this.focus(), { injector: this.injector });
+    });
+  }
+  focus() {
+    const heading = this.heading()?.nativeElement;
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView?.({ block: 'start', behavior: 'instant' });
+  }
+  date(date: string) {
+    return new Date(date).toLocaleDateString('ru-RU', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      timeZone: 'UTC',
+    });
+  }
+  change() {
+    this.text.set('');
+    this.message.set('');
+    this.reset.emit();
+    afterNextRender(() => this.focus(), { injector: this.injector });
+  }
+  submit() {
+    if (!this.valid() || this.text().trim()) return;
+    this.message.set('');
+    this.check.emit({ blockId: this.block(), maxDelayMinutes: this.limit(), bufferMinutes: this.buffer() });
+  }
+  pick(delay: number) {
+    const result = this.review();
+    if (!result || this.chosen() || this.text().trim() || !this.details()?.offers.some((o) => o.delay === delay))
+      return;
+    if (result.response.meeting?.selectedDelay === delay) this.choose.emit();
+    else this.check.emit({ ...result.request, delayMinutes: delay });
+  }
+  parse() {
+    if (this.chosen()) return;
+    const text = this.text().trim();
+    const intent = meetingIntent(text, this.entries(), this.prior(), this.draft(), this.block());
+    if (intent) {
+      if (this.review()) this.change();
+      this.block.set(intent.blockId);
+      if (intent.limit !== undefined) this.limit.set(intent.limit);
+      this.message.set('Проверьте выбранную встречу, предел и запас перед расчётом.');
+      this.text.set('');
+      return;
+    }
+    const agreed = /^(?:давай с запасом\. )?с коллегами договорился на (\d\d:\d\d)[.!]?$/iu.exec(text);
+    const offer = this.details()?.offers.find((o) => o.start === agreed?.[1]);
+    if (offer && (offer.buffer > 0 || !/^давай с запасом/iu.test(text))) {
+      this.text.set('');
+      this.message.set('');
+      this.pick(offer.delay);
+      return;
+    }
+    this.message.set(
+      'Не удалось сопоставить просьбу с условиями или проверенным временем. Уточните её или отмените ввод.',
+    );
+  }
+}

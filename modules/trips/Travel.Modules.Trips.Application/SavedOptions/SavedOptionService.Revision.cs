@@ -95,7 +95,7 @@ public sealed partial class SavedOptionService
             if (checkedSource.IsError)
                 return checkedSource.Errors;
             var (current, prior) = checkedSource.Value;
-            var entries = source.Resolve(current);
+            var entries = source.PlannedBlocks(current);
             if (
                 entries.IsError
                 || !entries.Value.SequenceEqual(selected.Decisions?.HotelBlocks ?? [])
@@ -114,7 +114,11 @@ public sealed partial class SavedOptionService
                 source.EventBlockId,
                 eventId,
                 prior.Preview.Option!.HotelEvent,
-                option
+                option,
+                source,
+                selected.Decisions,
+                prior.Preview.Option,
+                prior.Decisions
             );
             if (planned.IsError)
                 return planned.Errors;

@@ -74,8 +74,32 @@ public static class OptionPlanner
             return Unavailable;
         if (rebuild is not null && (!comparing || !rebuild.ValidFor(brief, facts, catalogue)))
             return TripErrors.InvalidInput;
+        if (rebuild?.Search is { } search)
+            return search.Find(
+                rebuild,
+                walk =>
+                    Calculate(brief, facts, asOfUtc, catalogue, comparing, cancellationToken, walk),
+                Response(facts, asOfUtc, catalogue, "noMatch", ["calendarConflict"]),
+                cancellationToken
+            );
+        return Calculate(brief, facts, asOfUtc, catalogue, comparing, cancellationToken, rebuild);
+    }
+
+    private static ErrorOr<RankedTripOptions> Calculate(
+        TripBrief brief,
+        ValidatedItineraryFacts facts,
+        DateTimeOffset asOfUtc,
+        OptionCatalogue catalogue,
+        bool comparing,
+        CancellationToken cancellationToken,
+        WalkRebuild? rebuild
+    )
+    {
+        var december = catalogue.Version == DecemberTestingCatalogue.Version;
         if (rebuild is not null && HotelBlock.Overlap(rebuild.Appointments))
-            return new RankedTripOptions(Response("noMatch", ["calendarConflict"]));
+            return new RankedTripOptions(
+                Response(facts, asOfUtc, catalogue, "noMatch", ["calendarConflict"])
+            );
         var flights = catalogue
             .Flights.Where(f =>
                 (rebuild is null || f.Id == rebuild.FlightId) && OptionSchedule.Matches(f, brief)
@@ -92,7 +116,7 @@ public static class OptionPlanner
         if (hotels.Length == 0)
             reasons.Add("hotelUnavailable");
         if (reasons.Count > 0)
-            return new RankedTripOptions(Response("noMatch", reasons));
+            return new RankedTripOptions(Response(facts, asOfUtc, catalogue, "noMatch", reasons));
 
         var walks = new OptionWalks(brief, facts, asOfUtc, december);
         var poiById = facts.Pois.ToDictionary(poi => poi.Id);
@@ -166,7 +190,7 @@ public static class OptionPlanner
                 reasons.Add("budgetExceeded");
             if (missingWalks)
                 reasons.Add("noWalks");
-            return new RankedTripOptions(Response("noMatch", reasons));
+            return new RankedTripOptions(Response(facts, asOfUtc, catalogue, "noMatch", reasons));
         }
         var ranked = candidates
             .OrderByDescending(c => c.Option.CoveredInterests.Count)
@@ -215,31 +239,34 @@ public static class OptionPlanner
                 cancellationToken,
                 rebuild
             )
-                ? Response("option", [], option)
+                ? Response(facts, asOfUtc, catalogue, "option", [], option)
                 : null;
         }
-
-        TripOptionPreview Response(
-            string outcome,
-            IReadOnlyList<string> details,
-            TripOption? option = null
-        ) =>
-            new(
-                outcome,
-                details,
-                catalogue.Version,
-                TripOptionPreview.Policy,
-                asOfUtc,
-                facts.DatasetId,
-                facts.Version,
-                facts.DatasetHash,
-                TripOptionPreview.Credits,
-                catalogue.Version == DecemberTestingCatalogue.Version
-                    ? DecemberTestingCatalogue.DataUrl
-                    : SaintPetersburgOutdoorV1.DataUrl,
-                option
-            );
     }
+
+    private static TripOptionPreview Response(
+        ValidatedItineraryFacts facts,
+        DateTimeOffset asOfUtc,
+        OptionCatalogue catalogue,
+        string outcome,
+        IReadOnlyList<string> details,
+        TripOption? option = null
+    ) =>
+        new(
+            outcome,
+            details,
+            catalogue.Version,
+            TripOptionPreview.Policy,
+            asOfUtc,
+            facts.DatasetId,
+            facts.Version,
+            facts.DatasetHash,
+            TripOptionPreview.Credits,
+            catalogue.Version == DecemberTestingCatalogue.Version
+                ? DecemberTestingCatalogue.DataUrl
+                : SaintPetersburgOutdoorV1.DataUrl,
+            option
+        );
 
     internal static bool Available(ValidatedItineraryFacts facts, DateTimeOffset asOf) =>
         asOf.Offset == TimeSpan.Zero

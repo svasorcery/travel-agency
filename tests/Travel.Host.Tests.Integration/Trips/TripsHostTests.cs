@@ -205,6 +205,44 @@ public sealed class TripsHostTests
             .GetString()
             .ShouldBe("uuid");
         source.GetProperty("walkAfterBlockId").GetProperty("format").GetString().ShouldBe("uuid");
+        var flexibility = Deref(source.GetProperty("flexibility")).GetProperty("properties");
+        flexibility.GetProperty("blockId").GetProperty("format").GetString().ShouldBe("uuid");
+        flexibility
+            .EnumerateObject()
+            .Select(p => p.Name)
+            .Order()
+            .ShouldBe(["blockId", "bufferMinutes", "delayMinutes", "maxDelayMinutes"]);
+        var rebuildOutcomes = Resolve(rebuild.GetProperty("responses").GetProperty("200"))
+            .GetProperty("oneOf");
+        foreach (var index in new[] { 0, 1 })
+        {
+            var advice = Deref(
+                    rebuildOutcomes[index].GetProperty("properties").GetProperty("meeting")
+                )
+                .GetProperty("properties");
+            advice
+                .EnumerateObject()
+                .Select(p => p.Name)
+                .Order()
+                .ShouldBe([
+                    "bufferedDelay",
+                    "leaveMinute",
+                    "minimumDelay",
+                    "quarterDelay",
+                    "returnMinute",
+                    "selectedDelay",
+                    "stops",
+                    "suggestedDelay",
+                ]);
+            Deref(advice.GetProperty("stops").GetProperty("items"))
+                .GetProperty("properties")
+                .TryGetProperty("title", out _)
+                .ShouldBeTrue();
+        }
+        rebuildOutcomes[2]
+            .GetProperty("properties")
+            .TryGetProperty("meeting", out _)
+            .ShouldBeFalse();
         Resolve(rebuild.GetProperty("responses").GetProperty("200"))
             .GetProperty("oneOf")[0]
             .GetProperty("properties")
@@ -227,6 +265,7 @@ public sealed class TripsHostTests
         foreach (var variant in variants)
         {
             variant.GetProperty("additionalProperties").GetBoolean().ShouldBeFalse();
+            variant.GetProperty("properties").TryGetProperty("meeting", out _).ShouldBeFalse();
             var items = variant.GetProperty("properties").GetProperty("items");
             var card = items.GetProperty("items");
             card.GetProperty("required")

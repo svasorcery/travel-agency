@@ -111,7 +111,9 @@ internal static class OptionSchedule
         if (after is not null)
             cursor = Math.Max(cursor, after.Appointment.EndMinute);
         foreach (
-            var item in request.Appointments.Where(a => a.Date == date).OrderBy(a => a.StartMinute)
+            var item in request
+                .WalkBoundaries.Where(a => a.Date == date)
+                .OrderBy(a => a.StartMinute)
         )
         {
             var end = Math.Min(bounds.End, item.StartMinute);

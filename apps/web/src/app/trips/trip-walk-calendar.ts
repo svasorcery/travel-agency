@@ -41,11 +41,11 @@ export function laterWalk(text: string, draft: WalkDraft, options: WalkingOption
   };
 }
 
-function minute(text: string) {
+export function minute(text: string) {
   return Number(text.slice(0, 2)) * 60 + Number(text.slice(3, 5));
 }
 
-function clock(value: number) {
+export function clock(value: number) {
   return [Math.floor(value / 60), value % 60].map((n) => String(n).padStart(2, '0')).join(':');
 }
 
