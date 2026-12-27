@@ -78,7 +78,7 @@
     <p>Календарь не изменён. @if(info?.selected){Сохранение потребует отдельного подтверждения.}</p>
     <div class="buttons">
       <button id="meeting-edit" type="button" (click)="change()">Изменить предел или запас</button>
-      <button id="meeting-cancel" type="button" (click)="cancel.emit()">Оставить всё как было</button>
+      <button id="meeting-cancel" type="button" (click)="returnRequested.emit()">Оставить всё как было</button>
     </div>
   }
   @if(!chosen()){

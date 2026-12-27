@@ -85,7 +85,7 @@
         }
         @if(canMove()){
           <app-trip-meeting [entries]="marked()" [draft]="s.draft" [prior]="original" [brief]="s.plan.brief" [review]="s.meeting" [chosen]="!!s.draft.candidate"
-            (check)="suggest($event)" (choose)="chooseMeeting()" (reset)="resetMeeting()" (cancel)="close()"/>
+            (check)="suggest($event)" (choose)="chooseMeeting()" (editRequested)="resetMeeting()" (returnRequested)="close()"/>
         }
       </fieldset>
       @if(s.meeting && s.draft.candidate && !s.draft.candidate.selection){<p role="status">Сохранение недоступно. Проверьте условия ещё раз.</p>}

@@ -33,8 +33,8 @@ export class TripMeetingComponent {
   readonly review = input<MeetingReview>();
   readonly chosen = input(false);
   readonly check = output<TripMeetingFlexibility>();
-  readonly reset = output<void>();
-  readonly cancel = output<void>();
+  readonly editRequested = output<void>();
+  readonly returnRequested = output<void>();
   readonly choose = output<void>();
   readonly choices = computed(() => this.entries().filter((b) => !b.walkAfter));
   readonly excluded = computed(() =>
@@ -89,7 +89,7 @@ export class TripMeetingComponent {
   change() {
     this.text.set('');
     this.message.set('');
-    this.reset.emit();
+    this.editRequested.emit();
     afterNextRender(() => this.focus(), { injector: this.injector });
   }
   submit() {
