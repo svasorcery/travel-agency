@@ -429,13 +429,65 @@ function optionEnvelope(
     selection: { tripId: tripGuid(s['tripId']), expiresAtUtc: instant(s['expiresAtUtc'], true), selectionToken: token },
   };
 }
+export interface TripMeetingFlexibility {
+  blockId: string;
+  maxDelayMinutes: number;
+  bufferMinutes: number;
+  delayMinutes?: number;
+}
+
+function meetingAdvice(value: unknown, flex: TripMeetingFlexibility, success: boolean) {
+  const v = tripRecord(value, [
+    'leaveMinute',
+    'returnMinute',
+    'minimumDelay',
+    'quarterDelay',
+    'bufferedDelay',
+    'suggestedDelay',
+    'selectedDelay',
+    'stops',
+  ]);
+  const stops = list(v['stops'], 4, stop);
+  const leaveMinute = number(v['leaveMinute'], 1079, 600);
+  const returnMinute = number(v['returnMinute'], 1080, leaveMinute + 1);
+  // Only the fictional comparison has this contract and both hotel walks take 20 minutes.
+  if (!stops.length || endOfStops(stops, leaveMinute + 20, new Set()) !== returnMinute - 20) return fail();
+  const minimumDelay = number(v['minimumDelay'], 1439);
+  const delay = (key: string) => (v[key] === null ? null : number(v[key], 1439, minimumDelay));
+  const quarterDelay = delay('quarterDelay'),
+    bufferedDelay = delay('bufferedDelay'),
+    suggestedDelay = delay('suggestedDelay'),
+    selectedDelay = delay('selectedDelay');
+  const recommended = [suggestedDelay, bufferedDelay].find((d) => d !== null && d <= flex.maxDelayMinutes) ?? null;
+  if (
+    success !== (selectedDelay !== null) ||
+    (flex.delayMinutes === undefined && selectedDelay !== recommended) ||
+    (suggestedDelay !== null && (quarterDelay === null || suggestedDelay < quarterDelay)) ||
+    (suggestedDelay !== null && (bufferedDelay === null || suggestedDelay < bufferedDelay)) ||
+    (flex.bufferMinutes === 0 && (bufferedDelay !== minimumDelay || suggestedDelay !== quarterDelay)) ||
+    (selectedDelay !== null &&
+      (bufferedDelay === null ||
+        selectedDelay < bufferedDelay ||
+        selectedDelay > flex.maxDelayMinutes ||
+        (flex.delayMinutes !== undefined && selectedDelay !== flex.delayMinutes)))
+  )
+    return fail();
+  return { leaveMinute, returnMinute, minimumDelay, quarterDelay, bufferedDelay, suggestedDelay, selectedDelay, stops };
+}
+export type TripMeetingAdvice = ReturnType<typeof meetingAdvice>;
+
 export function decodeTripComparison(
   raw: string,
   brief: TripBrief,
   discovery: TripComparisonAvailability,
   expectedEvent?: TripHotelEvent,
+  flexibility?: TripMeetingFlexibility,
 ) {
-  const v = tripRecord(parseTripsJson(raw, 128 * 1024), ['outcome', 'reasons', 'items']);
+  const v = tripRecord(
+    parseTripsJson(raw, 128 * 1024),
+    ['outcome', 'reasons', 'items'],
+    flexibility ? ['meeting'] : [],
+  );
   const outcome = oneOf(v['outcome'], ['options', 'noMatch', 'unsupported'] as const);
   const reasons = list(v['reasons'], 8, (r) =>
     outcome === 'unsupported' ? oneOf(r, unsupportedReasons) : oneOf(r, noMatchReasons),
@@ -476,7 +528,21 @@ export function decodeTripComparison(
       first.selection.selectionToken === second.selection.selectionToken)
   )
     return fail();
-  return { outcome, reasons, items };
+  if (
+    flexibility &&
+    (discovery.profileId !== 'compare-spb-options' ||
+      items.length > 1 ||
+      (outcome === 'options' && !v['meeting']) ||
+      (v['meeting'] !== undefined &&
+        outcome !== 'options' &&
+        (outcome !== 'noMatch' || reasons.length !== 1 || reasons[0] !== 'calendarConflict')))
+  )
+    return fail();
+  const meeting =
+    flexibility && v['meeting'] !== undefined
+      ? meetingAdvice(v['meeting'], flexibility, outcome === 'options')
+      : undefined;
+  return { outcome, reasons, items, ...(meeting ? { meeting } : {}) };
 }
 export type TripComparison = ReturnType<typeof decodeTripComparison>;
 
@@ -709,25 +775,30 @@ function validHistoricalDays(days: HistoricalOption['days']): boolean {
       continue;
     }
     if (!day.windowStart || !day.windowEnd) return false;
-    let cursor = minute(day.windowStart);
-    for (const [index, stop] of day.stops.entries()) {
-      const start = minute(stop.start),
-        end = minute(stop.end);
-      if (
-        !historicalId(stop.id) ||
-        visited.has(stop.id) ||
-        (stop.incomingEdgeId !== null && !historicalId(stop.incomingEdgeId)) ||
-        (index === 0) !== (stop.incomingEdgeId === null) ||
-        (index === 0 && stop.walkFromPreviousMinutes !== 0) ||
-        start < cursor + stop.walkFromPreviousMinutes ||
-        end - start !== stop.dwellMinutes ||
-        stop.end > day.windowEnd
-      )
-        return false;
-      visited.add(stop.id);
-      cursor = end;
-    }
-    if (day.programmeMinutes !== cursor - minute(day.windowStart)) return false;
+    const end = endOfStops(day.stops, minute(day.windowStart), visited);
+    if (end === null || end > minute(day.windowEnd) || day.programmeMinutes !== end - minute(day.windowStart))
+      return false;
   }
   return visited.size > 0;
+}
+
+function endOfStops(stops: ReturnType<typeof stop>[], cursor: number, visited: Set<string>): number | null {
+  const minute = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+  for (const [index, stop] of stops.entries()) {
+    const start = minute(stop.start),
+      end = minute(stop.end);
+    if (
+      !historicalId(stop.id) ||
+      visited.has(stop.id) ||
+      (stop.incomingEdgeId !== null && !historicalId(stop.incomingEdgeId)) ||
+      (index === 0) !== (stop.incomingEdgeId === null) ||
+      (index === 0 && stop.walkFromPreviousMinutes !== 0) ||
+      start < cursor + stop.walkFromPreviousMinutes ||
+      end - start !== stop.dwellMinutes
+    )
+      return null;
+    visited.add(stop.id);
+    cursor = end;
+  }
+  return cursor;
 }

@@ -30,7 +30,11 @@ public static class PlanRevision
         Guid? previousBlock,
         Guid? newBlock,
         HotelAppointment? original,
-        TripOption? next
+        TripOption? next,
+        RebuildSource? source = null,
+        WalkDecisions? decisions = null,
+        TripOption? previousOption = null,
+        WalkDecisions? previousDecisions = null
     )
     {
         var updating = id == plan.TripId;
@@ -43,6 +47,62 @@ public static class PlanRevision
             .ToArray();
         if (next is not null)
         {
+            if (source?.Flexibility is { } flex)
+            {
+                if (
+                    previousOption is null
+                    || decisions?.HotelBlocks is not { } marks
+                    || flex.DelayMinutes is null
+                )
+                    return TripErrors.CalendarConflict;
+                var proposed = new WalkRebuild(
+                    next.Flight.Id,
+                    next.Hotel.Id,
+                    decisions.Pinned.Select(p => p.Id).ToArray(),
+                    decisions.Excluded.Select(p => p.Id).ToArray(),
+                    decisions.WalkDates,
+                    next.HotelEvent,
+                    source
+                );
+                var bound = proposed.BindCalendar(plan, previousOption, previousDecisions);
+                var shifted = source.PlannedBlocks(plan);
+                if (
+                    bound.IsError
+                    || shifted.IsError
+                    || !shifted.Value.SequenceEqual(marks)
+                    || !decisions.Matches(next)
+                )
+                    return TripErrors.CalendarConflict;
+                var moved = marks.Single(b => b.BlockId == flex.BlockId);
+                var walkDay = next.Days.Single(d => d.Date == moved.Date);
+                if (
+                    !MeetingSearch.PreservesProgramme(previousOption, next, moved.Date)
+                    || !bound.Value.Search!.Free(
+                        moved.Appointment.StartMinute - flex.BufferMinutes,
+                        moved.Appointment.EndMinute
+                    )
+                    || !bound.Value.Search.Allows(walkDay, marks)
+                    || moved.Appointment.StartMinute - bound.Value.Search.ReturnMinute(walkDay)
+                        < flex.BufferMinutes
+                )
+                    return TripErrors.CalendarConflict;
+                var index = moved.Date.DayNumber - plan.Brief.StartDate.DayNumber;
+                var day = days[index];
+                days[index] = day with
+                {
+                    Blocks = day
+                        .Blocks.Select(b =>
+                            b.BlockId == moved.BlockId
+                                ? b with
+                                {
+                                    StartTime = moved.Start,
+                                    EndTime = moved.End,
+                                }
+                                : b
+                        )
+                        .ToArray(),
+                };
+            }
             var appointment = next.HotelEvent;
             var old = days.SelectMany(d => d.Blocks)
                 .SingleOrDefault(b => b.BlockId == previousBlock);
@@ -104,7 +164,7 @@ public static class PlanRevision
         );
     }
 
-    private static bool Overlaps(
+    internal static bool Overlaps(
         TripBlockInput block,
         DateOnly date,
         HotelAppointment? appointment,

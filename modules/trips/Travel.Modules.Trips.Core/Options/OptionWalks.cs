@@ -85,6 +85,8 @@ internal sealed class OptionWalks(
                     )
                 );
             }
+            if (request.Search is { } search)
+                routes.RemoveAll(day => !search.Allows(day, request.HotelBlocks));
             if (routes.Count == 0)
                 return null;
             choices[index] = routes;
@@ -111,7 +113,8 @@ internal sealed class OptionWalks(
                         && missing - day.Stops.Count(s => required.Contains(s.Id))
                             <= remainingCapacity[index + 1];
                 })
-                .OrderByDescending(day => day.Stops.Count > 0)
+                .OrderBy(day => request.Search?.ReturnMinute(day) ?? 0)
+                .ThenByDescending(day => day.Stops.Count > 0)
                 .ThenByDescending(day =>
                     brief.Interests.Count(i =>
                         !covered.Contains(i) && day.Stops.Any(s => pois[s.Id].Tags.Contains(i))

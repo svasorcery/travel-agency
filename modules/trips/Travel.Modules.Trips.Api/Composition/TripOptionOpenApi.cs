@@ -51,12 +51,15 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
                 Properties = output.Properties,
                 Required = new HashSet<string> { "preview", "selection" },
             };
+            var meeting = rebuild
+                ? await context.GetOrCreateSchemaAsync(typeof(MeetingAdvice), cancellationToken: ct)
+                : null;
             successSchema = new OpenApiSchema
             {
                 OneOf =
                 [
-                    ComparisonOutcome("options", item, rebuild),
-                    ComparisonOutcome("noMatch", item),
+                    ComparisonOutcome("options", item, meeting),
+                    ComparisonOutcome("noMatch", item, meeting),
                     ComparisonOutcome("unsupported", item),
                 ],
             };
@@ -165,7 +168,7 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
                     save
                         ? "Owner-bound selection, optional title, walking dates and whole-trip estimates. A revision-bound selection requires only revisionAction (apply or copy) and selectionToken. Maximum 128 KiB."
                     : rebuild
-                        ? "Brief and walk constraints. Without walk.source supply a hotelEvent or a place. A saved journey may omit both with walk.source containing tripId, revision as a decimal string and optional eventBlockId. For saved fictional plans hotelBlockIds can name 1–24 distinct timed manual blocks at the hotel. Optional walkAfterBlockId requires a walk that day after one of those blocks. Use up to 24 distinct places and 3 walking dates. A hotelEvent has a date, local start and end (HH:mm), and kind (call, meeting or personal). Maximum 4096 UTF-8 bytes."
+                        ? "Brief and walk constraints. Without walk.source supply a hotelEvent or a place. A saved journey may omit both with walk.source containing tripId, revision as a decimal string and optional eventBlockId. For saved fictional plans hotelBlockIds can name 1–24 distinct timed manual blocks at the hotel. Optional walkAfterBlockId requires a walk that day after one of those blocks. Optional source.flexibility specifies a different marked blockId, maxDelayMinutes, bufferMinutes and optional exact delayMinutes (whole minutes 0–1439). Meeting advice includes the checked stops, local departure and return minutes since midnight, and delays from the original start. The buffer must be free immediately before the meeting. Use up to 24 distinct places and 3 walking dates. A hotelEvent has a date, local start and end (HH:mm), and kind (call, meeting or personal). Maximum 4096 UTF-8 bytes."
                     : "Current unsaved structured brief; maximum 4096 UTF-8 bytes.",
                 Content = new Dictionary<string, OpenApiMediaType>
                 {
@@ -197,11 +200,11 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
     private static OpenApiSchema ComparisonOutcome(
         string outcome,
         IOpenApiSchema item,
-        bool rebuild = false
+        IOpenApiSchema? meeting = null
     )
     {
         var success = outcome == "options";
-        return new OpenApiSchema
+        var schema = new OpenApiSchema
         {
             Type = JsonSchemaType.Object,
             AdditionalPropertiesAllowed = false,
@@ -225,9 +228,12 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
                     Type = JsonSchemaType.Array,
                     Items = item,
                     MinItems = success ? 1 : 0,
-                    MaxItems = success ? (rebuild ? 1 : 2) : 0,
+                    MaxItems = success ? (meeting is not null ? 1 : 2) : 0,
                 },
             },
         };
+        if (meeting is not null)
+            schema.Properties["meeting"] = meeting;
+        return schema;
     }
 }

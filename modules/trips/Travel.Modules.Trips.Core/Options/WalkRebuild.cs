@@ -9,7 +9,8 @@ public sealed record RebuildSource(
     string Revision,
     Guid? EventBlockId = null,
     IReadOnlyList<Guid>? HotelBlockIds = null,
-    Guid? WalkAfterBlockId = null
+    Guid? WalkAfterBlockId = null,
+    MeetingFlexibility? Flexibility = null
 )
 {
     public bool IsValid() =>
@@ -24,6 +25,14 @@ public sealed record RebuildSource(
             )
         )
         && (WalkAfterBlockId is null || HotelBlockIds?.Contains(WalkAfterBlockId.Value) == true)
+        && (
+            Flexibility is null
+            || (
+                Flexibility.IsValid()
+                && HotelBlockIds?.Contains(Flexibility.BlockId) == true
+                && Flexibility.BlockId != WalkAfterBlockId
+            )
+        )
         && long.TryParse(
             Revision,
             System.Globalization.NumberStyles.None,
@@ -64,6 +73,16 @@ public sealed record RebuildSource(
             .ThenBy(b => b.Start, StringComparer.Ordinal)
             .ToArray();
         return entries.Length == HotelBlockIds.Count ? entries : TripErrors.InvalidInput;
+    }
+
+    public ErrorOr<HotelBlock[]> PlannedBlocks(TripPlan plan)
+    {
+        var entries = Resolve(plan);
+        if (entries.IsError || Flexibility is null)
+            return entries;
+        if (Flexibility.DelayMinutes is not { } delay)
+            return TripErrors.InvalidInput;
+        return Flexibility.Shift(entries.Value, delay);
     }
 
     public override string ToString() => nameof(RebuildSource);
@@ -125,17 +144,48 @@ public sealed record WalkRebuild(
 
     internal IReadOnlyList<HotelBlock> HotelBlocks { get; private init; } = [];
 
-    public ErrorOr<WalkRebuild> BindCalendar(TripPlan plan)
+    internal MeetingSearch? Search { get; private init; }
+
+    public ErrorOr<WalkRebuild> BindCalendar(
+        TripPlan plan,
+        TripOption? prior = null,
+        WalkDecisions? decisions = null
+    )
     {
         if (Source is null)
             return TripErrors.InvalidInput;
-        return Source.Resolve(plan).Then(blocks => this with { HotelBlocks = blocks });
+        var entries = Source.Resolve(plan);
+        if (entries.IsError)
+            return entries.Errors;
+        var bound = this with { HotelBlocks = entries.Value };
+        if (Source.Flexibility is not { } flex)
+            return bound;
+        if (prior is null || !MeetingSearch.Preserves(plan, prior, decisions, bound))
+            return TripErrors.CalendarConflict;
+        return bound with
+        {
+            Search = new MeetingSearch(
+                plan,
+                prior,
+                entries.Value.Single(b => b.BlockId == flex.BlockId),
+                Source
+            ),
+        };
     }
+
+    internal WalkRebuild AtDelay(int delay) =>
+        this with
+        {
+            HotelBlocks = Source!.Flexibility!.Shift(HotelBlocks, delay).Value,
+        };
 
     internal IEnumerable<HotelAppointment> Appointments =>
         HotelBlocks
             .Select(block => block.Appointment)
             .Concat(HotelEvent is null ? [] : [HotelEvent]);
+
+    internal IEnumerable<HotelAppointment> WalkBoundaries =>
+        Search is null ? Appointments : Appointments.Concat(Search.Unmarked);
 
     public override string ToString() => nameof(WalkRebuild);
 
@@ -151,6 +201,7 @@ public sealed record WalkRebuild(
             || WalkDates is null
             || Pinned.Count + Excluded.Count > MaximumPlaces
             || (Pinned.Count + Excluded.Count == 0 && HotelEvent is null && Source is null)
+            || (Source?.Flexibility is not null && Search is null)
             || !HotelBlock.MatchesSource(HotelBlocks, Source)
             || (Source is not null && (!Source.IsValid() || catalogue.Version != "C"))
             || (

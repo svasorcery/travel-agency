@@ -798,6 +798,110 @@ public sealed class TripOptionPlannerTests
     }
 
     [Fact]
+    public void Flexible_start_respects_an_unmarked_later_entry_and_never_rounds_through_it()
+    {
+        var input = Input with { StartDate = new(2026, 10, 31), EndDate = new(2026, 11, 1) };
+        var first = Guid.NewGuid();
+        var last = Guid.NewGuid();
+        var id = Guid.NewGuid();
+        var owner = OwnerIdentity.Create("https://example.test", Guid.NewGuid()).Value;
+        var brief = TripBrief.Create(input).Value;
+        var catalogue = FictionalOptionCatalogue.For("C", brief);
+        var ct = TestContext.Current.CancellationToken;
+        var walk = new WalkRebuild(
+            "RT5",
+            "H4",
+            ["p0"],
+            Facts.Pois.Select(p => p.Id).Where(p => p != "p0").ToArray(),
+            [input.StartDate]
+        );
+        RankedTripOptions Run(WalkRebuild request) =>
+            OptionPlanner.Rank(brief, Facts, AsOf, catalogue, true, ct, request).Value;
+        var original = Run(walk);
+        var source = new RebuildSource(
+            id,
+            "1",
+            HotelBlockIds: [first, last],
+            WalkAfterBlockId: first,
+            Flexibility: new(last, 120, 3)
+        );
+        WalkRebuild Bind(
+            string busy,
+            int? delay = null,
+            string until = "23:59",
+            int buffer = 3,
+            WalkDecisions? saved = null
+        )
+        {
+            var day = new TripDayInput(
+                input.StartDate,
+                [
+                    new(first, "Before", null, "14:30", "15:30"),
+                    new(last, "Flexible", null, "16:00", "18:00"),
+                    new(Guid.NewGuid(), "Other", null, busy, until),
+                ]
+            );
+            var plan = TripPlan.Create(id, owner, "Weekend", input, AsOf, initialDay: day).Value;
+            var request = walk with
+            {
+                Source = source with { Flexibility = new(last, 120, buffer, delay) },
+            };
+            return request
+                .BindCalendar(plan, original.First.Option, saved ?? original.Decisions)
+                .Value;
+        }
+        // One 30-minute visit and two 20-minute journeys, unlike the real package.
+        var exact = Run(Bind("18:44"));
+        var advice = exact.Meeting.ShouldNotBeNull();
+        advice.ShouldBe(new MeetingAdvice(930, 1000, 40, null, 43, null, 43, advice.Stops));
+        advice.Stops.ShouldBe(exact.First.Option!.Days[0].Stops);
+        exact.Decisions!.HotelBlocks![1].End.ShouldBe("18:43");
+        Run(Bind("18:45")).Meeting!.SelectedDelay.ShouldBe(45);
+        Run(Bind("18:44", 45)).First.Option.ShouldBeNull();
+        Run(Bind("18:42")).Meeting!.BufferedDelay.ShouldBeNull();
+        Run(Bind("18:39")).Meeting.ShouldBeNull();
+        Run(Bind("18:39")).First.Option.ShouldBeNull();
+
+        // The meeting can start at 17:00, but 16:40–17:00 is already occupied.
+        var interrupted = Run(Bind("16:40", until: "17:00", buffer: 15));
+        interrupted.Meeting!.MinimumDelay.ShouldBe(60);
+        interrupted.Meeting.BufferedDelay.ShouldBe(75);
+        interrupted.Meeting.SelectedDelay.ShouldBe(75);
+        Run(Bind("16:40", 74, "17:00", 15)).First.Option.ShouldBeNull();
+        Run(Bind("16:40", 75, "17:00", 15)).First.Option.ShouldNotBeNull();
+
+        // An unmarked busy interval invalidates only the occupied part of the gap.
+        var later = Run(Bind("15:45", until: "16:00"));
+        later.Meeting!.LeaveMinute.ShouldBe(960);
+        later.Meeting.ReturnMinute.ShouldBe(1030);
+        later.Meeting.MinimumDelay.ShouldBe(70);
+        later.Decisions!.HotelBlocks!.Count.ShouldBe(2);
+
+        // The owner re-marked the same IDs after changing the workspace times.
+        var marked = original.Decisions! with
+        {
+            HotelBlocks =
+            [
+                new(first, input.StartDate, "14:30", "15:25", true),
+                new(last, input.StartDate, "17:00", "19:00", false),
+            ],
+        };
+        Run(Bind("18:44", saved: marked)).Meeting!.MinimumDelay.ShouldBe(40);
+        var stronger = original.Decisions! with
+        {
+            HotelBlocks = [new(first, input.StartDate, "14:30", "15:30", false)],
+        };
+        Run(Bind("18:44", saved: stronger)).Meeting!.LeaveMinute.ShouldBe(930);
+        (walk with { Source = source })
+            .BindCalendar(
+                TripPlan.Create(id, owner, "Weekend", input, AsOf).Value,
+                original.First.Option,
+                original.Decisions
+            )
+            .IsError.ShouldBeTrue();
+    }
+
+    [Fact]
     public void Saved_walk_uses_a_middle_gap_with_both_transfers_and_respects_after_choice()
     {
         var input = Input with { StartDate = new(2026, 10, 31), EndDate = new(2026, 11, 1) };

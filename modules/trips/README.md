@@ -213,6 +213,25 @@ entries still veto collisions. No location is inferred from free text.
 Protected `decisions.hotelBlocks` retain the IDs, dates, times and
 `walkAfter` choice. The editor restores only unchanged intervals.
 Flight, stay and price facts are derived from the catalogue.
+
+For one later manual meeting, `source.flexibility` carries a marked
+`blockId` distinct from the walk-after anchor, `maxDelayMinutes` and
+`bufferMinutes`. Whole minutes run from 0 to 1439. Optional `delayMinutes`
+requests an exact choice within the limit. The calculation keeps the saved
+pair and visits, current calendar and other days. It can report `meeting`
+with the checked visits in route order (`stops`), departure and return as
+local minutes after midnight and feasible delays relative to the original
+start. The same visit facts explain an insufficient limit without issuing
+a selection. A null delay means that choice is unavailable.
+
+The requested buffer must be uninterrupted free time immediately before
+the meeting. A timed entry can end the walk window or delay departure even
+without a hotel mark. It never acquires a location by inference. Earlier
+marks with revised times require explicit review and selection against the
+current calendar. Only a choice meeting both bounds can receive a selection. On confirmation, the server derives both new times from the
+original ID, duration and revision and saves the revised hotel marks.
+All other calendar fields and entries survive unchanged.
+
 Source-bound selections are separate from regular creation. Existing
 `POST /api/trips/saved-options` accepts this selection with `revisionAction`
 of `copy` or `apply` only. Ordinary saves also accept verified `walkDates`

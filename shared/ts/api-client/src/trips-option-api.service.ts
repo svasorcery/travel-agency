@@ -12,6 +12,7 @@ import {
   type TripComparison,
   type TripComparisonAvailability,
   type TripHotelEvent,
+  type TripMeetingFlexibility,
   type TripOptionAvailability,
 } from './trips-option.decoder';
 
@@ -39,6 +40,7 @@ export interface TripWalkRebuild {
     eventBlockId?: string;
     hotelBlockIds?: string[];
     walkAfterBlockId?: string;
+    flexibility?: TripMeetingFlexibility;
   };
 }
 
@@ -116,7 +118,7 @@ export class TripsOptionApiService {
       timeout(5500),
       map((r): TripComparison => {
         if (r.status !== 200 || r.body === null) throw new TripsContractError();
-        const result = decodeTripComparison(r.body, brief, discovery, walk.hotelEvent);
+        const result = decodeTripComparison(r.body, brief, discovery, walk.hotelEvent, walk.source?.flexibility);
         if (result.outcome !== 'options') return result;
         const option = result.items[0]?.preview.option;
         if (

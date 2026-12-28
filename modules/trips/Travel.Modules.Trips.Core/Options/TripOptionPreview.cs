@@ -8,6 +8,7 @@ public sealed record RankedTripOptions(
 )
 {
     public WalkDecisions? Decisions { get; init; }
+    public MeetingAdvice? Meeting { get; init; }
 }
 
 public sealed record TripOptionPreview(

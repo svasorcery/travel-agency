@@ -9,6 +9,7 @@ const scopes = {
   comparison: { method: 'POST', path: /^\/api\/trips\/option-comparison$/ },
   rebuild: { method: 'POST', path: /^\/api\/trips\/option-comparison\/rebuild$/ },
   rules: { method: 'POST', path: /^\/api\/trips\/rule-based-brief\/candidate$/ },
+  'save-option': { method: 'POST', path: /^\/api\/trips\/saved-options$/ },
   'saved-option': { method: 'GET', path: tripPath('saved-option') },
   'workspace-update': { method: 'PUT', path: tripPath('workspace-v2') },
   'flight-links-update': { method: 'PATCH', path: tripPath('flight-links') },
@@ -57,6 +58,18 @@ export function observeWalkRebuildResponse<T>(page: Page, action: () => Promise<
     30_000,
     undefined,
     'rebuild',
+  );
+}
+
+/** Capture the original creation receipt before the browser navigates to the saved plan. */
+export function observeOptionSaveResponse(page: Page, action: () => Promise<unknown>) {
+  return observeOriginal<{ tripId: string }>(
+    page,
+    new URL('/api/trips/saved-options', page.url()).href,
+    action,
+    30_000,
+    undefined,
+    'save-option',
   );
 }
 
@@ -116,7 +129,8 @@ async function observeOriginal<T>(
 ): Promise<{ response: Response; body: T }> {
   const target = new URL(url);
   const { method, path } = scopes[route];
-  const maximumBytes = route === 'flight-links-update' ? 16 * 1024 : 128 * 1024;
+  const expectedStatus = route === 'save-option' ? 201 : 200;
+  const maximumBytes = route === 'save-option' ? 1024 : route === 'flight-links-update' ? 16 * 1024 : 128 * 1024;
   if (
     target.protocol !== 'http:' ||
     target.hostname !== '127.0.0.1' ||
@@ -170,7 +184,7 @@ async function observeOriginal<T>(
       responseCount !== 1 ||
       observed.request().method() !== method ||
       observed.frame() !== page.mainFrame() ||
-      observed.status() !== 200
+      observed.status() !== expectedStatus
     )
       fail();
     else resolveResponse(observed);
@@ -199,7 +213,7 @@ async function observeOriginal<T>(
               event.frameId !== frameTree.frame.id ||
               event.redirectedRequestId ||
               event.responseErrorReason ||
-              event.responseStatusCode !== 200 ||
+              event.responseStatusCode !== expectedStatus ||
               lengths.length > 1 ||
               lengths.some((header) => !/^\d+$/.test(header.value) || Number(header.value) > maximumBytes)
             )

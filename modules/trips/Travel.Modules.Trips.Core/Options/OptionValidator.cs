@@ -89,7 +89,7 @@ public static class OptionValidator
                 )
                     return false;
                 // Replay travel against every commitment independently of the gap search.
-                foreach (var appointment in rebuild.Appointments.Where(a => a.Date == date))
+                foreach (var appointment in rebuild.WalkBoundaries.Where(a => a.Date == date))
                 {
                     if (last + back.Value <= appointment.StartMinute)
                         returnToHotel = Math.Min(returnToHotel, appointment.StartMinute);
