@@ -434,7 +434,63 @@ export interface TripMeetingFlexibility {
   maxDelayMinutes: number;
   bufferMinutes: number;
   delayMinutes?: number;
+  exploreMinutes?: number;
+  releasedPin?: string;
+  firstStartMinute?: number;
+  firstDurationMinutes?: number;
 }
+
+function readAlternative(value: unknown, flex: TripMeetingFlexibility) {
+  const v = tripRecord(value, [
+    'releasedPin',
+    'delayMinutes',
+    'bufferMinutes',
+    'leaveMinute',
+    'returnMinute',
+    'stops',
+    'shorter',
+  ]);
+  const releasedPin = v['releasedPin'] === null ? null : tripText(v['releasedPin'], 64);
+  const delayMinutes = number(v['delayMinutes'], flex.maxDelayMinutes);
+  const bufferMinutes = number(v['bufferMinutes'], 1439);
+  const leaveMinute = number(v['leaveMinute'], 1079, 600);
+  const returnMinute = number(v['returnMinute'], 1080, leaveMinute + 1);
+  const stops = list(v['stops'], 4, stop);
+  if (
+    !stops.length ||
+    endOfStops(stops, leaveMinute + 20, new Set()) !== returnMinute - 20 ||
+    (releasedPin === null) !== (v['shorter'] !== null)
+  )
+    return fail();
+  let shorter = null;
+  if (releasedPin !== null) {
+    if (!historicalId(releasedPin) || stops.length !== 1 || stops[0].id === releasedPin) return fail();
+  } else {
+    const s = tripRecord(v['shorter'], [
+      'earliestStart',
+      'latestStart',
+      'startMinute',
+      'durationMinutes',
+      'originalStartBuffer',
+    ]);
+    const durationMinutes = number(s['durationMinutes'], 1439, 1);
+    const earliestStart = number(s['earliestStart'], 1439);
+    const latestStart = number(s['latestStart'], 1439 - durationMinutes, earliestStart);
+    const startMinute = number(s['startMinute'], latestStart, earliestStart);
+    const originalStartBuffer = s['originalStartBuffer'] === null ? null : number(s['originalStartBuffer'], 1439);
+    if (
+      durationMinutes !== flex.exploreMinutes ||
+      startMinute + durationMinutes > leaveMinute ||
+      latestStart + durationMinutes + 40 + stops.reduce((total, s) => total + s.dwellMinutes, 0) > 1080 ||
+      bufferMinutes < flex.bufferMinutes
+    )
+      return fail();
+    shorter = { earliestStart, latestStart, startMinute, durationMinutes, originalStartBuffer };
+  }
+  if (returnMinute + bufferMinutes >= 1440) return fail();
+  return { releasedPin, delayMinutes, bufferMinutes, leaveMinute, returnMinute, stops, shorter };
+}
+export type TripWalkAlternative = ReturnType<typeof readAlternative>;
 
 function meetingAdvice(value: unknown, flex: TripMeetingFlexibility, success: boolean) {
   const v = tripRecord(value, [
@@ -472,6 +528,7 @@ function meetingAdvice(value: unknown, flex: TripMeetingFlexibility, success: bo
         (flex.delayMinutes !== undefined && selectedDelay !== flex.delayMinutes)))
   )
     return fail();
+  if (flex.releasedPin && (stops.length !== 1 || stops[0].id === flex.releasedPin)) return fail();
   return { leaveMinute, returnMinute, minimumDelay, quarterDelay, bufferedDelay, suggestedDelay, selectedDelay, stops };
 }
 export type TripMeetingAdvice = ReturnType<typeof meetingAdvice>;
@@ -486,7 +543,7 @@ export function decodeTripComparison(
   const v = tripRecord(
     parseTripsJson(raw, 128 * 1024),
     ['outcome', 'reasons', 'items'],
-    flexibility ? ['meeting'] : [],
+    flexibility?.exploreMinutes !== undefined ? ['meeting', 'alternatives'] : flexibility ? ['meeting'] : [],
   );
   const outcome = oneOf(v['outcome'], ['options', 'noMatch', 'unsupported'] as const);
   const reasons = list(v['reasons'], 8, (r) =>
@@ -542,7 +599,20 @@ export function decodeTripComparison(
     flexibility && v['meeting'] !== undefined
       ? meetingAdvice(v['meeting'], flexibility, outcome === 'options')
       : undefined;
-  return { outcome, reasons, items, ...(meeting ? { meeting } : {}) };
+  const alternatives =
+    !flexibility || v['alternatives'] === undefined
+      ? undefined
+      : list(v['alternatives'], 3, (item) => readAlternative(item, flexibility));
+  if (
+    alternatives &&
+    (outcome !== 'noMatch' ||
+      reasons.length !== 1 ||
+      reasons[0] !== 'calendarConflict' ||
+      new Set(alternatives.map((a) => a.releasedPin)).size !== alternatives.length ||
+      alternatives.filter((a) => a.releasedPin !== null).length > 2)
+  )
+    return fail();
+  return { outcome, reasons, items, ...(meeting ? { meeting } : {}), ...(alternatives ? { alternatives } : {}) };
 }
 export type TripComparison = ReturnType<typeof decodeTripComparison>;
 

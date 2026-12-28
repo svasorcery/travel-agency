@@ -17,7 +17,8 @@ import {
 import { tripsExample } from '@travel/api-client/testing/trips';
 import { BehaviorSubject, of } from 'rxjs';
 import type { TravelAuthStatus } from '../auth/keycloak-session';
-import { describeMeeting, meetingIntent, meetingReview } from './trip-meeting';
+import { alternativeRequest, describeMeeting, meetingIntent, meetingReview } from './trip-meeting';
+import { TripMeetingComponent } from './trip-meeting.component';
 import { calendarConflict, laterWalk } from './trip-walk-calendar';
 import { TripsAuthService } from './trips-auth.service';
 import { TripsAvailabilityService } from './trips-availability.service';
@@ -703,6 +704,76 @@ describe('Rebuilding a saved journey', () => {
       places: 'Певческий мост → Арка Главного штаба',
       offers: [],
     });
+    const one = {
+      releasedPin: first.id,
+      delayMinutes: 30,
+      leaveMinute: 930,
+      returnMinute: 985,
+      bufferMinutes: 5,
+      stops: [{ ...meeting.stops[0], end: '16:05', dwellMinutes: 15 }],
+      shorter: null,
+    };
+    const both = {
+      releasedPin: null,
+      delayMinutes: 30,
+      leaveMinute: 885,
+      returnMinute: 969,
+      bufferMinutes: 21,
+      stops: [
+        { ...meeting.stops[0], start: '15:05', end: '15:25' },
+        { ...meeting.stops[1], start: '15:29', end: '15:49' },
+      ],
+      shorter: { earliestStart: 840, latestStart: 861, startMinute: 855, durationMinutes: 30, originalStartBuffer: 6 },
+    };
+    const review = meetingReview(
+      { ...flex, exploreMinutes: 30 },
+      { ...response, alternatives: [one, both] },
+      entries,
+      prior,
+      undefined,
+    );
+    expect(alternativeRequest(review, one)).toEqual({
+      ...flex,
+      delayMinutes: 30,
+      bufferMinutes: 5,
+      releasedPin: first.id,
+    });
+    expect(alternativeRequest(review, both)).toEqual({
+      ...flex,
+      delayMinutes: 30,
+      firstStartMinute: 855,
+      firstDurationMinutes: 30,
+    });
+    expect(() => alternativeRequest(review, { ...one, bufferMinutes: 0 })).toThrow();
+    for (const patch of [{ latestStart: 870 }, { originalStartBuffer: 15 }, { durationMinutes: 29 }]) {
+      expect(() =>
+        meetingReview(
+          { ...flex, exploreMinutes: 30 },
+          { ...response, alternatives: [{ ...both, shorter: { ...both.shorter, ...patch } }] },
+          entries,
+          prior,
+          undefined,
+        ),
+      ).toThrow();
+    }
+    expect(() =>
+      meetingReview(
+        { ...flex, exploreMinutes: 30 },
+        { ...response, alternatives: [{ ...one, bufferMinutes: 6 }] },
+        entries,
+        prior,
+        undefined,
+      ),
+    ).toThrow();
+    expect(() =>
+      meetingReview(
+        { ...flex, exploreMinutes: 30 },
+        { ...response, alternatives: [both] },
+        [...entries, { ...later, selected: false, blockId: 'third', start: '14:20', end: '14:25' }],
+        prior,
+        undefined,
+      ),
+    ).toThrow();
     const extra = { ...later, blockId: 'third', selected: false, start: '16:54', end: '17:06' };
     expect(() => meetingReview(flex, response, [...entries, extra], prior, undefined)).toThrow();
     const occupied = {
@@ -725,6 +796,90 @@ describe('Rebuilding a saved journey', () => {
       expect(() =>
         meetingReview(flex, { ...response, meeting: { ...meeting, ...patch } }, entries, prior, undefined),
       ).toThrow();
+  });
+  it('displays the actual stop count, free preparation time and consent before moving an earlier meeting', () => {
+    const prior = decodeSavedTripOption(history)?.preview.option;
+    if (!prior) throw new Error('Missing option');
+    const first = {
+      blockId: 'a',
+      title: 'Первая встреча',
+      date: brief.startDate,
+      start: '14:30',
+      end: '15:30',
+      selected: true,
+      walkAfter: true,
+    };
+    const second = { ...first, blockId: 'b', title: 'Вторая встреча', start: '16:16', end: '18:16', walkAfter: false };
+    const other = { ...second, blockId: 'c', start: '14:10', end: '14:21', selected: false };
+    const request = { blockId: 'b', maxDelayMinutes: 0, bufferMinutes: 15, exploreMinutes: 30 };
+    const choice = {
+      delayMinutes: 0,
+      bufferMinutes: 15,
+      leaveMinute: 891,
+      returnMinute: 961,
+      releasedPin: null,
+      stops: [{ ...prior.days[0].stops[0], start: '15:11', end: '15:41' }],
+      shorter: { earliestStart: 861, latestStart: 861, startMinute: 861, durationMinutes: 30, originalStartBuffer: 6 },
+    };
+    const review = meetingReview(
+      request,
+      { outcome: 'noMatch', reasons: ['calendarConflict'], items: [], alternatives: [choice] },
+      [first, second, other],
+      prior,
+      undefined,
+    );
+    TestBed.configureTestingModule({ imports: [TripMeetingComponent] });
+    const fixture = TestBed.createComponent(TripMeetingComponent);
+    for (const [key, value] of Object.entries({
+      entries: [first, second],
+      draft: { places: [], excluded: [] },
+      brief,
+      prior,
+      review,
+    }))
+      fixture.componentRef.setInput(key, value);
+    const accept = vi.fn();
+    fixture.componentInstance.acceptAlternative.subscribe(accept);
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    const card = root.querySelector('[data-compromise="shorter"]');
+    expect(card?.textContent).not.toContain('обе точки');
+    expect(card?.textContent).toContain('Подходящее начало');
+    expect(card?.textContent).toContain('Свободного времени перед встречей нет');
+    expect(card?.textContent).toContain('без изменений');
+    const button = card?.querySelector('button');
+    if (!button) throw new Error('Missing choice');
+    expect(button.disabled).toBe(true);
+    fixture.componentInstance.text.set('Первую встречу могу сократить до получаса.');
+    fixture.componentInstance.parse();
+    fixture.detectChanges();
+    expect(accept).not.toHaveBeenCalled();
+    expect(button.disabled).toBe(false);
+    button.click();
+    expect(accept).toHaveBeenCalledExactlyOnceWith(choice);
+    const sameStart = {
+      ...choice,
+      leaveMinute: 900,
+      returnMinute: 970,
+      bufferMinutes: 20,
+      shorter: { ...choice.shorter, latestStart: 870, startMinute: 870, originalStartBuffer: 20 },
+      stops: [{ ...choice.stops[0], start: '15:20', end: '15:50' }],
+    };
+    const unchanged = { ...second, start: '16:30', end: '18:30' };
+    fixture.componentRef.setInput('entries', [first, unchanged]);
+    fixture.componentRef.setInput(
+      'review',
+      meetingReview(
+        request,
+        { outcome: 'noMatch', reasons: ['calendarConflict'], items: [], alternatives: [sameStart] },
+        [first, unchanged, other],
+        prior,
+        undefined,
+      ),
+    );
+    fixture.detectChanges();
+    expect(root.textContent).toContain('Начало первой встречи можно оставить');
+    expect(root.textContent).not.toContain('нужно закончить не позднее');
   });
   it.each(['check', 'save'])(
     'discards all flexible choices on a stale %s and waits for a new baseline',

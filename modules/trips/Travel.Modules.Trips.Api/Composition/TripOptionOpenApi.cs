@@ -54,12 +54,18 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
             var meeting = rebuild
                 ? await context.GetOrCreateSchemaAsync(typeof(MeetingAdvice), cancellationToken: ct)
                 : null;
+            var concession = rebuild
+                ? await context.GetOrCreateSchemaAsync(
+                    typeof(WalkAlternative),
+                    cancellationToken: ct
+                )
+                : null;
             successSchema = new OpenApiSchema
             {
                 OneOf =
                 [
                     ComparisonOutcome("options", item, meeting),
-                    ComparisonOutcome("noMatch", item, meeting),
+                    ComparisonOutcome("noMatch", item, meeting, concession),
                     ComparisonOutcome("unsupported", item),
                 ],
             };
@@ -168,7 +174,7 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
                     save
                         ? "Owner-bound selection, optional title, walking dates and whole-trip estimates. A revision-bound selection requires only revisionAction (apply or copy) and selectionToken. Maximum 128 KiB."
                     : rebuild
-                        ? "Brief and walk constraints. Without walk.source supply a hotelEvent or a place. A saved journey may omit both with walk.source containing tripId, revision as a decimal string and optional eventBlockId. For saved fictional plans hotelBlockIds can name 1–24 distinct timed manual blocks at the hotel. Optional walkAfterBlockId requires a walk that day after one of those blocks. Optional source.flexibility specifies a different marked blockId, maxDelayMinutes, bufferMinutes and optional exact delayMinutes (whole minutes 0–1439). Meeting advice includes the checked stops, local departure and return minutes since midnight, and delays from the original start. The buffer must be free immediately before the meeting. Use up to 24 distinct places and 3 walking dates. A hotelEvent has a date, local start and end (HH:mm), and kind (call, meeting or personal). Maximum 4096 UTF-8 bytes."
+                        ? "Brief and walk constraints. Without walk.source supply a hotelEvent or a place. A saved journey may omit both with walk.source containing tripId, revision as a decimal string and optional eventBlockId. For saved fictional plans hotelBlockIds can name 1–24 distinct timed manual blocks at the hotel. Optional walkAfterBlockId requires a walk that day after one of those blocks. Optional source.flexibility specifies a different marked blockId, maxDelayMinutes, bufferMinutes and optional exact delayMinutes (whole minutes 0–1439). Optional exploreMinutes requests non-selectable alternatives on conflict for a shorter first meeting and individual pins. For an exact delay, specify either releasedPin (omit it from pinned and explicitly set the accepted bufferMinutes) or both firstStartMinute and firstDurationMinutes for the walkAfterBlockId. Meeting advice includes the checked stops, local departure and return minutes since midnight, and delays from the original start. The buffer must be free immediately before the meeting. Use up to 24 distinct places and 3 walking dates. A hotelEvent has a date, local start and end (HH:mm), and kind (call, meeting or personal). Maximum 4096 UTF-8 bytes."
                     : "Current unsaved structured brief; maximum 4096 UTF-8 bytes.",
                 Content = new Dictionary<string, OpenApiMediaType>
                 {
@@ -200,7 +206,8 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
     private static OpenApiSchema ComparisonOutcome(
         string outcome,
         IOpenApiSchema item,
-        IOpenApiSchema? meeting = null
+        IOpenApiSchema? meeting = null,
+        IOpenApiSchema? concession = null
     )
     {
         var success = outcome == "options";
@@ -234,6 +241,13 @@ internal sealed class TripOptionOpenApi : IOpenApiOperationTransformer
         };
         if (meeting is not null)
             schema.Properties["meeting"] = meeting;
+        if (concession is not null)
+            schema.Properties["alternatives"] = new OpenApiSchema
+            {
+                Type = JsonSchemaType.Array,
+                Items = concession,
+                MaxItems = 3,
+            };
         return schema;
     }
 }

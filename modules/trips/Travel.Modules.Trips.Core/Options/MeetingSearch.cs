@@ -9,14 +9,77 @@ public sealed record MeetingFlexibility(
     [property: System.Text.Json.Serialization.JsonIgnore(
         Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
     )]
-        int? DelayMinutes = null
+        int? DelayMinutes = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    )]
+        int? ExploreMinutes = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    )]
+        string? ReleasedPin = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    )]
+        int? FirstStartMinute = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    )]
+        int? FirstDurationMinutes = null
 )
 {
     public bool IsValid() =>
         BlockId != Guid.Empty
         && MaxDelayMinutes is >= 0 and < 1440
         && BufferMinutes is >= 0 and < 1440
-        && (DelayMinutes is null || DelayMinutes >= 0 && DelayMinutes <= MaxDelayMinutes);
+        && (DelayMinutes is null || DelayMinutes >= 0 && DelayMinutes <= MaxDelayMinutes)
+        && (ExploreMinutes is null || ExploreMinutes is > 0 and < 1440 && DelayMinutes is null)
+        && (
+            ReleasedPin is null
+            || ReleasedPin.Length is > 0 and <= 64
+                && DelayMinutes is not null
+                && FirstStartMinute is null
+        )
+        && (
+            (FirstStartMinute is null && FirstDurationMinutes is null)
+            || (
+                DelayMinutes is not null
+                && FirstStartMinute is >= 0 and < 1440
+                && FirstDurationMinutes is > 0 and < 1440
+                && FirstStartMinute + FirstDurationMinutes < 1440
+            )
+        );
+
+    internal ErrorOr<HotelBlock[]> AdjustFirst(HotelBlock[] entries)
+    {
+        if (FirstStartMinute is not { } start)
+            return entries;
+        var first = entries.SingleOrDefault(b => b.WalkAfter);
+        var second = entries.Single(b => b.BlockId == BlockId);
+        var duration = FirstDurationMinutes!.Value;
+        if (
+            first is null
+            || first.Date != second.Date
+            || first.Appointment.EndMinute > second.Appointment.StartMinute
+            || start > first.Appointment.StartMinute
+            || duration >= first.Appointment.EndMinute - first.Appointment.StartMinute
+        )
+            return TripErrors.CalendarConflict;
+
+        return entries
+            .Select(b =>
+                b == first
+                    ? b with
+                    {
+                        Start = StopWindow.Clock(start),
+                        End = StopWindow.Clock(start + duration),
+                    }
+                    : b
+            )
+            .OrderBy(b => b.Date)
+            .ThenBy(b => b.Start, StringComparer.Ordinal)
+            .ToArray();
+    }
 
     internal ErrorOr<HotelBlock[]> Shift(IReadOnlyList<HotelBlock> entries, int delay)
     {
@@ -52,11 +115,13 @@ public sealed record MeetingAdvice(
     IReadOnlyList<OptionStop> Stops
 );
 
-internal sealed class MeetingSearch(
+internal sealed partial class MeetingSearch(
     TripPlan plan,
     TripOption prior,
     HotelBlock meeting,
-    RebuildSource source
+    RebuildSource source,
+    WalkDecisions decisions,
+    HotelBlock? first
 )
 {
     private readonly HotelAppointment[] fixedTimes = plan
@@ -64,7 +129,11 @@ internal sealed class MeetingSearch(
         .Blocks.Where(b =>
             b.BlockId != meeting.BlockId && b.StartTime is not null && b.EndTime is not null
         )
-        .Select(b => new HotelAppointment(meeting.Date, b.StartTime!, b.EndTime!, "personal"))
+        .Select(b =>
+            b.BlockId == first?.BlockId
+                ? first.Appointment
+                : new HotelAppointment(meeting.Date, b.StartTime!, b.EndTime!, "personal")
+        )
         .ToArray();
 
     // These intervals limit departure and return. They are never saved as hotel marks.
@@ -87,11 +156,32 @@ internal sealed class MeetingSearch(
         WalkRebuild walk
     )
     {
+        var released = walk.Source?.Flexibility?.ReleasedPin;
+        if (released is not null)
+        {
+            var second = walk.HotelBlocks.Single(b =>
+                b.BlockId == walk.Source!.Flexibility!.BlockId
+            );
+            var visits = prior.Days.SingleOrDefault(d => d.Date == second.Date)?.Stops;
+            if (
+                visits is not { Count: 2 }
+                || !visits.Any(v => v.Id == released)
+                || !visits.All(v => decisions?.Pinned.Any(p => p.Id == v.Id) == true)
+                || walk.Pinned.Contains(released)
+                || walk.Excluded.Contains(released)
+                || !walk.HotelBlocks.Any(b =>
+                    b.WalkAfter
+                    && b.Date == second.Date
+                    && b.Appointment.EndMinute <= second.Appointment.StartMinute
+                )
+            )
+                return false;
+        }
         if (
             walk.FlightId != prior.Flight.Id
             || walk.HotelId != prior.Hotel.Id
             || decisions is null
-            || !decisions.Pinned.All(p => walk.Pinned.Contains(p.Id))
+            || !decisions.Pinned.All(p => p.Id == released || walk.Pinned.Contains(p.Id))
             || !decisions.Excluded.All(p => walk.Excluded.Contains(p.Id))
             || !decisions.WalkDates.All(walk.WalkDates.Contains)
             // Reapply decisions to the current timed IDs. Times come from this revision,
@@ -137,7 +227,7 @@ internal sealed class MeetingSearch(
             // unchanged date. Preserve the actual timed visits, including none.
             return day.Stops.SequenceEqual(saved.Stops);
 
-        if (day.Stops.Count == 0 || saved.Stops.Any(s => !day.Stops.Any(p => p.Id == s.Id)))
+        if (day.Stops.Count == 0 || !KeepsVisits(saved, day, source.Flexibility!.ReleasedPin))
             return false;
         var leave = HotelAppointment.Minute(day.WindowStart!) - prior.HotelToWalkMinutes;
         var back = ReturnMinute(day);
@@ -176,15 +266,34 @@ internal sealed class MeetingSearch(
         // Every route before an earlier legal start is also available before the latest one.
         // Search all complete programmes there, preferring the earliest possible return.
         var probe = calculate(request.AtDelay(legal[^1]));
-        if (probe.IsError || probe.Value.First.Option is not { } option)
+        if (probe.IsError)
             return probe;
+        // A shorter route or earlier departure can still fit even when the
+        // full walk would cross closing time. Do not invent timing advice.
+        RankedTripOptions Refusal(MeetingAdvice? advice = null) =>
+            unavailable with
+            {
+                Meeting = advice,
+                Alternatives = flex.ExploreMinutes is { } minutes
+                    ? Explore(request, calculate, legal, minutes, token)
+                    : null,
+            };
+        if (probe.Value.First.Option is not { } option)
+            // Shortening the first meeting can also remove an existing overlap
+            // with another confirmed entry. Each proposal must still pass PlanRevision.
+            return
+                flex.ExploreMinutes is not null
+                && probe.Value.First.Reasons.Any(r => r is "noWalks" or "calendarConflict")
+                ? Refusal()
+                : probe;
         // A conflict elsewhere (including an unmarked block over a flight)
         // invalidates even the explanatory minimum.
         if (
-            !PreservesProgramme(prior, option, meeting.Date)
+            !PreservesProgramme(prior, option, meeting.Date, flex.ReleasedPin)
             || plan.Days.Any(d =>
                 d.Blocks.Any(b =>
                     b.BlockId != meeting.BlockId
+                    && b.BlockId != first?.BlockId
                     && b.BlockId != request.Source.EventBlockId
                     && PlanRevision.Overlaps(
                         b.ToInput(),
@@ -231,19 +340,28 @@ internal sealed class MeetingSearch(
             day.Stops
         );
         if (selected is null)
-            return unavailable with { Meeting = advice };
+            return Refusal(advice);
         var chosen = calculate(request.AtDelay(selected.Value));
         if (chosen.IsError || chosen.Value.First.Option is not { } result)
             return chosen;
         if (
-            !PreservesProgramme(prior, result, meeting.Date)
+            !PreservesProgramme(prior, result, meeting.Date, flex.ReleasedPin)
             || !day.Stops.SequenceEqual(result.Days.Single(d => d.Date == day.Date).Stops)
         )
             return unavailable;
         return chosen.Value with { Meeting = advice };
     }
 
-    internal static bool PreservesProgramme(TripOption original, TripOption next, DateOnly date) =>
+    private static bool KeepsVisits(OptionDay original, OptionDay next, string? released) =>
+        (released is null || next.Stops.Count == 1)
+        && original.Stops.All(stop => stop.Id == released || next.Stops.Any(s => s.Id == stop.Id));
+
+    internal static bool PreservesProgramme(
+        TripOption original,
+        TripOption next,
+        DateOnly date,
+        string? released
+    ) =>
         original.Flight == next.Flight
         && original.Hotel == next.Hotel
         && original.Price.Components.SequenceEqual(next.Price.Components)
@@ -254,7 +372,7 @@ internal sealed class MeetingSearch(
                 d.Date == day.Date
                 && (
                     d.Date == date
-                        ? day.Stops.All(stop => d.Stops.Any(s => s.Id == stop.Id))
+                        ? KeepsVisits(day, d, released)
                         : d.Stops.SequenceEqual(day.Stops)
                 )
             )

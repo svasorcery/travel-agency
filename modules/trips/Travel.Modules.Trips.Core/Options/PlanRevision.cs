@@ -76,7 +76,12 @@ public static class PlanRevision
                 var moved = marks.Single(b => b.BlockId == flex.BlockId);
                 var walkDay = next.Days.Single(d => d.Date == moved.Date);
                 if (
-                    !MeetingSearch.PreservesProgramme(previousOption, next, moved.Date)
+                    !MeetingSearch.PreservesProgramme(
+                        previousOption,
+                        next,
+                        moved.Date,
+                        flex.ReleasedPin
+                    )
                     || !bound.Value.Search!.Free(
                         moved.Appointment.StartMinute - flex.BufferMinutes,
                         moved.Appointment.EndMinute
@@ -86,17 +91,23 @@ public static class PlanRevision
                         < flex.BufferMinutes
                 )
                     return TripErrors.CalendarConflict;
+                var changes = marks
+                    .Where(b =>
+                        b.BlockId == moved.BlockId
+                        || b.WalkAfter && flex.FirstStartMinute is not null
+                    )
+                    .ToDictionary(b => b.BlockId);
                 var index = moved.Date.DayNumber - plan.Brief.StartDate.DayNumber;
                 var day = days[index];
                 days[index] = day with
                 {
                     Blocks = day
                         .Blocks.Select(b =>
-                            b.BlockId == moved.BlockId
+                            changes.TryGetValue(b.BlockId, out var updated)
                                 ? b with
                                 {
-                                    StartTime = moved.Start,
-                                    EndTime = moved.End,
+                                    StartTime = updated.Start,
+                                    EndTime = updated.End,
                                 }
                                 : b
                         )

@@ -298,10 +298,14 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
     [InlineData(true, false, false)]
     [InlineData(true, true, false)]
     [InlineData(true, true, true)]
+    [InlineData(true, true, true, "late")]
+    [InlineData(true, true, true, "bridge")]
+    [InlineData(true, true, true, "shorter")]
     public async Task Saved_rebuild_copies_or_replaces_once_and_refuses_a_stale_source(
         bool calendar,
         bool flexible,
-        bool callEdited
+        bool callEdited,
+        string? compromise = null
     )
     {
         var callStart = callEdited ? "11:00" : "10:30";
@@ -324,6 +328,9 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
             ["architecture"],
             "relaxed"
         );
+        const string arch = "spb-general-staff";
+        const string bridge = "spb-pevchesky-bridge";
+        string[] pins = [arch, bridge];
         async Task<JsonElement> Proposal(
             string flight,
             string start,
@@ -336,7 +343,7 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
             {
                 ["flightId"] = flight,
                 ["hotelId"] = "H4",
-                ["pinned"] = new[] { "spb-general-staff", "spb-pevchesky-bridge" },
+                ["pinned"] = pins,
                 ["excluded"] = new[] { "spb-green-bridge" },
                 ["walkDates"] = Array.Empty<string>(),
                 ["hotelEvent"] = new
@@ -409,16 +416,18 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
                             meeting,
                             "Запись",
                             "Ручная заметка",
-                            "14:30",
-                            "15:30",
+                            compromise == "late" ? "15:45" : "14:30",
+                            compromise == "late" ? "16:45" : "15:30",
                             new("350.00", "RUB")
                         ),
                         new(
                             next,
                             "Вторая встреча",
                             "Папка",
-                            flexible ? "16:00" : "17:00",
-                            "18:00",
+                            compromise == "late" ? "17:15"
+                                : flexible ? "16:00"
+                                : "17:00",
+                            compromise == "late" ? "19:15" : "18:00",
                             new("90.00", "RUB")
                         ),
                         new(untimed, "В гостинице", "Без времени"),
@@ -482,7 +491,10 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
                     eventBlockId,
                 }
             );
-            unmarked.GetProperty("reasons")[0].GetString().ShouldBe("calendarConflict");
+            if (compromise == "late")
+                unmarked.GetProperty("outcome").GetString().ShouldBe("options");
+            else
+                unmarked.GetProperty("reasons")[0].GetString().ShouldBe("calendarConflict");
             var impossible = await Proposal(
                 "RT5",
                 "10:30",
@@ -552,6 +564,25 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
                 );
             await Proposal("RT6", "10:30", "11:30", Shift(90, 15), HttpStatusCode.Conflict);
             await Proposal("RT5", "10:00", "10:30", Shift(90, 15), HttpStatusCode.Conflict);
+            if (compromise == "late")
+            {
+                var response = await Proposal(
+                    "RT5",
+                    callStart,
+                    callEnd,
+                    Flexible(new MeetingFlexibility(next, 30, 15, ExploreMinutes: 30))
+                );
+                response.TryGetProperty("meeting", out _).ShouldBeFalse();
+                response.GetProperty("items").GetArrayLength().ShouldBe(0);
+                var choices = response.GetProperty("alternatives").EnumerateArray().ToArray();
+                choices.Length.ShouldBe(3);
+                choices.Count(a => a.GetProperty("stops").GetArrayLength() == 1).ShouldBe(2);
+                choices.All(a => a.GetProperty("returnMinute").GetInt32() <= 1065).ShouldBeTrue();
+                var half = choices.Single(a => a.GetProperty("stops").GetArrayLength() == 2);
+                half.GetProperty("shorter").GetProperty("latestStart").GetInt32().ShouldBe(936);
+                (await db.Plans.CountAsync(Ct)).ShouldBe(1);
+                return;
+            }
             var limited = await Check(30, 15);
             limited.GetProperty("items").GetArrayLength().ShouldBe(0);
             var advice = limited.GetProperty("meeting");
@@ -605,6 +636,96 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
                     .ShouldBeTrue();
             }
             source = Shift(90, 15, 75);
+            if (compromise is not null)
+            {
+                async Task<JsonElement> Try(
+                    MeetingFlexibility choice,
+                    HttpStatusCode expected = HttpStatusCode.OK
+                ) => await Proposal("RT5", callStart, callEnd, Flexible(choice), expected);
+                var explore = new MeetingFlexibility(next, 30, 15, ExploreMinutes: 30);
+                // A higher cap is not a request to move the meeting by the full amount.
+                // With a 50-minute allowance the original programme still needs 69.
+                var moreRoom = await Try(explore with { MaxDelayMinutes = 50 });
+                var adjustable = moreRoom.GetProperty("alternatives").EnumerateArray().ToArray();
+                adjustable.Length.ShouldBe(3);
+                foreach (var candidate in adjustable)
+                {
+                    var dropped = candidate.GetProperty("releasedPin").GetString();
+                    var expectedDelay =
+                        dropped == arch ? 40
+                        : dropped == bridge ? 45
+                        : 39;
+                    candidate.GetProperty("delayMinutes").GetInt32().ShouldBe(expectedDelay);
+                    candidate.GetProperty("bufferMinutes").GetInt32().ShouldBe(15);
+                }
+                var conflict = await Try(explore);
+                conflict.GetProperty("items").GetArrayLength().ShouldBe(0);
+                var choices = conflict.GetProperty("alternatives").EnumerateArray().ToArray();
+                choices.Length.ShouldBe(3);
+                foreach (
+                    var (drop, keep, back, free) in new[]
+                    {
+                        (arch, bridge, 985, 5),
+                        (bridge, arch, 990, 0),
+                    }
+                )
+                {
+                    var item = choices.Single(a =>
+                        a.GetProperty("releasedPin").GetString() == drop
+                    );
+                    item.GetProperty("stops").GetArrayLength().ShouldBe(1);
+                    item.GetProperty("stops")[0].GetProperty("id").GetString().ShouldBe(keep);
+                    item.GetProperty("leaveMinute").GetInt32().ShouldBe(930);
+                    item.GetProperty("returnMinute").GetInt32().ShouldBe(back);
+                    item.GetProperty("bufferMinutes").GetInt32().ShouldBe(free);
+                    var single = new MeetingFlexibility(next, 30, free, 30, ReleasedPin: drop);
+                    await Try(single, HttpStatusCode.Conflict);
+                    pins = [keep];
+                    await Try(single with { ReleasedPin = null }, HttpStatusCode.Conflict);
+                    (await Try(single with { BufferMinutes = free + 1 }))
+                        .GetProperty("items")
+                        .GetArrayLength()
+                        .ShouldBe(0);
+                    (await Try(single)).GetProperty("items").GetArrayLength().ShouldBe(1);
+                    pins = [arch, bridge];
+                }
+                var both = choices.Single(a =>
+                    a.GetProperty("releasedPin").ValueKind == JsonValueKind.Null
+                );
+                var shorter = both.GetProperty("shorter");
+                shorter.GetProperty("earliestStart").GetInt32().ShouldBe(840);
+                shorter.GetProperty("latestStart").GetInt32().ShouldBe(861);
+                shorter.GetProperty("startMinute").GetInt32().ShouldBe(855);
+                shorter.GetProperty("originalStartBuffer").GetInt32().ShouldBe(6);
+                both.GetProperty("leaveMinute").GetInt32().ShouldBe(885);
+                both.GetProperty("returnMinute").GetInt32().ShouldBe(969);
+                both.GetProperty("bufferMinutes").GetInt32().ShouldBe(21);
+                var chosen = new MeetingFlexibility(
+                    next,
+                    30,
+                    15,
+                    30,
+                    FirstStartMinute: 855,
+                    FirstDurationMinutes: 30
+                );
+                await Try(chosen with { FirstStartMinute = null }, HttpStatusCode.BadRequest);
+                await Try(chosen with { FirstDurationMinutes = null }, HttpStatusCode.BadRequest);
+                await Try(chosen with { ReleasedPin = arch }, HttpStatusCode.BadRequest);
+                await Try(chosen with { ExploreMinutes = 30 }, HttpStatusCode.BadRequest);
+                await Try(chosen with { FirstStartMinute = 839 }, HttpStatusCode.Conflict);
+                await Try(chosen with { FirstDurationMinutes = 60 }, HttpStatusCode.Conflict);
+                foreach (var at in new[] { 840, 861, 862, 870 })
+                    (await Try(chosen with { FirstStartMinute = at }))
+                        .GetProperty("items")
+                        .GetArrayLength()
+                        .ShouldBe(at <= 861 ? 1 : 0);
+                source = Flexible(chosen);
+                if (compromise == "bridge")
+                {
+                    pins = [bridge];
+                    source = Flexible(new MeetingFlexibility(next, 30, 5, 30, ReleasedPin: arch));
+                }
+            }
         }
         async Task<JsonElement> SelectMorning() =>
             (await Proposal("RT5", callStart, callEnd, source))
@@ -708,18 +829,56 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
                     .GetProperty("option")
                     .GetProperty("days")[0]
                     .GetProperty("stops");
-                stops[0].GetProperty("start").GetString().ShouldBe("15:50");
-                stops[1].GetProperty("end").GetString().ShouldBe("16:34");
+                var shortFirst = compromise == "shorter";
+                var one = compromise == "bridge";
+                stops[0].GetProperty("start").GetString().ShouldBe(shortFirst ? "15:05" : "15:50");
+                stops.GetArrayLength().ShouldBe(one ? 1 : 2);
+                stops[one ? 0 : 1]
+                    .GetProperty("end")
+                    .GetString()
+                    .ShouldBe(
+                        one ? "16:05"
+                        : shortFirst ? "15:49"
+                        : "16:34"
+                    );
+                result
+                    .GetProperty("decisions")
+                    .GetProperty("pinned")
+                    .GetArrayLength()
+                    .ShouldBe(one ? 1 : 2);
+                result
+                    .GetProperty("decisions")
+                    .GetProperty("excluded")
+                    .GetArrayLength()
+                    .ShouldBe(1);
                 var blocks = record.RootElement.GetProperty("days")[0].GetProperty("blocks");
                 blocks.GetArrayLength().ShouldBe(3);
                 if (flexible)
                 {
-                    marks[1].GetProperty("start").GetString().ShouldBe("17:15");
-                    marks[1].GetProperty("end").GetString().ShouldBe("19:15");
+                    var secondStart = compromise is null ? "17:15" : "16:30";
+                    var secondEnd = compromise is null ? "19:15" : "18:30";
+                    marks[0]
+                        .GetProperty("start")
+                        .GetString()
+                        .ShouldBe(shortFirst ? "14:15" : "14:30");
+                    marks[0]
+                        .GetProperty("end")
+                        .GetString()
+                        .ShouldBe(shortFirst ? "14:45" : "15:30");
+                    blocks[0]
+                        .GetProperty("startTime")
+                        .GetString()
+                        .ShouldBe(shortFirst ? "14:15" : "14:30");
+                    blocks[0]
+                        .GetProperty("endTime")
+                        .GetString()
+                        .ShouldBe(shortFirst ? "14:45" : "15:30");
+                    marks[1].GetProperty("start").GetString().ShouldBe(secondStart);
+                    marks[1].GetProperty("end").GetString().ShouldBe(secondEnd);
                     blocks[1].GetProperty("blockId").GetGuid().ShouldBe(next);
                     blocks[1].GetProperty("title").GetString().ShouldBe("Вторая встреча");
-                    blocks[1].GetProperty("startTime").GetString().ShouldBe("17:15");
-                    blocks[1].GetProperty("endTime").GetString().ShouldBe("19:15");
+                    blocks[1].GetProperty("startTime").GetString().ShouldBe(secondStart);
+                    blocks[1].GetProperty("endTime").GetString().ShouldBe(secondEnd);
                     blocks[1].GetProperty("note").GetString().ShouldBe("Папка");
                     blocks[1]
                         .GetProperty("estimate")
