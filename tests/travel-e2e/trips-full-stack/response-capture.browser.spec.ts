@@ -6,6 +6,7 @@ import {
   observeFlightLinksUpdateResponse,
   observeOptionComparisonResponse,
   observeOptionPreviewResponse,
+  observeOptionSaveResponse,
   observeSavedOptionResponse,
   observeTripWorkspaceUpdateResponse,
 } from './candidate-response';
@@ -40,21 +41,27 @@ test('local refinements are detected in side requests, headers and even a rules 
 
 const tripId = '11111111-1111-4111-8111-111111111111';
 const candidatePath = `/api/trips/${tripId}/itinerary-candidate`;
+const savePath = '/api/trips/saved-options';
 
 for (const [method, targetPath] of [
   ['POST', candidatePath],
+  ['POST', savePath],
   ['GET', `/api/trips/${tripId}/saved-option`],
   ['PUT', `/api/trips/${tripId}/workspace-v2`],
   ['PATCH', `/api/trips/${tripId}/flight-links`],
 ] as const) {
-  test(`retains the original ${method} body when the renderer releases its inspector resource`, async ({ page }) => {
+  test(`retains the original ${method} ${targetPath} body when the renderer releases its inspector resource`, async ({
+    page,
+  }) => {
+    const saving = targetPath === savePath;
+    const status = saving ? 201 : 200;
     const dataLength = method === 'PATCH' ? 12_000 : 50_000;
-    const candidate = { marker: 'FICTIONAL', nonce: 1, data: 'x'.repeat(dataLength) };
+    const candidate = saving ? { tripId } : { marker: 'FICTIONAL', nonce: 1, data: 'x'.repeat(dataLength) };
     const requests: string[] = [];
     const server = createServer((request, response) => {
       if (request.url === targetPath) {
         requests.push(request.method ?? '');
-        response.writeHead(200, {
+        response.writeHead(status, {
           'content-type': 'application/json',
           'cache-control': 'no-store',
           etag: '"fictional-response"',
@@ -68,7 +75,7 @@ for (const [method, targetPath] of [
         const value = await (await fetch('${targetPath}', {
           method: '${method}'${method !== 'GET' ? ", body: '{}'" : ''}
         })).json();
-        if (value.marker === 'FICTIONAL' && value.nonce === 1 && value.data.length === ${dataLength})
+        if (${saving ? `value.tripId === '${tripId}'` : `value.marker === 'FICTIONAL' && value.nonce === 1 && value.data.length === ${dataLength}`})
           location.href = 'about:blank#original-consumed';
       };
     </script>`);
@@ -83,7 +90,10 @@ for (const [method, targetPath] of [
       });
       const action = () => page.locator('#go').click();
       const read = {
-        POST: () => observeCandidateResponse(page, origin + targetPath, action),
+        POST: () =>
+          saving
+            ? observeOptionSaveResponse(page, action)
+            : observeCandidateResponse(page, origin + targetPath, action),
         GET: () => observeSavedOptionResponse(page, tripId, action),
         PUT: () => observeTripWorkspaceUpdateResponse(page, tripId, action),
         PATCH: () => observeFlightLinksUpdateResponse(page, tripId, action),
@@ -91,7 +101,7 @@ for (const [method, targetPath] of [
       const observed = await read[method]();
       await expect(page).toHaveURL('about:blank#original-consumed');
       expect(observed.body).toEqual(candidate);
-      expect(observed.response.status()).toBe(200);
+      expect(observed.response.status()).toBe(status);
       expect(observed.response.headers()['etag']).toBe('"fictional-response"');
       expect(requests).toEqual([method]);
     } finally {
@@ -110,7 +120,7 @@ async function fixture(
     held?: boolean;
     redirect?: boolean;
     chunked?: boolean;
-    optionRoute?: 'option-preview' | 'option-comparison';
+    optionRoute?: 'option-preview' | 'option-comparison' | 'saved-options';
   } = {},
 ) {
   const targetPath = options.optionRoute ? '/api/trips/' + options.optionRoute : candidatePath;
@@ -236,6 +246,22 @@ test('captures both comparison selections from the original response with exactl
     await server.close();
   }
 });
+
+for (const [name, status, body] of [
+  ['replay', 200, JSON.stringify({ tripId })],
+  ['oversized receipt', 201, JSON.stringify({ tripId, padding: 'x'.repeat(1024) })],
+] as const) {
+  test(`save observer rejects a ${name} without retrying the POST`, async ({ page }) => {
+    const server = await fixture(page, { optionRoute: 'saved-options', status, body });
+    try {
+      await expect(observeOptionSaveResponse(page, () => page.locator('#go').click())).rejects.toThrow();
+      expect(await server.observed()).toMatchObject({ status, raw: body });
+      expect(server.posts()).toBe(1);
+    } finally {
+      await server.close();
+    }
+  });
+}
 
 test('passes original bytes and headers to the browser with exactly one POST', async ({ page }) => {
   const server = await fixture(page);

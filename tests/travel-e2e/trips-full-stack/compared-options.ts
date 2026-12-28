@@ -3,6 +3,7 @@ import { type BrowserContext, expect, type Locator, type Page } from '@playwrigh
 import type { TripOptionPreview } from '@travel/api-client';
 import {
   observeOptionComparisonResponse,
+  observeOptionSaveResponse,
   observeSavedOptionResponse,
   observeWalkRebuildResponse,
 } from './candidate-response';
@@ -452,12 +453,9 @@ export async function verifyComparedOptions(state: Owned, mark: (stage: Stage) =
   await privateBrowser(page, hidden, true);
   await checkPrivateStorage(owner);
   const id = chosen.selection.tripId;
-  const saved = await observeResponse(
-    page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === save),
-    () => saveButton.press('Enter'),
-  );
+  const { response: saved, body: receipt } = await observeOptionSaveResponse(page, () => saveButton.press('Enter'));
   expect(saved.status()).toBe(201);
-  expect((await saved.json()).tripId === id).toBe(true);
+  expect(receipt.tripId === id).toBe(true);
   expect(saved.headers()['location'] === '/api/trips/' + id).toBe(true);
   const body = saved.request().postDataJSON();
   expect(body.selectionToken === chosen.selection.selectionToken).toBe(true);
