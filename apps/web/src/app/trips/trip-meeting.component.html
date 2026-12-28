@@ -24,14 +24,22 @@
     <button class="primary" type="button" id="meeting-check" [disabled]="!valid() || !!text().trim()" (click)="submit()">Рассчитать перенос</button>
   } @else {
     <h3 #heading id="meeting-heading" tabindex="-1">
-      @if(info?.selected;as picked){ {{chosen() ? 'Выбрано' : 'Можно перенести на'}} <span class="interval">{{picked.start}}–{{picked.end}}</span> }
+      @if(r.accepted;as selected){
+        @if(selected.shorter){Обе точки · первая встреча {{selected.shorter.durationMinutes}} мин}
+        @else{Только {{place(selected.stops[0].title)}}}
+      } @else if(info?.selected;as picked){ {{chosen() ? 'Выбрано' : 'Можно перенести на'}} <span class="interval">{{picked.start}}–{{picked.end}}</span> }
       @else if(info && info.short>0){Не хватает {{info.short}} мин даже без запаса}
       @else {Встречу не удаётся перенести на этих условиях}
     </h3>
+    @if (!r.accepted) {
     <p class="meta">{{date(r.entry.date)}} · {{r.entry.title}} {{r.entry.start}}–{{r.entry.end}} · предел {{r.request.maxDelayMinutes}} мин · запас от {{r.request.bufferMinutes}} мин</p>
+    } @else {
+      <p class="meta">{{date(r.entry.date)}} · сдвиг второй встречи до {{r.request.maxDelayMinutes}} мин · прогулка после первой встречи</p>
+    }
     @for(record of r.unmarked;track record.blockId){
       <p class="meta" data-busy-interval>Также занято по календарю · <strong>{{record.start}}–{{record.end}}</strong> · {{record.title}}</p>
     }
+    @if(!r.accepted){
     @if(info){
       @if(info.selected;as offer){
         <p class="lead">Сдвиг на <b>{{offer.delay}} мин</b>. Перед встречей будет <b>{{offer.buffer}} мин</b> свободного времени.</p>
@@ -69,21 +77,88 @@
     } @else {
       <p>Не нашлось прогулки до этой встречи с учётом времени проживания, других записей и обязательных мест. Проверьте календарь и условия прогулки.</p>
     }
+    }
+    @if (first();as earlier) {
+      @if(!r.accepted && choicesToShow().length){
+        <h4>Что можно изменить в пределах {{r.request.maxDelayMinutes}} мин?</h4>
+        <p>Выберите, на что вы согласны. Проверим всю поездку ещё раз.</p>
+      }
+      @if(!r.accepted && r.response.alternatives?.length===0){
+        <p>В этом окне не подходит ни одна проверенная уступка. Попробуйте изменить время встречи в календаре.</p>
+      }
+      <div class="alternatives" [class.chosen]="chosen()">
+        @for(a of choicesToShow();track a.releasedPin){
+          @let goal=r.previous?.request?.bufferMinutes ?? r.request.bufferMinutes;
+          @let second=clock(minute(r.entry.start)+a.delayMinutes)+'–'+clock(minute(r.entry.end)+a.delayMinutes);
+          <article [class.both]="!!a.shorter" [attr.data-compromise]="a.shorter?'shorter':a.stops[0].id">
+            @if(a.shorter;as q){
+              @let from=clock(q.startMinute);
+              @let until=clock(q.startMinute+q.durationMinutes);
+              @let latestEnd=q.latestStart+q.durationMinutes;
+              @let duration=minute(earlier.end)-minute(earlier.start);
+              @let opens=minute(prior().hotel.checkInAt.slice(11,16));
+              @if(!chosen()){<h4>Сохранить обе точки и запас</h4>}
+              <h4 #shorterHeading tabindex="-1">{{earlier.title}} · {{earlier.start}}–{{earlier.end}} → {{from}}–{{until}}</h4>
+              <p>Сократить с {{duration}} до {{q.durationMinutes}} мин.@if(q.startMinute<minute(earlier.start)){ Начать на {{minute(earlier.start)-q.startMinute}} мин раньше.}
+                @if(earlier.date===prior().hotel.checkInAt.slice(0,10)){ После заезда в {{clock(opens)}} останется {{q.startMinute-opens}} мин на подготовку.}
+              </p>
+              <p>Чтобы оставить {{goal}} мин перед второй встречей, первую нужно закончить не позднее <b>{{clock(latestEnd)}}</b>.
+                @if(earlier.date===prior().hotel.checkInAt.slice(0,10) && latestEnd-duration>=0 && latestEnd-duration<opens){
+                  Для встречи на {{duration}} мин пришлось бы начать в {{clock(latestEnd-duration)}}, до заезда.
+                }
+                Начало встречи на {{q.durationMinutes}} мин — <b>с {{clock(q.earliestStart)}} до {{clock(q.latestStart)}}</b>.
+              </p>
+              @if(q.latestStart<minute(earlier.start)){
+                <p class="warning">Одного сокращения мало. Если оставить {{earlier.start}}–{{clock(minute(earlier.start)+q.durationMinutes)}}@if(q.originalStartBuffer!==null){<span>, запас составит {{q.originalStartBuffer}} мин</span>}@else{<span>, прогулка не помещается</span>}.
+                  @if(earlier.date===prior().hotel.checkInAt.slice(0,10) && opens+duration===minute(earlier.start)+q.durationMinutes && q.earliestStart===opens){
+                    При переносе на {{clock(opens)}}–{{clock(opens+duration)}} запас такой же.
+                  }
+                </p>
+              }
+            } @else {
+              @if(!chosen()){<h4>Только {{place(a.stops[0].title)}}</h4>}
+              <p>Снять закрепление «{{releasedName(a.releasedPin)}}». Место останется доступно для будущих прогулок.</p>
+            }
+            <p><b>{{r.entry.title}}</b> · {{r.entry.start}}–{{r.entry.end}} → <b>{{second}}</b> (+{{a.delayMinutes}} мин)</p>
+            <div class="timeline">
+              <div><strong>{{clock(a.leaveMinute)}}</strong>Выход из гостиницы</div>
+              @for(stop of a.stops;track stop.id){<div><strong>{{stop.start}}–{{stop.end}}</strong>{{place(stop.title)}}</div>}
+              <div><strong>{{clock(a.returnMinute)}}</strong>Возвращение</div>
+            </div>
+            <p [class.warning]="a.bufferMinutes<goal || !a.bufferMinutes"><b>Запас {{a.bufferMinutes}} мин</b>@if(a.bufferMinutes<goal){ вместо {{goal}} мин.}@if(!a.bufferMinutes){ Без запаса — встреча начинается сразу по возвращении.}</p>
+            @if (!chosen()){
+              <label class="agree">
+                <input #agree type="checkbox" [checked]="permission()===a" (change)="permission.set(agree.checked?a:null)" />
+                @if(a.shorter){Могу сократить встречу до {{a.shorter.durationMinutes}} мин}
+                @else{Согласен снять закрепление «{{releasedName(a.releasedPin)}}»}
+              </label>
+              <button type="button" class="primary" data-accept-compromise [disabled]="permission()!==a || !!text().trim()" (click)="accept(a)">
+                @if(a.shorter;as q){Согласен начать в {{clock(q.startMinute)}}}
+                @else if(!a.bufferMinutes){Согласен без запаса}
+                @else{Согласен на запас {{a.bufferMinutes}} мин}
+                · пересчитать поездку
+              </button>
+            }
+          </article>
+        }
+      </div>
+    }
     <div class="kept">
       @if(excluded()){<span>Исключено · {{excluded()}}</span>}
-      @for(b of entries();track b.blockId){@if(b.blockId!==r.entry.blockId){<span>{{b.title}} · {{date(b.date)}} · {{b.start}}–{{b.end}}@if(b.walkAfter){ · гуляем после встречи}</span>}}
+      @for(b of entries();track b.blockId){@if(b.blockId!==r.entry.blockId && !(r.accepted?.shorter && b.walkAfter)){<span>{{b.title}} · {{date(b.date)}} · {{b.start}}–{{b.end}}@if(b.walkAfter){ · гуляем после встречи}</span>}}
       @if(draft().hotelEvent;as event){<span>{{date(event.date)}} · {{event.kind==='call'?'созвон':'событие'}} {{event.start}}–{{event.end}} без изменений</span>}
       <span>{{prior().flight.id}} и {{prior().hotel.name}} · {{price(prior())}} за {{brief().adults}} взр.@if(brief().totalBudget;as budget){ · бюджет {{amount(budget,brief().currency)}}}</span>
     </div>
     <p>Календарь не изменён. @if(info?.selected){Сохранение потребует отдельного подтверждения.}</p>
     <div class="buttons">
+      @if(r.accepted){<button id="meeting-back" type="button" (click)="backRequested.emit()">Другие варианты</button>}
       <button id="meeting-edit" type="button" (click)="change()">Изменить предел или запас</button>
       <button id="meeting-cancel" type="button" (click)="returnRequested.emit()">Оставить всё как было</button>
     </div>
   }
   @if(!chosen()){
     <div class="request">
-      <input #phrase id="meeting-request" form="" type="text" [value]="text()" autocomplete="off" spellcheck="false" aria-label="Уточнение о переносе встречи" [placeholder]="info?.selected ? 'С коллегами договорился на '+info?.selected?.start : 'Встречу могу перенести максимум на полчаса'" (input)="text.set(phrase.value);message.set('')" (keydown.enter)="$event.preventDefault();parse()"/>
+      <input #phrase id="meeting-request" form="" type="text" [value]="text()" autocomplete="off" spellcheck="false" aria-label="Уточнение о переносе встречи" [placeholder]="r?.response?.alternatives?.length ? 'Первую встречу могу сократить до получаса' : info?.selected ? 'С коллегами договорился на '+info?.selected?.start : 'Встречу могу перенести максимум на полчаса'" (input)="text.set(phrase.value);message.set('')" (keydown.enter)="$event.preventDefault();parse()"/>
       <button type="button" [disabled]="!text().trim()" (click)="parse()">Разобрать уточнение</button>
       @if(text().trim()){<button type="button" (click)="text.set('');message.set('')">Отменить ввод</button>}
     </div>

@@ -33,7 +33,11 @@ public sealed record TripComparisonResponse(
     [property: System.Text.Json.Serialization.JsonIgnore(
         Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
     )]
-        MeetingAdvice? Meeting = null
+        MeetingAdvice? Meeting = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    )]
+        IReadOnlyList<WalkAlternative>? Alternatives = null
 );
 
 public sealed record TripRebuildRequest(TripBriefInput Brief, WalkRebuild Walk)
@@ -135,7 +139,10 @@ public sealed class TripOptionComparisonEndpoint
             issuedSource?.Flexibility is { } flex
             && result.Value.Meeting?.SelectedDelay is { } delay
         )
-            issuedSource = issuedSource with { Flexibility = flex with { DelayMinutes = delay } };
+            issuedSource = issuedSource with
+            {
+                Flexibility = flex with { DelayMinutes = delay, ExploreMinutes = null },
+            };
         if (baseline is { } savedSource && result.Value.First.Option is { } proposal)
         {
             var block = body.Walk.Source!.EventBlockId;
@@ -183,7 +190,8 @@ public sealed class TripOptionComparisonEndpoint
                     ranked.First.Outcome,
                     ranked.First.Reasons,
                     [],
-                    ranked.Meeting
+                    ranked.Meeting,
+                    ranked.Alternatives
                 )
             );
         NegotiatedTripOption[] items = ranked.Alternative is { } alternative

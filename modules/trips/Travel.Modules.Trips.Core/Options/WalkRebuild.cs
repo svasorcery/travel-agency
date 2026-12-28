@@ -82,7 +82,8 @@ public sealed record RebuildSource(
             return entries;
         if (Flexibility.DelayMinutes is not { } delay)
             return TripErrors.InvalidInput;
-        return Flexibility.Shift(entries.Value, delay);
+        var adjusted = Flexibility.AdjustFirst(entries.Value);
+        return adjusted.IsError ? adjusted.Errors : Flexibility.Shift(adjusted.Value, delay);
     }
 
     public override string ToString() => nameof(RebuildSource);
@@ -162,13 +163,35 @@ public sealed record WalkRebuild(
             return bound;
         if (prior is null || !MeetingSearch.Preserves(plan, prior, decisions, bound))
             return TripErrors.CalendarConflict;
+        var adjusted = flex.AdjustFirst(entries.Value);
+        if (adjusted.IsError)
+            return adjusted.Errors;
+        var first = flex.FirstStartMinute is null ? null : adjusted.Value.Single(b => b.WalkAfter);
+        if (
+            first is not null
+            && (
+                !first.Appointment.Fits(prior.Hotel)
+                || plan.Days.Single(d => d.Date == first.Date)
+                    .Blocks.Any(b =>
+                        b.BlockId != first.BlockId
+                        && b.StartTime is not null
+                        && b.EndTime is not null
+                        && HotelAppointment.Minute(b.StartTime) < first.Appointment.EndMinute
+                        && HotelAppointment.Minute(b.EndTime) > first.Appointment.StartMinute
+                    )
+            )
+        )
+            return TripErrors.CalendarConflict;
         return bound with
         {
+            HotelBlocks = adjusted.Value,
             Search = new MeetingSearch(
                 plan,
                 prior,
                 entries.Value.Single(b => b.BlockId == flex.BlockId),
-                Source
+                Source,
+                decisions!,
+                first
             ),
         };
     }

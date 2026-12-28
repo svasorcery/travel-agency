@@ -4,6 +4,7 @@ import {
   type TripHotelEvent,
   type TripMeetingFlexibility,
   TripsContractError,
+  type TripWalkAlternative,
 } from '@travel/api-client';
 import { type CalendarEntry, clock, minute } from './trip-walk-calendar';
 import { placeName, readPlaces, type WalkingOption, type WalkSession } from './trip-walk-rebuild';
@@ -14,6 +15,67 @@ export interface MeetingReview {
   response: TripComparison;
   busy: { start: number; end: number }[];
   unmarked: CalendarEntry[];
+  previous?: MeetingReview;
+  accepted?: TripWalkAlternative;
+}
+
+export function alternativeRequest(review: MeetingReview, choice: TripWalkAlternative): TripMeetingFlexibility {
+  if (!review.response.alternatives?.includes(choice)) throw new TripsContractError();
+  const { blockId, maxDelayMinutes, bufferMinutes } = review.request;
+  const delayMinutes = choice.delayMinutes;
+  return choice.shorter
+    ? {
+        blockId,
+        maxDelayMinutes,
+        bufferMinutes,
+        delayMinutes,
+        firstStartMinute: choice.shorter.startMinute,
+        firstDurationMinutes: choice.shorter.durationMinutes,
+      }
+    : {
+        blockId,
+        maxDelayMinutes,
+        bufferMinutes: Math.min(bufferMinutes, choice.bufferMinutes),
+        delayMinutes,
+        releasedPin: choice.releasedPin ?? undefined,
+      };
+}
+
+function verifyAlternative(
+  choice: TripWalkAlternative,
+  entry: CalendarEntry,
+  fixed: CalendarEntry[],
+  prior: WalkingOption,
+  event?: TripHotelEvent,
+) {
+  const first = fixed.find((b) => b.walkAfter && b.selected);
+  const old = prior.days.find((d) => d.date === entry.date)?.stops;
+  const { shorter, releasedPin, leaveMinute, returnMinute, stops } = choice;
+  const at = minute(entry.start) + choice.delayMinutes;
+  const end = minute(entry.end) + choice.delayMinutes;
+  const others = [...fixed.filter((b) => b !== first), ...(event?.date === entry.date ? [event] : [])];
+  const overlaps = (from: number, to: number) => others.some((b) => minute(b.start) < to && minute(b.end) > from);
+  const freeFrom = Math.max(returnMinute, ...others.filter((b) => minute(b.end) <= at).map((b) => minute(b.end)));
+  if (
+    !first ||
+    first.end > entry.start ||
+    !old ||
+    !old.every((s) => s.id === releasedPin || stops.some((v) => v.id === s.id && v.title === s.title)) ||
+    (releasedPin !== null && (old.length !== 2 || !old.some((s) => s.id === releasedPin))) ||
+    end >= 1440 ||
+    entry.date + 'T' + clock(end) > prior.hotel.checkOutAt.slice(0, 16) ||
+    entry.date + 'T' + clock(leaveMinute) < prior.hotel.checkInAt.slice(0, 16) ||
+    overlaps(leaveMinute, returnMinute) ||
+    overlaps(at, end) ||
+    at - freeFrom !== choice.bufferMinutes ||
+    (!shorter && minute(first.end) > leaveMinute) ||
+    (shorter &&
+      (shorter.durationMinutes >= minute(first.end) - minute(first.start) ||
+        shorter.latestStart > minute(first.start) ||
+        entry.date + 'T' + clock(shorter.earliestStart) < prior.hotel.checkInAt.slice(0, 16) ||
+        overlaps(shorter.earliestStart, shorter.latestStart + shorter.durationMinutes)))
+  )
+    throw new TripsContractError();
 }
 
 export function meetingReview(
@@ -22,15 +84,38 @@ export function meetingReview(
   entries: CalendarEntry[],
   prior: WalkingOption,
   calendarEvent: TripHotelEvent | undefined,
+  previous?: MeetingReview,
+  accepted?: TripWalkAlternative,
 ): MeetingReview {
   const advice = response.meeting;
   const entry = entries.find((b) => b.selected && b.blockId === request.blockId && !b.walkAfter);
   if (!entry || !prior.days.some((d) => d.date === entry.date)) throw new TripsContractError();
-  const fixed = entries.filter((b) => b !== entry && b.date === entry.date);
+  const adjusted = entries.map((b) =>
+    b.walkAfter && request.firstStartMinute !== undefined && request.firstDurationMinutes !== undefined
+      ? {
+          ...b,
+          start: clock(request.firstStartMinute),
+          end: clock(request.firstStartMinute + request.firstDurationMinutes),
+        }
+      : b,
+  );
+  const fixed = adjusted.filter((b) => b !== entry && b.date === entry.date);
+  if (
+    accepted &&
+    (!previous ||
+      !advice ||
+      advice.selectedDelay !== accepted.delayMinutes ||
+      JSON.stringify(alternativeRequest(previous, accepted)) !== JSON.stringify(request) ||
+      advice.leaveMinute !== accepted.leaveMinute ||
+      advice.returnMinute !== accepted.returnMinute ||
+      JSON.stringify(advice.stops) !== JSON.stringify(accepted.stops))
+  )
+    throw new TripsContractError();
+  for (const choice of response.alternatives ?? []) verifyAlternative(choice, entry, fixed, prior, calendarEvent);
   const busy = [...fixed, ...(calendarEvent?.date === entry.date ? [calendarEvent] : [])]
     .map((b) => ({ start: minute(b.start), end: minute(b.end) }))
     .sort((a, b) => a.start - b.start);
-  const review = { request, entry, response, busy, unmarked: fixed.filter((b) => !b.selected) };
+  const review = { request, entry, response, busy, previous, accepted, unmarked: fixed.filter((b) => !b.selected) };
   if (!advice) return review;
 
   const start = minute(entry.start),
@@ -68,14 +153,16 @@ export function meetingReview(
     (shift !== null && !fits(start + shift, request.bufferMinutes)) ||
     !prior.days.every((old) =>
       old.date === entry.date
-        ? old.stops.every((stop) => stops.some((s) => s.id === stop.id && s.title === stop.title))
+        ? old.stops.every(
+            (stop) => stop.id === request.releasedPin || stops.some((s) => s.id === stop.id && s.title === stop.title),
+          )
         : old.stops.every((stop) => !stops.some((s) => s.id === stop.id)),
     )
   )
     throw new TripsContractError();
 
   if (shift !== null) {
-    const blocks = entries
+    const blocks = adjusted
       .filter((b) => b.selected)
       .map((b) => (b === entry ? { ...b, start: clock(start + shift), end: clock(start + shift + duration) } : b));
     const option = response.items[0]?.preview.option;

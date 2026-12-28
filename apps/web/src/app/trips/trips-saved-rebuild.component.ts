@@ -21,11 +21,12 @@ import {
   TripsContractError,
   TripsOptionApiService,
   TripsSavedOptionsApiService,
+  type TripWalkAlternative,
   type TripWalkRebuild,
   type TripWorkspacePlan,
 } from '@travel/api-client';
 import { firstValueFrom, forkJoin, Subject, takeUntil } from 'rxjs';
-import { type MeetingReview, meetingReview } from './trip-meeting';
+import { alternativeRequest, type MeetingReview, meetingReview } from './trip-meeting';
 import { TripMeetingComponent } from './trip-meeting.component';
 import { displayAmount } from './trip-option-comparison';
 import { type CalendarEntry, calendarConflict, laterWalk } from './trip-walk-calendar';
@@ -410,13 +411,26 @@ export class TripsSavedRebuildComponent {
     if (!s || !card || this.busy() || !this.usable() || this.uncertain()) return;
     this.session.set({ ...s, draft: { ...s.draft, candidate: card } });
   }
-  async suggest(flexibility: TripMeetingFlexibility) {
+  async acceptAlternative(choice: TripWalkAlternative) {
+    const review = this.session()?.meeting;
+    if (!review?.response.alternatives?.includes(choice)) return;
+    await this.suggest(alternativeRequest(review, choice), choice);
+  }
+  backToAlternatives() {
+    const s = this.session();
+    if (!s?.meeting?.previous || this.busy() || this.uncertain()) return;
+    this.action.set(null);
+    this.message.set('');
+    this.session.set({ ...s, meeting: s.meeting.previous, draft: { ...s.draft, candidate: undefined } });
+  }
+  async suggest(flexibility: TripMeetingFlexibility, accepted?: TripWalkAlternative) {
     const s = this.session(),
       i = s?.draft.original;
     if (!s || i === undefined || !this.canMove() || !this.usable() || this.busy() || this.uncertain()) return;
     const blocks = this.marked(),
       request = walkRequest(s.options[i], s.draft, s.days);
     if (!request || !blocks.some((b) => !b.walkAfter && b.blockId === flexibility.blockId)) return;
+    if (flexibility.releasedPin) request.pinned = request.pinned.filter((id) => id !== flexibility.releasedPin);
     const source = {
       ...s.source,
       hotelBlockIds: blocks.map((b) => b.blockId),
@@ -454,7 +468,15 @@ export class TripsSavedRebuildComponent {
               ))))
       )
         throw new TripsContractError();
-      const meeting = meetingReview(flexibility, response, s.entries, prior, s.calendarEvent);
+      const meeting = meetingReview(
+        flexibility,
+        response,
+        s.entries,
+        prior,
+        s.calendarEvent,
+        accepted ? s.meeting : undefined,
+        accepted,
+      );
       this.session.set({
         ...s,
         meeting,

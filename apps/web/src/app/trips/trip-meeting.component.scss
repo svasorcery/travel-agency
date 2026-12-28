@@ -25,6 +25,19 @@ button span{display:block;font-weight:400}
 .timeline div::before{content:'';position:absolute;top:-.37rem;left:0;width:.62rem;height:.62rem;background:#07564b;border-radius:50%}
 .timeline strong{display:block;font-size:1.12rem}
 .kept{border-top:1px solid #c0d5cc;padding-top:.6rem;margin-top:.7rem;display:grid;gap:.15rem}
+h4{margin:.5rem 0;font-size:1.08rem;scroll-margin-block-start:4rem}
+.alternatives{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:.8rem}
+article{min-width:0;background:white;padding:.9rem;border:1px solid #c0d5cc;border-radius:8px;display:flex;flex-direction:column}
+.both{grid-column:1/-1}
+article h4,article p{margin:0 0 .45rem}
+.chosen article{padding:.5rem 0;border:none;background:transparent}
+article .timeline div{flex:1 1 9rem}
+.alternatives:not(.chosen) article:not(.both) .timeline{display:grid;gap:.45rem}
+.alternatives:not(.chosen) article:not(.both) .timeline div{border:0;padding:0 0 0 .9rem}
+.alternatives:not(.chosen) article:not(.both) .timeline div::before{top:.45rem}
+.warning{color:#87460d}
+.agree{display:flex;align-items:center;gap:.6rem;flex:none;margin-top:auto;min-height:44px;cursor:pointer}
+.agree input{flex-shrink:0;width:1.2rem;height:1.2rem;min-height:0;accent-color:#07564b}
 @container trip-comparison (width < 38rem){
  .timeline{display:grid}
  .timeline div{border-top:none;border-left:2px solid #82ac9c;padding:0 0 .7rem .85rem}

@@ -17,7 +17,7 @@ import {
 import { tripsExample } from '@travel/api-client/testing/trips';
 import { BehaviorSubject, of } from 'rxjs';
 import type { TravelAuthStatus } from '../auth/keycloak-session';
-import { describeMeeting, meetingIntent, meetingReview } from './trip-meeting';
+import { alternativeRequest, describeMeeting, meetingIntent, meetingReview } from './trip-meeting';
 import { calendarConflict, laterWalk } from './trip-walk-calendar';
 import { TripsAuthService } from './trips-auth.service';
 import { TripsAvailabilityService } from './trips-availability.service';
@@ -703,6 +703,56 @@ describe('Rebuilding a saved journey', () => {
       places: 'Певческий мост → Арка Главного штаба',
       offers: [],
     });
+    const one = {
+      releasedPin: first.id,
+      delayMinutes: 30,
+      leaveMinute: 930,
+      returnMinute: 985,
+      bufferMinutes: 5,
+      stops: [{ ...meeting.stops[0], end: '16:05', dwellMinutes: 15 }],
+      shorter: null,
+    };
+    const both = {
+      releasedPin: null,
+      delayMinutes: 30,
+      leaveMinute: 885,
+      returnMinute: 969,
+      bufferMinutes: 21,
+      stops: meeting.stops,
+      shorter: { earliestStart: 840, latestStart: 861, startMinute: 855, durationMinutes: 30, originalStartBuffer: 6 },
+    };
+    const review = meetingReview(
+      { ...flex, exploreMinutes: 30 },
+      { ...response, alternatives: [one, both] },
+      entries,
+      prior,
+      undefined,
+    );
+    expect(alternativeRequest(review, one)).toEqual({
+      ...flex,
+      delayMinutes: 30,
+      bufferMinutes: 5,
+      releasedPin: first.id,
+    });
+    expect(alternativeRequest(review, both)).toEqual({
+      ...flex,
+      delayMinutes: 30,
+      firstStartMinute: 855,
+      firstDurationMinutes: 30,
+    });
+    expect(() => alternativeRequest(review, { ...one, bufferMinutes: 0 })).toThrow();
+    expect(() =>
+      meetingReview(flex, { ...response, alternatives: [{ ...one, bufferMinutes: 6 }] }, entries, prior, undefined),
+    ).toThrow();
+    expect(() =>
+      meetingReview(
+        flex,
+        { ...response, alternatives: [both] },
+        [...entries, { ...later, selected: false, blockId: 'third', start: '14:20', end: '14:25' }],
+        prior,
+        undefined,
+      ),
+    ).toThrow();
     const extra = { ...later, blockId: 'third', selected: false, start: '16:54', end: '17:06' };
     expect(() => meetingReview(flex, response, [...entries, extra], prior, undefined)).toThrow();
     const occupied = {

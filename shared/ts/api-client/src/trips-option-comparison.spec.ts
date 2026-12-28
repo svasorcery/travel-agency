@@ -87,6 +87,39 @@ it('accepts timing advice only for the matching bounded flexible request and rej
       flex,
     );
   expect(check({}).meeting).toEqual(meeting);
+  const single = {
+    releasedPin: 'p1',
+    delayMinutes: 30,
+    bufferMinutes: 5,
+    leaveMinute: 930,
+    returnMinute: 985,
+    shorter: null,
+    stops: [{ ...meeting.stops[0], end: '16:05', dwellMinutes: 15 }],
+  };
+  const explore = (alternatives: object[]) =>
+    decodeTripComparison(
+      JSON.stringify({ outcome: 'noMatch', reasons: ['calendarConflict'], items: [], alternatives }),
+      brief,
+      discovery,
+      undefined,
+      { ...flex, exploreMinutes: 30 },
+    );
+  expect(explore([single]).alternatives).toEqual([single]);
+  expect(explore([single]).meeting).toBeUndefined();
+  expect(() => explore([single, single])).toThrow(TripsContractError);
+  for (const patch of [
+    { releasedPin: null },
+    { delayMinutes: 31 },
+    { releasedPin: 'p0' },
+    { bufferMinutes: -1 },
+    { returnMinute: 986 },
+    { extra: 1 },
+    {
+      releasedPin: null,
+      shorter: { startMinute: 855, durationMinutes: 30, earliestStart: 840, latestStart: 854, originalStartBuffer: 6 },
+    },
+  ])
+    expect(() => explore([{ ...single, ...patch }])).toThrow(TripsContractError);
   expect(() =>
     decodeTripComparison(JSON.stringify(body), brief, discovery, undefined, { ...flex, maxDelayMinutes: 90 }),
   ).toThrow(TripsContractError);

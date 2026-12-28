@@ -12,11 +12,11 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import type { TripBrief, TripMeetingFlexibility } from '@travel/api-client';
+import type { TripBrief, TripMeetingFlexibility, TripWalkAlternative } from '@travel/api-client';
 import { describeMeeting, type MeetingReview, meetingIntent } from './trip-meeting';
 import { displayAmount } from './trip-option-comparison';
-import { type CalendarEntry, minute } from './trip-walk-calendar';
-import { type WalkingOption, type WalkSession, walkPrice } from './trip-walk-rebuild';
+import { type CalendarEntry, clock, minute } from './trip-walk-calendar';
+import { placeName, type WalkingOption, type WalkSession, walkPrice } from './trip-walk-rebuild';
 
 @Component({
   selector: 'app-trip-meeting',
@@ -36,6 +36,26 @@ export class TripMeetingComponent {
   readonly editRequested = output<void>();
   readonly returnRequested = output<void>();
   readonly choose = output<void>();
+  readonly acceptAlternative = output<TripWalkAlternative>();
+  readonly backRequested = output<void>();
+  readonly clock = clock;
+  readonly minute = minute;
+  readonly place = placeName;
+  readonly first = computed(() => this.entries().find((b) => b.walkAfter && b.date === this.review()?.entry.date));
+  readonly choicesToShow = computed(() => {
+    const r = this.review();
+    return r?.accepted ? [r.accepted] : (r?.response.alternatives ?? []);
+  });
+  readonly shorterHeading = viewChild<ElementRef<HTMLElement>>('shorterHeading');
+  readonly permission = signal<TripWalkAlternative | null>(null);
+  releasedName(id: string | null) {
+    return this.draft().places.find((p) => p.id === id)?.name;
+  }
+  accept(choice: TripWalkAlternative) {
+    if (this.chosen() || this.text().trim() || this.permission() !== choice) return;
+    this.permission.set(null);
+    this.acceptAlternative.emit(choice);
+  }
   readonly choices = computed(() => this.entries().filter((b) => !b.walkAfter));
   readonly excluded = computed(() =>
     this.draft()
@@ -89,24 +109,51 @@ export class TripMeetingComponent {
   change() {
     this.text.set('');
     this.message.set('');
+    this.permission.set(null);
     this.editRequested.emit();
     afterNextRender(() => this.focus(), { injector: this.injector });
   }
   submit() {
     if (!this.valid() || this.text().trim()) return;
     this.message.set('');
-    this.check.emit({ blockId: this.block(), maxDelayMinutes: this.limit(), bufferMinutes: this.buffer() });
+    this.check.emit({
+      blockId: this.block(),
+      maxDelayMinutes: this.limit(),
+      bufferMinutes: this.buffer(),
+      ...(this.entries().some((b) => b.walkAfter && b.date === this.selected()?.date) ? { exploreMinutes: 30 } : {}),
+    });
   }
   pick(delay: number) {
     const result = this.review();
     if (!result || this.chosen() || this.text().trim() || !this.details()?.offers.some((o) => o.delay === delay))
       return;
     if (result.response.meeting?.selectedDelay === delay) this.choose.emit();
-    else this.check.emit({ ...result.request, delayMinutes: delay });
+    else
+      this.check.emit({
+        blockId: result.entry.blockId,
+        maxDelayMinutes: result.request.maxDelayMinutes,
+        bufferMinutes: result.request.bufferMinutes,
+        delayMinutes: delay,
+      });
   }
   parse() {
     if (this.chosen()) return;
     const text = this.text().trim();
+    const shorter = this.review()?.response.alternatives?.find((a) => a.shorter?.durationMinutes === 30);
+    if (
+      shorter &&
+      /^первую встречу могу сократить до получаса(?:\. а во сколько тогда е[её] лучше провести)?[.!?]?$/iu.test(
+        text.replace(/\s+/gu, ' '),
+      )
+    ) {
+      this.permission.set(shorter);
+      this.text.set('');
+      this.message.set('');
+      const heading = this.shorterHeading()?.nativeElement;
+      heading?.focus({ preventScroll: true });
+      heading?.scrollIntoView?.({ block: 'start', behavior: 'instant' });
+      return;
+    }
     const intent = meetingIntent(text, this.entries(), this.prior(), this.draft(), this.block());
     if (intent) {
       if (this.review()) this.change();

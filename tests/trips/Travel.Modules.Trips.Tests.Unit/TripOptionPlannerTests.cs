@@ -830,7 +830,8 @@ public sealed class TripOptionPlannerTests
             int? delay = null,
             string until = "23:59",
             int buffer = 3,
-            WalkDecisions? saved = null
+            WalkDecisions? saved = null,
+            MeetingFlexibility? explore = null
         )
         {
             var day = new TripDayInput(
@@ -844,7 +845,7 @@ public sealed class TripOptionPlannerTests
             var plan = TripPlan.Create(id, owner, "Weekend", input, AsOf, initialDay: day).Value;
             var request = walk with
             {
-                Source = source with { Flexibility = new(last, 120, buffer, delay) },
+                Source = source with { Flexibility = explore ?? new(last, 120, buffer, delay) },
             };
             return request
                 .BindCalendar(plan, original.First.Option, saved ?? original.Decisions)
@@ -876,6 +877,24 @@ public sealed class TripOptionPlannerTests
         later.Meeting.ReturnMinute.ShouldBe(1030);
         later.Meeting.MinimumDelay.ShouldBe(70);
         later.Decisions!.HotelBlocks!.Count.ShouldBe(2);
+
+        // A shorter meeting alone can be enough. An unmarked appointment
+        // removes the rounded choice without removing the exact boundary.
+        var shorter = new MeetingFlexibility(last, 15, 15, ExploreMinutes: 30);
+        var precise = Run(Bind("14:00", until: "14:16", explore: shorter));
+        precise.First.Option.ShouldBeNull();
+        var alternative = precise.Alternatives!.Single();
+        alternative.Shorter.ShouldBe(new ShorterMeeting(856, 860, 860, 30, 5));
+        alternative.BufferMinutes.ShouldBe(15);
+        alternative.Stops.Single().Id.ShouldBe("p0");
+        var sameStart = shorter with { MaxDelayMinutes = 30 };
+        Run(Bind("14:00", until: "14:16", explore: sameStart))
+            .Alternatives!.Single()
+            .Shorter!.StartMinute.ShouldBe(870);
+        Run(Bind("16:12", until: "16:16", explore: sameStart)).Alternatives!.ShouldBeEmpty();
+        Run(Bind("16:12", until: "16:15", explore: sameStart))
+            .Alternatives!.Single()
+            .BufferMinutes.ShouldBe(15);
 
         // The owner re-marked the same IDs after changing the workspace times.
         var marked = original.Decisions! with

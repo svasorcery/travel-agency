@@ -202,6 +202,14 @@ internal static class TripOptionRoutes
                     flex.ValueKind == JsonValueKind.Object
                     && flex.EnumerateObject().Count()
                         == (flex.TryGetProperty("delayMinutes", out var delay) ? 4 : 3)
+                            + (flex.TryGetProperty("exploreMinutes", out var explore) ? 1 : 0)
+                            + (flex.TryGetProperty("releasedPin", out var released) ? 1 : 0)
+                            + (flex.TryGetProperty("firstStartMinute", out var first) ? 1 : 0)
+                            + (
+                                flex.TryGetProperty("firstDurationMinutes", out var duration)
+                                    ? 1
+                                    : 0
+                            )
                     && flex.TryGetProperty("blockId", out var movable)
                     && Id(movable)
                     && flex.TryGetProperty("maxDelayMinutes", out var max)
@@ -209,11 +217,21 @@ internal static class TripOptionRoutes
                     && flex.TryGetProperty("bufferMinutes", out var buffer)
                     && buffer.TryGetInt32(out var minutes)
                     && (delay.ValueKind == JsonValueKind.Undefined || delay.TryGetInt32(out _))
+                    && (explore.ValueKind == JsonValueKind.Undefined || explore.TryGetInt32(out _))
+                    && (released.ValueKind is JsonValueKind.Undefined or JsonValueKind.String)
+                    && (first.ValueKind == JsonValueKind.Undefined || first.TryGetInt32(out _))
+                    && (
+                        duration.ValueKind == JsonValueKind.Undefined || duration.TryGetInt32(out _)
+                    )
                     && new MeetingFlexibility(
                         movable.GetGuid(),
                         limit,
                         minutes,
-                        delay.ValueKind == JsonValueKind.Undefined ? null : delay.GetInt32()
+                        delay.ValueKind == JsonValueKind.Undefined ? null : delay.GetInt32(),
+                        explore.ValueKind == JsonValueKind.Undefined ? null : explore.GetInt32(),
+                        released.ValueKind == JsonValueKind.Undefined ? null : released.GetString(),
+                        first.ValueKind == JsonValueKind.Undefined ? null : first.GetInt32(),
+                        duration.ValueKind == JsonValueKind.Undefined ? null : duration.GetInt32()
                     ).IsValid()
                 )
             )
