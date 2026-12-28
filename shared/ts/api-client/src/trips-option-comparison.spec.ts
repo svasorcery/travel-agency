@@ -106,6 +106,25 @@ it('accepts timing advice only for the matching bounded flexible request and rej
     );
   expect(explore([single]).alternatives).toEqual([single]);
   expect(explore([single]).meeting).toBeUndefined();
+  expect(() => explore([{ ...single, bufferMinutes: 500 }])).toThrow(TripsContractError);
+  const shorter = {
+    startMinute: 855,
+    durationMinutes: 30,
+    earliestStart: 840,
+    latestStart: 861,
+    originalStartBuffer: 6,
+  };
+  const pair = {
+    ...single,
+    bufferMinutes: 21,
+    leaveMinute: 885,
+    returnMinute: 969,
+    releasedPin: null,
+    shorter,
+    stops: [{ ...meeting.stops[0], start: '15:05', end: '15:49' }],
+  };
+  expect(explore([single, pair]).alternatives).toEqual([single, pair]);
+  expect(() => explore([{ ...pair, shorter: { ...shorter, latestStart: 1000 } }])).toThrow(TripsContractError);
   expect(() => explore([single, single])).toThrow(TripsContractError);
   for (const patch of [
     { releasedPin: null },

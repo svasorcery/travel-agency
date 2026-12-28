@@ -279,7 +279,11 @@ internal sealed partial class MeetingSearch(
                     : null,
             };
         if (probe.Value.First.Option is not { } option)
-            return flex.ExploreMinutes is not null && probe.Value.First.Reasons.Contains("noWalks")
+            // Shortening the first meeting can also remove an existing overlap
+            // with another confirmed entry. Each proposal must still pass PlanRevision.
+            return
+                flex.ExploreMinutes is not null
+                && probe.Value.First.Reasons.Any(r => r is "noWalks" or "calendarConflict")
                 ? Refusal()
                 : probe;
         // A conflict elsewhere (including an unmarked block over a flight)

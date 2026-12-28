@@ -13,7 +13,7 @@ import {
   viewChild,
 } from '@angular/core';
 import type { TripBrief, TripMeetingFlexibility, TripWalkAlternative } from '@travel/api-client';
-import { describeMeeting, type MeetingReview, meetingIntent } from './trip-meeting';
+import { describeMeeting, freeBefore, type MeetingReview, meetingIntent } from './trip-meeting';
 import { displayAmount } from './trip-option-comparison';
 import { type CalendarEntry, clock, minute } from './trip-walk-calendar';
 import { placeName, type WalkingOption, type WalkSession, walkPrice } from './trip-walk-rebuild';
@@ -40,12 +40,14 @@ export class TripMeetingComponent {
   readonly backRequested = output<void>();
   readonly clock = clock;
   readonly minute = minute;
+  readonly freeBefore = freeBefore;
   readonly place = placeName;
   readonly first = computed(() => this.entries().find((b) => b.walkAfter && b.date === this.review()?.entry.date));
   readonly choicesToShow = computed(() => {
     const r = this.review();
     return r?.accepted ? [r.accepted] : (r?.response.alternatives ?? []);
   });
+  readonly hasShorter = computed(() => this.choicesToShow().some((a) => !!a.shorter));
   readonly shorterHeading = viewChild<ElementRef<HTMLElement>>('shorterHeading');
   readonly permission = signal<TripWalkAlternative | null>(null);
   releasedName(id: string | null) {

@@ -643,6 +643,21 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
                     HttpStatusCode expected = HttpStatusCode.OK
                 ) => await Proposal("RT5", callStart, callEnd, Flexible(choice), expected);
                 var explore = new MeetingFlexibility(next, 30, 15, ExploreMinutes: 30);
+                // A higher cap is not a request to move the meeting by the full amount.
+                // With a 50-minute allowance the original programme still needs 69.
+                var moreRoom = await Try(explore with { MaxDelayMinutes = 50 });
+                var adjustable = moreRoom.GetProperty("alternatives").EnumerateArray().ToArray();
+                adjustable.Length.ShouldBe(3);
+                foreach (var candidate in adjustable)
+                {
+                    var dropped = candidate.GetProperty("releasedPin").GetString();
+                    var expectedDelay =
+                        dropped == arch ? 40
+                        : dropped == bridge ? 45
+                        : 39;
+                    candidate.GetProperty("delayMinutes").GetInt32().ShouldBe(expectedDelay);
+                    candidate.GetProperty("bufferMinutes").GetInt32().ShouldBe(15);
+                }
                 var conflict = await Try(explore);
                 conflict.GetProperty("items").GetArrayLength().ShouldBe(0);
                 var choices = conflict.GetProperty("alternatives").EnumerateArray().ToArray();

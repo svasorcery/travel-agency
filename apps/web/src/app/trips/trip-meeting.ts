@@ -46,6 +46,7 @@ function verifyAlternative(
   entry: CalendarEntry,
   fixed: CalendarEntry[],
   prior: WalkingOption,
+  request: TripMeetingFlexibility,
   event?: TripHotelEvent,
 ) {
   const first = fixed.find((b) => b.walkAfter && b.selected);
@@ -59,6 +60,12 @@ function verifyAlternative(
   if (
     !first ||
     first.end > entry.start ||
+    !request.exploreMinutes ||
+    choice.delayMinutes > request.maxDelayMinutes ||
+    !stops.length ||
+    minute(stops[0].start) < leaveMinute + prior.hotelToWalkMinutes ||
+    minute(stops[stops.length - 1].end) + prior.walkToHotelMinutes !== returnMinute ||
+    prior.days.some((day) => day.date !== entry.date && day.stops.some((s) => stops.some((v) => v.id === s.id))) ||
     !old ||
     !old.every((s) => s.id === releasedPin || stops.some((v) => v.id === s.id && v.title === s.title)) ||
     (releasedPin !== null && (old.length !== 2 || !old.some((s) => s.id === releasedPin))) ||
@@ -70,7 +77,19 @@ function verifyAlternative(
     at - freeFrom !== choice.bufferMinutes ||
     (!shorter && minute(first.end) > leaveMinute) ||
     (shorter &&
-      (shorter.durationMinutes >= minute(first.end) - minute(first.start) ||
+      (shorter.durationMinutes !== request.exploreMinutes ||
+        shorter.durationMinutes >= minute(first.end) - minute(first.start) ||
+        shorter.startMinute + shorter.durationMinutes > leaveMinute ||
+        shorter.latestStart +
+          shorter.durationMinutes +
+          prior.hotelToWalkMinutes +
+          prior.walkToHotelMinutes +
+          stops.reduce((total, s) => total + s.dwellMinutes, 0) >
+          at - request.bufferMinutes ||
+        choice.bufferMinutes < request.bufferMinutes ||
+        (shorter.latestStart === minute(first.start)
+          ? shorter.startMinute !== shorter.latestStart || shorter.originalStartBuffer !== choice.bufferMinutes
+          : shorter.originalStartBuffer !== null && shorter.originalStartBuffer >= request.bufferMinutes) ||
         shorter.latestStart > minute(first.start) ||
         entry.date + 'T' + clock(shorter.earliestStart) < prior.hotel.checkInAt.slice(0, 16) ||
         overlaps(shorter.earliestStart, shorter.latestStart + shorter.durationMinutes)))
@@ -111,7 +130,8 @@ export function meetingReview(
       JSON.stringify(advice.stops) !== JSON.stringify(accepted.stops))
   )
     throw new TripsContractError();
-  for (const choice of response.alternatives ?? []) verifyAlternative(choice, entry, fixed, prior, calendarEvent);
+  for (const choice of response.alternatives ?? [])
+    verifyAlternative(choice, entry, fixed, prior, request, calendarEvent);
   const busy = [...fixed, ...(calendarEvent?.date === entry.date ? [calendarEvent] : [])]
     .map((b) => ({ start: minute(b.start), end: minute(b.end) }))
     .sort((a, b) => a.start - b.start);
@@ -224,6 +244,11 @@ export function meetingIntent(
   return null;
 }
 
+// Only a continuous interval immediately before the appointment is free.
+export function freeBefore(at: number, from: number, busy: MeetingReview['busy']) {
+  return Math.max(0, at - Math.max(from, ...busy.filter((b) => b.end <= at).map((b) => b.end)));
+}
+
 export function describeMeeting({ entry, request, response, busy }: MeetingReview, prior: WalkingOption) {
   const advice = response.meeting;
   if (!advice) return null;
@@ -232,7 +257,7 @@ export function describeMeeting({ entry, request, response, busy }: MeetingRevie
     cap = start + request.maxDelayMinutes;
   const { leaveMinute, returnMinute, minimumDelay, quarterDelay, bufferedDelay, suggestedDelay, selectedDelay, stops } =
     advice;
-  const freeBefore = (at: number) => at - Math.max(returnMinute, ...busy.filter((b) => b.end <= at).map((b) => b.end));
+
   const offers = [...new Set([bufferedDelay, suggestedDelay, selectedDelay])].flatMap((delay) =>
     delay === null || delay > request.maxDelayMinutes || selectedDelay === null
       ? []
@@ -241,7 +266,7 @@ export function describeMeeting({ entry, request, response, busy }: MeetingRevie
             delay,
             start: clock(start + delay),
             end: clock(end + delay),
-            buffer: freeBefore(start + delay),
+            buffer: freeBefore(start + delay, returnMinute, busy),
             rounded: delay === suggestedDelay && delay !== bufferedDelay,
           },
         ],
@@ -260,7 +285,7 @@ export function describeMeeting({ entry, request, response, busy }: MeetingRevie
     extra: bufferedDelay === null ? null : bufferedDelay - request.maxDelayMinutes,
     minimum: clock(start + minimumDelay),
     quarter: quarterDelay === null ? null : clock(start + quarterDelay),
-    quarterBuffer: quarterDelay === null ? null : freeBefore(start + quarterDelay),
+    quarterBuffer: quarterDelay === null ? null : freeBefore(start + quarterDelay, returnMinute, busy),
     buffered: bufferedDelay === null ? null : clock(start + bufferedDelay),
     leave: clock(leaveMinute),
     back: clock(returnMinute),

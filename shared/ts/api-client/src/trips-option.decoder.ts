@@ -481,11 +481,13 @@ function readAlternative(value: unknown, flex: TripMeetingFlexibility) {
     if (
       durationMinutes !== flex.exploreMinutes ||
       startMinute + durationMinutes > leaveMinute ||
+      latestStart + durationMinutes + 40 + stops.reduce((total, s) => total + s.dwellMinutes, 0) > 1080 ||
       bufferMinutes < flex.bufferMinutes
     )
       return fail();
     shorter = { earliestStart, latestStart, startMinute, durationMinutes, originalStartBuffer };
   }
+  if (returnMinute + bufferMinutes >= 1440) return fail();
   return { releasedPin, delayMinutes, bufferMinutes, leaveMinute, returnMinute, stops, shorter };
 }
 export type TripWalkAlternative = ReturnType<typeof readAlternative>;

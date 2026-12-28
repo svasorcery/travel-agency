@@ -69,6 +69,14 @@ internal sealed partial class MeetingSearch
                     .OrderByDescending(a => Math.Min(a.BufferMinutes, flex.BufferMinutes))
                     .ThenBy(a => a.DelayMinutes)
                     .FirstOrDefault();
+                if (best is null)
+                    continue;
+                // Keep the requested buffer if possible, otherwise the best one
+                // still available. Avoid moving the meeting further than necessary.
+                var goal = Math.Min(best.BufferMinutes, flex.BufferMinutes);
+                var delay = EarliestDelay(best, goal);
+                if (delay != best.DelayMinutes)
+                    best = Probe(delay, goal, visit.Id, null);
                 if (best is not null)
                     alternatives.Add(best);
             }
@@ -116,6 +124,12 @@ internal sealed partial class MeetingSearch
         var begin = low - 1;
         while (begin > 0 && starts[begin - 1] == starts[begin] - 1)
             begin--;
+        // Keep the whole advertised start range feasible at the proposed delay,
+        // including its latest minute, even when the rounded start is earlier.
+        var latest = Probe(shift, flex.BufferMinutes, null, last);
+        if (latest is null)
+            return alternatives;
+        shift = EarliestDelay(latest, flex.BufferMinutes);
         var quarter = last / 15 * 15;
         var at = last == original || quarter < starts[begin] ? last : quarter;
         if (Probe(shift, flex.BufferMinutes, null, at) is { } both)
@@ -129,6 +143,12 @@ internal sealed partial class MeetingSearch
             );
         }
         return alternatives;
+
+        int EarliestDelay(WalkAlternative candidate, int buffer) =>
+            delays.First(d =>
+                later + d - buffer >= candidate.ReturnMinute
+                && !other.Any(b => b.StartMinute < later + d && b.EndMinute > later + d - buffer)
+            );
 
         WalkAlternative? Probe(int delay, int buffer, string? released, int? start)
         {

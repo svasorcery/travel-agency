@@ -797,6 +797,79 @@ public sealed class TripOptionPlannerTests
             .Reasons.ShouldBe(["hotelUnavailable"]);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_shorter_meeting_can_resolve_an_existing_overlap(bool marked)
+    {
+        var input = Input with { StartDate = new(2026, 10, 31), EndDate = new(2026, 11, 1) };
+        var brief = TripBrief.Create(input).Value;
+        var catalogue = FictionalOptionCatalogue.For("C", brief);
+        var ct = TestContext.Current.CancellationToken;
+        var walk = new WalkRebuild(
+            "RT5",
+            "H4",
+            ["p0"],
+            Facts.Pois.Select(p => p.Id).Where(p => p != "p0").ToArray(),
+            [input.StartDate]
+        );
+        RankedTripOptions Run(WalkRebuild request) =>
+            OptionPlanner.Rank(brief, Facts, AsOf, catalogue, true, ct, request).Value;
+        var original = Run(walk);
+        var first = Guid.NewGuid();
+        var last = Guid.NewGuid();
+        var third = Guid.NewGuid();
+        var day = new TripDayInput(
+            input.StartDate,
+            [
+                new(first, "Before", null, "14:30", "15:30"),
+                new(last, "Flexible", null, "16:00", "18:00"),
+                new(third, "Fixed", null, "14:30", "14:40"),
+            ]
+        );
+        var plan = TripPlan
+            .Create(
+                Guid.NewGuid(),
+                OwnerIdentity.Create("https://example.test", Guid.NewGuid()).Value,
+                "Weekend",
+                input,
+                AsOf,
+                initialDay: day
+            )
+            .Value;
+        var source = new RebuildSource(
+            plan.TripId,
+            "1",
+            HotelBlockIds: marked ? [first, last, third] : [first, last],
+            WalkAfterBlockId: first
+        );
+        WalkRebuild Bind(MeetingFlexibility flex) =>
+            (walk with { Source = source with { Flexibility = flex } })
+                .BindCalendar(plan, original.First.Option, original.Decisions)
+                .Value;
+        var refusal = Run(Bind(new(last, 15, 15, ExploreMinutes: 30)));
+        refusal.First.Option.ShouldBeNull();
+        var alternative = refusal.Alternatives.ShouldNotBeNull().Single();
+        alternative.Shorter!.StartMinute.ShouldBe(840);
+        alternative.Shorter.LatestStart.ShouldBe(840);
+        alternative.LeaveMinute.ShouldBe(880);
+        alternative.ReturnMinute.ShouldBe(950);
+        var accepted = Run(
+            Bind(
+                new(
+                    last,
+                    15,
+                    15,
+                    alternative.DelayMinutes,
+                    FirstStartMinute: 840,
+                    FirstDurationMinutes: 30
+                )
+            )
+        );
+        accepted.First.Option.ShouldNotBeNull();
+        accepted.Decisions!.HotelBlocks!.Count.ShouldBe(marked ? 3 : 2);
+    }
+
     [Fact]
     public void Flexible_start_respects_an_unmarked_later_entry_and_never_rounds_through_it()
     {
@@ -888,9 +961,10 @@ public sealed class TripOptionPlannerTests
         alternative.BufferMinutes.ShouldBe(15);
         alternative.Stops.Single().Id.ShouldBe("p0");
         var sameStart = shorter with { MaxDelayMinutes = 30 };
-        Run(Bind("14:00", until: "14:16", explore: sameStart))
-            .Alternatives!.Single()
-            .Shorter!.StartMinute.ShouldBe(870);
+        var same = Run(Bind("14:00", until: "14:16", explore: sameStart)).Alternatives!.Single();
+        same.Shorter!.StartMinute.ShouldBe(870);
+        same.DelayMinutes.ShouldBe(25);
+        same.BufferMinutes.ShouldBe(15);
         Run(Bind("16:12", until: "16:16", explore: sameStart)).Alternatives!.ShouldBeEmpty();
         Run(Bind("16:12", until: "16:15", explore: sameStart))
             .Alternatives!.Single()
