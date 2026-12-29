@@ -10,7 +10,8 @@ public sealed record RebuildSource(
     Guid? EventBlockId = null,
     IReadOnlyList<Guid>? HotelBlockIds = null,
     Guid? WalkAfterBlockId = null,
-    MeetingFlexibility? Flexibility = null
+    MeetingFlexibility? Flexibility = null,
+    BeforeCheckInRequest? BeforeCheckIn = null
 )
 {
     public bool IsValid() =>
@@ -31,6 +32,16 @@ public sealed record RebuildSource(
                 Flexibility.IsValid()
                 && HotelBlockIds?.Contains(Flexibility.BlockId) == true
                 && Flexibility.BlockId != WalkAfterBlockId
+            )
+        )
+        && (
+            BeforeCheckIn is null
+            || (
+                Flexibility is null
+                && BeforeCheckIn.IsValid()
+                && WalkAfterBlockId is not null
+                && WalkAfterBlockId != BeforeCheckIn.SecondBlockId
+                && HotelBlockIds?.Contains(BeforeCheckIn.SecondBlockId) == true
             )
         )
         && long.TryParse(
@@ -78,7 +89,11 @@ public sealed record RebuildSource(
     public ErrorOr<HotelBlock[]> PlannedBlocks(TripPlan plan)
     {
         var entries = Resolve(plan);
-        if (entries.IsError || Flexibility is null)
+        if (entries.IsError)
+            return entries.Errors;
+        if (BeforeCheckIn is not null)
+            return entries.Value.Select(b => b with { WalkAfter = false }).ToArray();
+        if (Flexibility is null)
             return entries;
         if (Flexibility.DelayMinutes is not { } delay)
             return TripErrors.InvalidInput;
@@ -146,6 +161,7 @@ public sealed record WalkRebuild(
     internal IReadOnlyList<HotelBlock> HotelBlocks { get; private init; } = [];
 
     internal MeetingSearch? Search { get; private init; }
+    internal MorningPlan? Morning { get; private init; }
 
     public ErrorOr<WalkRebuild> BindCalendar(
         TripPlan plan,
@@ -159,6 +175,30 @@ public sealed record WalkRebuild(
         if (entries.IsError)
             return entries.Errors;
         var bound = this with { HotelBlocks = entries.Value };
+        if (Source.BeforeCheckIn is { } morning)
+        {
+            var firstMark = entries.Value.Single(b => b.WalkAfter);
+            var secondMark = entries.Value.Single(b => b.BlockId == morning.SecondBlockId);
+            if (
+                prior is null
+                || plan.Brief.StartDate != FictionalOptionCatalogue.WeekendStart
+                || plan.Brief.EndDate != FictionalOptionCatalogue.WeekendEnd
+                || firstMark.Date != plan.Brief.StartDate
+                || secondMark.Date != firstMark.Date
+                || firstMark.Appointment.EndMinute > secondMark.Appointment.StartMinute
+                || prior.Days[0].Stops.Count == 0
+                || !MeetingSearch.Preserves(plan, prior, decisions, bound)
+            )
+                return TripErrors.CalendarConflict;
+            return bound with
+            {
+                Morning = new MorningPlan(plan, prior, morning, firstMark, secondMark),
+                HotelBlocks = entries.Value.Select(b => b with { WalkAfter = false }).ToArray(),
+                WalkDates = WalkDates.Contains(firstMark.Date)
+                    ? WalkDates
+                    : WalkDates.Append(firstMark.Date).ToArray(),
+            };
+        }
         if (Source.Flexibility is not { } flex)
             return bound;
         if (prior is null || !MeetingSearch.Preserves(plan, prior, decisions, bound))
@@ -208,7 +248,12 @@ public sealed record WalkRebuild(
             .Concat(HotelEvent is null ? [] : [HotelEvent]);
 
     internal IEnumerable<HotelAppointment> WalkBoundaries =>
-        Search is null ? Appointments : Appointments.Concat(Search.Unmarked);
+        Morning is not null
+            ? Morning.Busy.Concat(
+                Appointments.Where(a => a.Date != FictionalOptionCatalogue.WeekendStart)
+            )
+        : Search is null ? Appointments
+        : Appointments.Concat(Search.Unmarked);
 
     public override string ToString() => nameof(WalkRebuild);
 
@@ -225,6 +270,7 @@ public sealed record WalkRebuild(
             || Pinned.Count + Excluded.Count > MaximumPlaces
             || (Pinned.Count + Excluded.Count == 0 && HotelEvent is null && Source is null)
             || (Source?.Flexibility is not null && Search is null)
+            || (Source?.BeforeCheckIn is not null && Morning is null)
             || !HotelBlock.MatchesSource(HotelBlocks, Source)
             || (Source is not null && (!Source.IsValid() || catalogue.Version != "C"))
             || (
@@ -256,6 +302,7 @@ public sealed record WalkRebuild(
         return option.Flight.Id == FlightId
             && option.Hotel.Id == HotelId
             && option.HotelEvent == HotelEvent
+            && (Morning?.Matches(option) ?? (option.Morning is null))
             && HotelBlock.Matches(HotelBlocks.Count == 0 ? null : HotelBlocks, option)
             && Pinned.All(stops.Contains)
             && !Excluded.Any(stops.Contains)

@@ -9,6 +9,7 @@ import {
   decodeSavedTripOption,
   decodeTripComparison,
   decodeTripOptionAvailability,
+  type TripBeforeCheckIn,
   type TripComparison,
   type TripComparisonAvailability,
   type TripHotelEvent,
@@ -41,6 +42,7 @@ export interface TripWalkRebuild {
     hotelBlockIds?: string[];
     walkAfterBlockId?: string;
     flexibility?: TripMeetingFlexibility;
+    beforeCheckIn?: TripBeforeCheckIn;
   };
 }
 
@@ -71,6 +73,10 @@ function fitsWalkSchedule(
     if (!day.windowStart || !day.windowEnd) return false;
     let start = Math.max(600, day.date === hotel.checkInAt.slice(0, 10) ? checkIn : 0);
     let end = Math.min(1080, day.date === hotel.checkOutAt.slice(0, 10) ? checkOut : 1440);
+    if (option.morning && day.date === hotel.checkInAt.slice(0, 10)) {
+      start = Math.max(600, option.morning.dropEndMinute ?? option.morning.arrivalMinute);
+      end = Math.min(end, option.morning.pickupMinute ?? checkIn);
+    }
     const event = option.hotelEvent;
     if (event?.date === day.date) {
       if (day.windowEnd <= event.start) end = Math.min(end, minute(event.start));
@@ -118,7 +124,14 @@ export class TripsOptionApiService {
       timeout(5500),
       map((r): TripComparison => {
         if (r.status !== 200 || r.body === null) throw new TripsContractError();
-        const result = decodeTripComparison(r.body, brief, discovery, walk.hotelEvent, walk.source?.flexibility);
+        const result = decodeTripComparison(
+          r.body,
+          brief,
+          discovery,
+          walk.hotelEvent,
+          walk.source?.flexibility,
+          walk.source?.beforeCheckIn,
+        );
         if (result.outcome !== 'options') return result;
         const option = result.items[0]?.preview.option;
         if (

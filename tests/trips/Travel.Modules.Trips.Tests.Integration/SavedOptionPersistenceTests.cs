@@ -301,6 +301,8 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
     [InlineData(true, true, true, "late")]
     [InlineData(true, true, true, "bridge")]
     [InlineData(true, true, true, "shorter")]
+    [InlineData(true, true, true, "hotel")]
+    [InlineData(true, true, false, "carry")]
     public async Task Saved_rebuild_copies_or_replaces_once_and_refuses_a_stale_source(
         bool calendar,
         bool flexible,
@@ -308,13 +310,15 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
         string? compromise = null
     )
     {
+        var morning = compromise is "hotel" or "carry";
         var callStart = callEdited ? "11:00" : "10:30";
         var callEnd = callEdited ? "11:45" : "11:30";
         await using var db = Db();
         await db.Plans.ExecuteDeleteAsync(Ct);
         var gate = new CommitGate(false);
         gate.Release.SetResult();
-        var client = (await postgres.Http(gate)).Client;
+        var fixture = await postgres.Http(gate);
+        var client = fixture.Client;
         const string rebuild = "/api/trips/option-comparison/rebuild";
         const string save = "/api/trips/saved-options";
         var brief = new TripBriefInput(
@@ -523,7 +527,53 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
             .GetProperty("outcome")
             .GetString()
             .ShouldBe("noMatch");
-        if (flexible)
+        if (morning)
+        {
+            object Before(string baggage, bool replace = true, int buffer = 15) =>
+                new
+                {
+                    tripId = id,
+                    revision = "2",
+                    eventBlockId,
+                    hotelBlockIds = new[] { next, meeting },
+                    walkAfterBlockId = meeting,
+                    beforeCheckIn = new BeforeCheckInRequest(next, buffer, baggage, replace),
+                };
+            await Proposal("RT5", callStart, callEnd, Before("paid"), HttpStatusCode.BadRequest);
+            await Proposal(
+                "RT5",
+                callStart,
+                callEnd,
+                Before("carry", false),
+                HttpStatusCode.BadRequest
+            );
+            await Proposal("RT6", callStart, callEnd, Before("hotel"), HttpStatusCode.Conflict);
+            await Proposal("RT5", "10:00", "10:30", Before("carry"), HttpStatusCode.Conflict);
+            var estimate = (
+                await Proposal("RT5", callStart, callEnd, Before("estimate"))
+            ).GetProperty("items")[0];
+            estimate.GetProperty("selection").ValueKind.ShouldBe(JsonValueKind.Null);
+            estimate
+                .GetProperty("preview")
+                .GetProperty("option")
+                .GetProperty("morning")
+                .GetProperty("returnMinute")
+                .GetInt32()
+                .ShouldBe(729);
+            var preview = estimate
+                .GetProperty("preview")
+                .Deserialize<TripOptionPreview>(JsonSerializerOptions.Web)!;
+            var missingDecision = preview with { Option = preview.Option! with { Morning = null } };
+            fixture
+                .App.Services.GetRequiredService<ISavedOptionProtection>()
+                .Issue(Owner, brief, missingDecision, DateTimeOffset.UtcNow)
+                .IsError.ShouldBeTrue();
+            var tooTight = await Proposal("RT5", callStart, callEnd, Before("carry", buffer: 31));
+            tooTight.GetProperty("reasons")[0].GetString().ShouldBe("meetingBuffer");
+            tooTight.GetProperty("items").GetArrayLength().ShouldBe(0);
+            source = Before(compromise!);
+        }
+        else if (flexible)
         {
             object Flexible(object flexibility) =>
                 new
@@ -823,7 +873,7 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
             {
                 var marks = result.GetProperty("decisions").GetProperty("hotelBlocks");
                 marks.GetArrayLength().ShouldBe(2);
-                marks[0].GetProperty("walkAfter").GetBoolean().ShouldBeTrue();
+                marks[0].GetProperty("walkAfter").GetBoolean().ShouldBe(!morning);
                 var stops = result
                     .GetProperty("preview")
                     .GetProperty("option")
@@ -831,16 +881,35 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
                     .GetProperty("stops");
                 var shortFirst = compromise == "shorter";
                 var one = compromise == "bridge";
-                stops[0].GetProperty("start").GetString().ShouldBe(shortFirst ? "15:05" : "15:50");
+                if (morning)
+                {
+                    var schedule = result
+                        .GetProperty("preview")
+                        .GetProperty("option")
+                        .GetProperty("morning");
+                    var hotel = compromise == "hotel";
+                    schedule.GetProperty("baggage").GetString().ShouldBe(compromise);
+                    schedule.GetProperty("arrivalMinute").GetInt32().ShouldBe(630);
+                    schedule.GetProperty("leaveMinute").GetInt32().ShouldBe(hotel ? 645 : 630);
+                    schedule.GetProperty("returnMinute").GetInt32().ShouldBe(hotel ? 729 : 714);
+                    schedule.GetProperty("bufferMinutes").GetInt32().ShouldBe(30);
+                    schedule
+                        .GetProperty("pickupMinute")
+                        .ValueKind.ShouldBe(hotel ? JsonValueKind.Number : JsonValueKind.Null);
+                    stops[0].GetProperty("id").GetString().ShouldBe(arch);
+                    stops[1].GetProperty("id").GetString().ShouldBe(bridge);
+                }
+                var (start, end) = compromise switch
+                {
+                    "hotel" => ("11:05", "11:49"),
+                    "carry" => ("10:50", "11:34"),
+                    "shorter" => ("15:05", "15:49"),
+                    "bridge" => ("15:50", "16:05"),
+                    _ => ("15:50", "16:34"),
+                };
                 stops.GetArrayLength().ShouldBe(one ? 1 : 2);
-                stops[one ? 0 : 1]
-                    .GetProperty("end")
-                    .GetString()
-                    .ShouldBe(
-                        one ? "16:05"
-                        : shortFirst ? "15:49"
-                        : "16:34"
-                    );
+                stops[0].GetProperty("start").GetString().ShouldBe(start);
+                stops[one ? 0 : 1].GetProperty("end").GetString().ShouldBe(end);
                 result
                     .GetProperty("decisions")
                     .GetProperty("pinned")
@@ -855,8 +924,12 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
                 blocks.GetArrayLength().ShouldBe(3);
                 if (flexible)
                 {
-                    var secondStart = compromise is null ? "17:15" : "16:30";
-                    var secondEnd = compromise is null ? "19:15" : "18:30";
+                    var (secondStart, secondEnd) = compromise switch
+                    {
+                        "hotel" or "carry" => ("16:00", "18:00"),
+                        null => ("17:15", "19:15"),
+                        _ => ("16:30", "18:30"),
+                    };
                     marks[0]
                         .GetProperty("start")
                         .GetString()

@@ -1,0 +1,65 @@
+@let r=review();
+@let trip=option();
+@let m=trip?.morning;
+@let estimate=r.request.baggage==='estimate';
+<section id="morning-review" aria-labelledby="morning-heading">
+  <p class="eyebrow">Суббота · до заселения · время Петербурга</p>
+  <h3 #heading id="morning-heading" tabindex="-1">
+    @if (!m){Утро {{estimate && canTryCarry()?'со сдачей багажа ':''}}не подходит}
+    @else if (estimate){Если оставить вещи в гостинице}
+    @else if (m.baggage==='hotel'){Прогулка со сдачей багажа}
+    @else {Прогулка без сдачи багажа}
+  </h3>
+  @if(trip && m){
+    @let checkIn=trip.hotel.checkInAt.slice(11,16);
+    <p class="lead">Выход в <strong>{{clock(m.leaveMinute)}}</strong>, возвращение в <strong>{{clock(m.returnMinute)}}</strong>. Обе встречи остаются на месте.</p>
+    <div class="timeline">
+      <div><b>{{clock(m.leaveMinute)}}</b>Выход из гостиницы</div>
+      @for(stop of trip.days[0].stops;track stop.id){
+        <div><b>{{stop.start}}–{{stop.end}}</b>{{place(stop.title)}}</div>
+      }
+      <div><b>{{clock(m.returnMinute)}}</b>Возвращение</div>
+    </div>
+    <p class="muted">{{trip.hotelToWalkMinutes}} мин туда + {{trip.days[0].programmeMinutes}} мин прогулки + {{trip.walkToHotelMinutes}} мин обратно = {{m.returnMinute-m.leaveMinute}} мин. Время в пути расчётное, часы доступа не подтверждены.</p>
+    <div class="schedule">
+      <p><b>{{trip.flight.outbound.arrivesAt.slice(11,16)}}–{{clock(m.arrivalMinute)}}</b> Прилёт и дорога до гостиницы</p>
+      @if(m.dropEndMinute!==null && m.pickupMinute!==null){
+        <p><b>{{clock(m.arrivalMinute)}}–{{clock(m.dropEndMinute)}}</b> Оставить вещи</p>
+        <p><b>{{clock(m.pickupMinute)}}–{{checkIn}}</b> Забрать вещи</p>
+        @if(!estimate){<p class="confirmed">Вы подтвердили бесплатное хранение для всей группы с {{clock(m.arrivalMinute)}} до {{checkIn}}.</p>}
+      } @else {
+        <p class="confirmed">Вы выбрали прогулку без хранения. Вещи остаются с вами.</p>
+      }
+      <p><b>{{checkIn}}–{{clock(m.checkInDoneMinute)}}</b> Заселение · ещё 15 мин на подготовку к первой встрече</p>
+    </div>
+  } @else {<p class="warning" role="status">{{issue()}}</p>}
+  @for(b of entries();track b.blockId){
+    <p><b>{{b.start}}–{{b.end}}</b> {{b.title}} · {{b.date===entries()[0].date?'суббота':'воскресенье'}}@if(!b.selected){ · запись календаря}</p>
+  }
+  @if(m){<p class="confirmed">Перед второй встречей свободно {{m.bufferMinutes}} мин при нужных {{m.requiredBufferMinutes}} мин.</p>}
+  @if(calendarEvent();as call){<p>{{call.date===entries()[0].date?'Суббота':'Воскресенье'}} · {{call.kind==='call'?'созвон':'событие'}} {{call.start}}–{{call.end}} без изменений</p>}
+  @if(trip){
+    <p class="muted">{{trip.flight.id}} и {{trip.hotel.name}} · {{price(trip)}} за {{trip.flight.adults}} взр.@if(budget();as total){ · бюджет {{amount(total,trip.price.currency)}}}
+      @if(exclusions().length){ · исключено: {{exclusions().join(', ')}}}
+    </p>
+  }
+  @if(estimate && canTryCarry()){
+    @if(m){
+      <h4>Как поступим с вещами?</h4>
+      <p>Это предварительная оценка. Мы не проверяли условия гостиницы. Выберите вариант для всей группы, чтобы перейти к сохранению.</p>
+    } @else {<p>Расчёт со сдачей багажа не подошёл. Если вещи можно взять с собой, проверим это отдельно.</p>}
+    <div class="choices">
+      @if(m && trip){
+        <button type="button" class="primary" id="morning-hotel" (click)="choose('hotel')">Гостиница подтвердила бесплатное хранение с {{clock(m.arrivalMinute)}} до {{trip.hotel.checkInAt.slice(11,16)}}</button>
+      }
+      <button type="button" id="morning-carry" (click)="choose('carry')">Нам не нужно сдавать вещи</button>
+    </div>
+  } @else if(m){
+    <p>Вместо условия «гулять после встречи» выбрано утро. Календарь не изменён.</p>
+  }
+  <div class="actions">
+    @if(!estimate){<button id="morning-change" type="button" (click)="choose('estimate')">Изменить решение о багаже</button>}
+    <button id="morning-back" type="button" (click)="backRequested.emit()">Другие варианты</button>
+    <button id="morning-cancel" type="button" (click)="returnRequested.emit()">Оставить всё как было</button>
+  </div>
+</section>

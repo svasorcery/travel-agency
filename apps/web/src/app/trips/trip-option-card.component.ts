@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
 import type { TripBrief, TripOptionPreview } from '@travel/api-client';
 import { displayAmount, optionCosts } from './trip-option-comparison';
 import { TripOptionComparisonSummaryComponent } from './trip-option-comparison-summary.component';
+import { clock } from './trip-walk-calendar';
 
 export const optionLabels = {
   singleDisplayedMatch: 'По этим условиям показываем один вариант.',
@@ -15,6 +16,11 @@ export const optionLabels = {
   timeIncompatible: 'Время перелёта несовместимо с заездом или выездом из гостиницы.',
   budgetExceeded: 'Известные обязательные расходы превышают указанный бюджет.',
   calendarConflict: 'Время пересекается с записью календаря. Проверьте сохранённую программу.',
+  morningUnavailable: 'До заселения не остаётся времени на прогулку.',
+  dropOffBusy: 'Во время сдачи багажа есть запись в календаре.',
+  pickupBusy: 'Получение багажа перед заселением пересекается с записью в календаре.',
+  checkInBusy: 'Не хватает времени на заселение и подготовку к первой встрече. Нужно по 15 минут на каждое.',
+  meetingBuffer: 'Перед второй встречей нет нужного запаса. Проверьте занятые промежутки между встречами.',
   noWalks: 'Ни в один из дней не удалось вместить прогулку.',
   onlyCompatibleOption: 'Только это сочетание перелёта и проживания подошло по заданным условиям.',
   moreInterests: 'Программа охватывает больше выбранных интересов.',
@@ -64,5 +70,6 @@ export class TripOptionCardComponent {
     const offset = iso.endsWith('Z') ? '' : iso.slice(-6);
     return `${local} UTC${offset}`;
   }
+  readonly clock = clock;
   readonly amount = displayAmount;
 }

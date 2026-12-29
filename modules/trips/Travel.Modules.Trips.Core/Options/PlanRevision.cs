@@ -47,13 +47,9 @@ public static class PlanRevision
             .ToArray();
         if (next is not null)
         {
-            if (source?.Flexibility is { } flex)
+            if (source?.Flexibility is not null || source?.BeforeCheckIn is not null)
             {
-                if (
-                    previousOption is null
-                    || decisions?.HotelBlocks is not { } marks
-                    || flex.DelayMinutes is null
-                )
+                if (previousOption is null || decisions?.HotelBlocks is not { } marks)
                     return TripErrors.CalendarConflict;
                 var proposed = new WalkRebuild(
                     next.Flight.Id,
@@ -73,46 +69,54 @@ public static class PlanRevision
                     || !decisions.Matches(next)
                 )
                     return TripErrors.CalendarConflict;
-                var moved = marks.Single(b => b.BlockId == flex.BlockId);
-                var walkDay = next.Days.Single(d => d.Date == moved.Date);
-                if (
-                    !MeetingSearch.PreservesProgramme(
-                        previousOption,
-                        next,
-                        moved.Date,
-                        flex.ReleasedPin
-                    )
-                    || !bound.Value.Search!.Free(
-                        moved.Appointment.StartMinute - flex.BufferMinutes,
-                        moved.Appointment.EndMinute
-                    )
-                    || !bound.Value.Search.Allows(walkDay, marks)
-                    || moved.Appointment.StartMinute - bound.Value.Search.ReturnMinute(walkDay)
-                        < flex.BufferMinutes
-                )
-                    return TripErrors.CalendarConflict;
-                var changes = marks
-                    .Where(b =>
-                        b.BlockId == moved.BlockId
-                        || b.WalkAfter && flex.FirstStartMinute is not null
-                    )
-                    .ToDictionary(b => b.BlockId);
-                var index = moved.Date.DayNumber - plan.Brief.StartDate.DayNumber;
-                var day = days[index];
-                days[index] = day with
+                if (bound.Value.Morning is { } morning)
                 {
-                    Blocks = day
-                        .Blocks.Select(b =>
-                            changes.TryGetValue(b.BlockId, out var updated)
-                                ? b with
-                                {
-                                    StartTime = updated.Start,
-                                    EndTime = updated.End,
-                                }
-                                : b
+                    if (!morning.Matches(next))
+                        return TripErrors.CalendarConflict;
+                }
+                else if (source.Flexibility is { } flex)
+                {
+                    var moved = marks.Single(b => b.BlockId == flex.BlockId);
+                    var walkDay = next.Days.Single(d => d.Date == moved.Date);
+                    if (
+                        !MeetingSearch.PreservesProgramme(
+                            previousOption,
+                            next,
+                            moved.Date,
+                            flex.ReleasedPin
                         )
-                        .ToArray(),
-                };
+                        || !bound.Value.Search!.Free(
+                            moved.Appointment.StartMinute - flex.BufferMinutes,
+                            moved.Appointment.EndMinute
+                        )
+                        || !bound.Value.Search.Allows(walkDay, marks)
+                        || moved.Appointment.StartMinute - bound.Value.Search.ReturnMinute(walkDay)
+                            < flex.BufferMinutes
+                    )
+                        return TripErrors.CalendarConflict;
+                    var changes = marks
+                        .Where(b =>
+                            b.BlockId == moved.BlockId
+                            || b.WalkAfter && flex.FirstStartMinute is not null
+                        )
+                        .ToDictionary(b => b.BlockId);
+                    var index = moved.Date.DayNumber - plan.Brief.StartDate.DayNumber;
+                    var day = days[index];
+                    days[index] = day with
+                    {
+                        Blocks = day
+                            .Blocks.Select(b =>
+                                changes.TryGetValue(b.BlockId, out var updated)
+                                    ? b with
+                                    {
+                                        StartTime = updated.Start,
+                                        EndTime = updated.End,
+                                    }
+                                    : b
+                            )
+                            .ToArray(),
+                    };
+                }
             }
             var appointment = next.HotelEvent;
             var old = days.SelectMany(d => d.Blocks)

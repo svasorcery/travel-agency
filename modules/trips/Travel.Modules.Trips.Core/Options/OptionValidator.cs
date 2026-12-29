@@ -26,6 +26,7 @@ public static class OptionValidator
             || !OptionSchedule.Matches(room, brief)
             || flight.Inbound is not { } inbound
             || option.HotelEvent != rebuild?.HotelEvent
+            || (option.Morning is null) != (rebuild?.Morning is null)
             || (option.HotelEvent is { } commitment && !commitment.Fits(option.Hotel))
             || option.Flight.Id != flight.Id
             || option.Flight.Adults != flight.Adults
@@ -70,6 +71,11 @@ public static class OptionValidator
             var leaveHotel = index == 0 ? Math.Max(600, Minute(hotel.CheckInAt)) : 600;
             var returnToHotel =
                 index == option.Days.Count - 1 ? Math.Min(1080, Minute(hotel.CheckOutAt)) : 1080;
+            if (index == 0 && rebuild?.Morning is { } morning)
+            {
+                leaveHotel = morning.Window.Start;
+                returnToHotel = morning.Window.End;
+            }
             var minimum = OptionHotelWalks.MinimumMinutes(december);
             var approach =
                 day.Stops.Count == 0

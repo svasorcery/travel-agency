@@ -79,6 +79,11 @@
       @else{<p>Не нашлось прогулки до этой встречи с учётом времени проживания, других записей и обязательных мест. Проверьте календарь и условия прогулки.</p>}
     }
     }
+    @if (morning();as request) {
+      <h4>Можно ли оставить обе встречи на месте?</h4>
+      <p>Проверим ту же прогулку утром вместо условия «после первой встречи». Расписание встреч и воскресенье сохраним.</p>
+      <button type="button" class="primary" id="morning-start" [disabled]="!!text().trim()" (click)="check.emit(request)">Проверить до заселения</button>
+    }
     @if (first();as earlier) {
       @if(!r.accepted && choicesToShow().length){
         <h4>Что можно изменить в пределах {{r.request.maxDelayMinutes}} мин?</h4>
