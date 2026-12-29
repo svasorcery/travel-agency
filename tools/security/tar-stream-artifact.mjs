@@ -6,21 +6,21 @@ import { assertPhysical } from '../openspec/files.mjs';
 import { readPackageArchive } from './braces-artifact.mjs';
 
 const source = 'tools/vendor/tar-stream-compat';
-const archive = 'tools/vendor/tar-stream-compat-8.0.5.tgz';
+const archive = 'tools/vendor/tar-stream-compat-8.2.3.tgz';
 const resolved = `file:${archive}`;
-const version = '8.0.5';
+const version = '8.2.3';
 const alias = `npm:tar@${version}`;
 const localIntegrity =
-  'sha512-mZdeYCUYsO+dC5NvCYX/m4ptZnBfHiuy+2eQ6oGOvYLwSGkqARoBEqo3NdrcCZZ17EeFVijZ3dMeoLWd/eGopA==';
+  'sha512-SwrV1bIa1uOI0TY/1qYEdaZz/C6S6cuEdr5ITihWX9dTafv2RyxIL0Ne7d5JQntvZ2pJtkgFpL4/xlpxEVLf8A==';
 const upstreamIntegrity =
-  'sha512-iYroSHv/iVs5Bfy7uXCZVTye64oecqEETP3jvxksDcJlf8E3hreHYyhT+Qu7b+JgniditLaQbk4ZujNAnPEX9w==';
+  'sha512-we+Kl9CewW7UKfWyucbG0RaTM19pAroyV7nb1+/nW39rv04rj3Re08IAdsSACxGDbQLWbwTDuToWT0nWVJHBeQ==';
 const files = ['index.cjs', 'package.json'];
-const upstreamEntry = 'node_modules/tar-upstream/dist/commonjs/server/index.min.js';
+const upstreamEntry = 'node_modules/tar-upstream/dist/commonjs/index.min.js';
 const upstreamFiles = {
-  'node_modules/tar-upstream/package.json': 'cf664119bfb9a3ac4d814c3358ad74930dcb32212bf9de782eb3dbcc9e9df5d6',
+  'node_modules/tar-upstream/package.json': '5056d305ab4dab909c6d14129e05a2fe6fc812750f930d079a85e0aa6e234b6f',
   'node_modules/tar-upstream/dist/commonjs/package.json':
     '8005a3491db7d92f36ac66369861589f9c47123d3a7c71e643fc2c06168cd45a',
-  [upstreamEntry]: '94bb9fdef173df641ddd48b3ec1f69563b57910842e360ef4ab17c11d2874361',
+  [upstreamEntry]: '5d9dabcc58750de6d133b2943d3c96a8ceeac630846994bc383dbbf26be96c26',
 };
 const proofs = new WeakMap();
 
@@ -95,10 +95,7 @@ export async function verifyInstalledTarStream(proof) {
       .digest('hex');
     if (actual !== expected) throw new Error(`Installed upstream tar drift: ${path}`);
   }
-  const bundleDir = await assertPhysical(root, join(root, 'node_modules/tar-upstream/dist/commonjs/server'));
-  if ((await readdir(bundleDir)).some((name) => name.toLowerCase() === 'package.json')) {
-    throw new Error('Unexpected upstream tar bundle package scope');
-  }
+  // The bundle now lives beside the verified CommonJS package.json.
   const adapter = await assertPhysical(root, join(root, 'node_modules/tar/index.cjs'));
   const upstream = await assertPhysical(root, join(root, upstreamEntry));
   if ((await assertPhysical(root, createRequire(adapter).resolve('tar-upstream'))) !== upstream) {

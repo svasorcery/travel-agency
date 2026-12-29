@@ -90,7 +90,7 @@
     "ng-packagr": "~21.2.7",
     "nx": "23.2.1",
     "postcss": "^8.5.26",
-    "tar": "file:tools/vendor/tar-stream-compat-8.0.5.tgz",
+    "tar": "file:tools/vendor/tar-stream-compat-8.2.3.tgz",
     "prettier": "~3.6.2",
     "storybook": "10.6.3",
     "tailwindcss": "~4.2",
