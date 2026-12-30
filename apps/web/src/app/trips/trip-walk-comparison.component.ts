@@ -10,12 +10,14 @@ import {
   input,
   linkedSignal,
   output,
+  signal,
   viewChild,
 } from '@angular/core';
 import type { TripHotelEvent } from '@travel/api-client';
 import type { HotelWalkChoice } from './trip-hotel-walk.component';
 import { displayAmount } from './trip-option-comparison';
 import { type CalendarEntry, clock, hotelWalkDetails } from './trip-walk-calendar';
+import { compareLocations } from './trip-walk-locations';
 import { placeName, type WalkingOption, walkPrice } from './trip-walk-rebuild';
 
 export interface WalkComparison {
@@ -56,6 +58,8 @@ export class TripWalkComparisonComponent {
       walk: hotelWalkDetails(option, this.entries(), this.calendarEvent()),
     })),
   );
+  readonly locations = computed(() => compareLocations(this.days()));
+  readonly showLocations = signal(false);
   readonly hasChoice = computed(() => this.days().some((day) => day.walk));
   readonly difference = computed(() => {
     const [sat, sun] = this.days();
@@ -72,9 +76,10 @@ export class TripWalkComparisonComponent {
     effect(() => {
       if (this.busy()) return;
       const current = this.comparison();
+      const panel = this.showLocations();
       afterNextRender(
         () => {
-          if (this.busy() || current !== this.comparison()) return;
+          if (this.busy() || current !== this.comparison() || panel !== this.showLocations()) return;
           const el = this.heading()?.nativeElement;
           el?.focus({ preventScroll: true });
           el?.scrollIntoView?.({ block: 'start', behavior: 'instant' });
@@ -92,7 +97,13 @@ export class TripWalkComparisonComponent {
     this.confirmed.update((values) => values.map((v, i) => (i === index ? value : v)));
   }
   choose(index: number) {
-    if (this.busy() || !this.days()[index]?.walk || (this.storage() && !this.confirmed()[index])) return;
+    if (
+      this.busy() ||
+      this.showLocations() ||
+      !this.days()[index]?.walk ||
+      (this.storage() && !this.confirmed()[index])
+    )
+      return;
     this.chooseDay.emit({
       ...this.comparison().request,
       baggage: this.storage() ? 'hotel' : 'carry',
