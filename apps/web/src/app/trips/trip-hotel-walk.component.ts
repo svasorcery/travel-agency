@@ -20,13 +20,25 @@ import {
 } from '@travel/api-client';
 import { optionLabels } from './trip-option-card.component';
 import { displayAmount } from './trip-option-comparison';
-import { type CalendarEntry, clock, minute } from './trip-walk-calendar';
+import { type CalendarEntry, clock, hotelWalkDetails, minute } from './trip-walk-calendar';
 import { placeName, type WalkingOption, walkPrice } from './trip-walk-rebuild';
 
 export type HotelWalkChoice = TripHotelWalkRequest & { afterCheckout?: true };
 export interface HotelWalkReview {
   request: HotelWalkChoice;
   response: TripComparison;
+}
+
+export function hotelWalkIssue(response: TripComparison, departure: boolean) {
+  const reason = response.reasons[0];
+  if (!reason) return;
+  if (departure && reason === 'pickupBusy')
+    return 'Получение багажа перед отъездом в аэропорт пересекается с записью в календаре.';
+  if (departure && reason === 'noWalks')
+    return 'После выезда не хватает непрерывного времени на прогулку и дорогу обратно. Запас на аэропорт сохраняем.';
+  return reason === 'noWalks'
+    ? 'До заселения не хватает непрерывного времени на весь маршрут и обратную дорогу.'
+    : optionLabels[reason];
 }
 
 export function checkHotelWalk(
@@ -101,6 +113,7 @@ export function checkHotelWalk(
 export class TripHotelWalkComponent {
   readonly review = input.required<HotelWalkReview>();
   readonly entries = input.required<CalendarEntry[]>();
+  readonly fromComparison = input(false);
   readonly calendarEvent = input<TripHotelEvent>();
   readonly budget = input<string | null>(null);
   readonly exclusions = input<string[]>([]);
@@ -108,6 +121,7 @@ export class TripHotelWalkComponent {
   readonly backRequested = output<void>();
   readonly returnRequested = output<void>();
   readonly option = computed(() => this.review().response.items[0]?.preview.option);
+  readonly details = computed(() => hotelWalkDetails(this.option(), this.entries(), this.calendarEvent()));
   readonly departure = computed(() => !!this.review().request.afterCheckout);
   readonly prefix = computed(() => (this.departure() ? 'checkout' : 'morning'));
   readonly clock = clock;
@@ -119,16 +133,7 @@ export class TripHotelWalkComponent {
       ['dropOffBusy', 'pickupBusy', 'morningUnavailable', 'departureUnavailable', 'noWalks'].includes(reason),
     ),
   );
-  readonly issue = computed(() => {
-    const reason = this.review().response.reasons[0];
-    if (this.departure() && reason === 'pickupBusy')
-      return 'Получение багажа перед отъездом в аэропорт пересекается с записью в календаре.';
-    if (this.departure() && reason === 'noWalks')
-      return 'После выезда не хватает непрерывного времени на прогулку и дорогу обратно. Запас на аэропорт сохраняем.';
-    return reason === 'noWalks'
-      ? 'До заселения не хватает непрерывного времени на весь маршрут и обратную дорогу.'
-      : optionLabels[reason];
-  });
+  readonly issue = computed(() => hotelWalkIssue(this.review().response, this.departure()));
   private readonly heading = viewChild<ElementRef<HTMLElement>>('heading');
   private readonly injector = inject(Injector);
   constructor() {

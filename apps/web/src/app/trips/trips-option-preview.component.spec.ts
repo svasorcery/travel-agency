@@ -22,6 +22,7 @@ import { alternativeRequest, describeMeeting, meetingIntent, meetingReview } fro
 import { TripMeetingComponent } from './trip-meeting.component';
 import { TripOptionCardComponent } from './trip-option-card.component';
 import { calendarConflict, laterWalk } from './trip-walk-calendar';
+import { TripWalkComparisonComponent } from './trip-walk-comparison.component';
 import { TripsAuthService } from './trips-auth.service';
 import { TripsAvailabilityService } from './trips-availability.service';
 import { TripsOptionSaveState } from './trips-option-save-state.service';
@@ -299,7 +300,7 @@ describe('Rebuilding a saved journey', () => {
   const manualId = 'cccccccc-0000-4000-8000-000000000002';
   async function scene(
     legacy = false,
-    change?: 'other-flight' | 'party' | 'calendar',
+    change?: 'other-flight' | 'party' | 'calendar' | 'weekend',
     stored?: 'moved' | 'removed' | 'untimed' | 'same',
   ) {
     const comparison = comparisonExample();
@@ -308,7 +309,7 @@ describe('Rebuilding a saved journey', () => {
     const place = card.preview.option.days[1].stops[0];
     place.title = 'Арка Главного штаба';
     Object.assign(card.preview.option, { hotelEvent: previous });
-    const saved = decodeSavedTripOption({
+    let saved = decodeSavedTripOption({
       savedOption: {
         ...history.savedOption,
         preview: card.preview,
@@ -364,6 +365,55 @@ describe('Rebuilding a saved journey', () => {
             : [],
       })),
     };
+    if (change === 'weekend') {
+      const startDate = '2026-10-31',
+        endDate = '2026-11-01';
+      plan.brief = { ...brief, startDate, endDate };
+      const entry = { title: 'Встреча', note: null, estimate: null };
+      plan.days = [
+        {
+          date: startDate,
+          blocks: [
+            { ...entry, blockId, startTime: '14:30', endTime: '15:30' },
+            { ...entry, blockId: manualId, startTime: '16:00', endTime: '18:00' },
+          ],
+        },
+        { date: endDate, blocks: [] },
+      ];
+      const first = comparison.items[0];
+      comparison.items = [first];
+      const journey = first.preview.option;
+      journey.selectionReason = 'singleDisplayedMatch';
+      Object.assign(journey.flight.outbound, {
+        departsAt: '2026-10-31T07:30:00+03:00',
+        arrivesAt: '2026-10-31T09:00:00+03:00',
+      });
+      Object.assign(journey.flight.inbound, {
+        departsAt: '2026-11-01T18:00:00+03:00',
+        arrivesAt: '2026-11-01T19:30:00+03:00',
+      });
+      Object.assign(journey.hotel, {
+        nights: 1,
+        checkInAt: '2026-10-31T14:00:00+03:00',
+        checkOutAt: '2026-11-01T12:00:00+03:00',
+      });
+      journey.days = [
+        { ...journey.days[0], date: startDate },
+        { ...journey.days[1], date: endDate, windowStart: '10:20', windowEnd: '11:40' },
+      ];
+      saved = decodeSavedTripOption({
+        savedOption: {
+          ...history.savedOption,
+          brief: plan.brief,
+          preview: first.preview,
+          decisions: {
+            pinned: [],
+            excluded: [],
+            walkDates: [],
+          },
+        },
+      });
+    }
     if (change === 'calendar' && stored !== 'removed') {
       plan.days[1].blocks.push({
         blockId: manualId,
@@ -799,6 +849,209 @@ describe('Rebuilding a saved journey', () => {
         meetingReview(flex, { ...response, meeting: { ...meeting, ...patch } }, entries, prior, undefined),
       ).toThrow();
   });
+  it('checks one revision in order, never combines partial results and discards a stale comparison', async () => {
+    const { root, click, render, http } = await scene(false, 'weekend');
+    const endpoint = `${comparisonUrl}/rebuild`;
+    const refuse = (reason: string) => JSON.stringify({ outcome: 'noMatch', reasons: [reason], items: [] });
+    await click('[data-hotel-entry="14:30"]');
+    await click('[data-hotel-entry="16:00"]');
+    const after = root.querySelector<HTMLSelectElement>('#revision-after');
+    if (!after) throw new Error('Missing calendar choice');
+    after.value = blockId;
+    after.dispatchEvent(new Event('change'));
+    await render();
+    await click('#trip-walk-submit');
+    http.expectOne(endpoint).flush(refuse('noWalks'));
+    await render();
+    const field = root.querySelector<HTMLSelectElement>('#meeting-block');
+    if (!field) throw new Error('Missing meeting');
+    field.value = manualId;
+    field.dispatchEvent(new Event('change'));
+    await render();
+    await click('#meeting-check');
+    http.expectOne(endpoint).flush(refuse('calendarConflict'));
+    await render();
+    http.expectNone(endpoint);
+    await click('#compare-walks');
+    const first = http.expectOne(endpoint);
+    const { beforeCheckIn, ...source } = first.request.body.walk.source;
+    expect(beforeCheckIn).toEqual({
+      secondBlockId: manualId,
+      baggage: 'estimate',
+      bufferMinutes: 15,
+      replaceWalkAfter: true,
+    });
+    first.flush(refuse('dropOffBusy'));
+    await render();
+    expect(root.querySelector('#walk-compare')).toBeNull();
+    const second = http.expectOne(endpoint);
+    expect(second.request.body.walk.source).toEqual({ ...source, afterCheckout: beforeCheckIn });
+    second.flush(refuse('airportBuffer'));
+    await render();
+    expect(root.querySelector('#compare-morning')?.textContent).toContain('сдачи багажа');
+    expect(root.querySelector('#compare-checkout')?.textContent).toContain('15 свободных минут');
+    expect(root.querySelector('#choose-morning,#choose-checkout,#revision-copy,#revision-apply')).toBeNull();
+    expect(root.querySelector('#walk-compare')?.textContent).not.toContain('Подтвердите бесплатное хранение');
+    await click('#compare-carry');
+    const interrupted = http.expectOne(endpoint);
+    expect(interrupted.request.body.walk.source.beforeCheckIn.baggage).toBe('carry');
+    interrupted.flush(refuse('noWalks'));
+    await render();
+    http.expectOne(endpoint).error(new ProgressEvent('error'));
+    await render();
+    expect(root.querySelector('#walk-compare #revision-message')?.textContent).toContain('предыдущий расчёт');
+    expect(root.querySelector('#compare-storage')?.getAttribute('aria-pressed')).toBe('true');
+    expect(root.querySelector('#compare-morning')?.textContent).toContain('сдачи багажа');
+    expect(root.querySelector('#compare-checkout')?.textContent).toContain('15 свободных минут');
+    expect(root.querySelector('#revision-apply,#revision-copy')).toBeNull();
+    http.expectNone(endpoint);
+    await click('#compare-carry');
+    const next = http.expectOne(endpoint);
+    expect(next.request.body.walk.source.beforeCheckIn.baggage).toBe('carry');
+    next.flush(refuse('noWalks'));
+    await render();
+    http.expectOne(endpoint).flush('', { status: 412, statusText: 'Stale' });
+    await render();
+    expect(root.querySelector('#walk-compare,#trip-revision')).toBeNull();
+    expect(root.querySelector('#revision-message')?.textContent).toContain('другой вкладке');
+    http.expectNone(createUrl);
+    http.verify();
+  });
+  it('compares the two deadlines, resets consent by day and never selects a blocked walk', () => {
+    TestBed.configureTestingModule({ imports: [TripWalkComparisonComponent] });
+    const fixture = TestBed.createComponent(TripWalkComparisonComponent);
+    const root = fixture.nativeElement as HTMLElement;
+    const selected = vi.fn();
+    fixture.componentInstance.chooseDay.subscribe(selected);
+    const request = { baggage: 'estimate', secondBlockId: manualId, bufferMinutes: 15, replaceWalkAfter: true };
+    const morning = { arrivalMinute: 630, dropEndMinute: 645, leaveMinute: 645, returnMinute: 729, pickupMinute: 830 };
+    const afterCheckout = {
+      airportMinute: 900,
+      dropEndMinute: 735,
+      leaveMinute: 735,
+      returnMinute: 819,
+      pickupMinute: 875,
+    };
+    const prior = {
+      ...option,
+      days: [
+        { ...option.days[0], date: '2026-10-31' },
+        { ...option.days[1], date: '2026-11-01' },
+      ],
+    };
+    const saturday = { option: { ...prior, morning } };
+    const sunday = { option: { ...prior, afterCheckout } };
+    fixture.componentRef.setInput('entries', []);
+    fixture.componentRef.setInput('prior', prior);
+    fixture.componentRef.setInput('comparison', { request, days: [saturday, sunday] });
+    fixture.detectChanges();
+    const pick = (key: string) => root.querySelector<HTMLButtonElement>(`#choose-${key}`);
+    expect(root.querySelector('#compare-morning')?.textContent).toContain('101 мин');
+    expect(root.querySelector('#compare-checkout')?.textContent).toContain('56 мин');
+    expect(root.textContent).toContain('на 45 мин больше');
+    expect(pick('checkout')?.disabled).toBe(true);
+    root.querySelector<HTMLInputElement>('#confirm-checkout')?.click();
+    fixture.detectChanges();
+    expect(pick('morning')?.disabled).toBe(true);
+    expect(selected).not.toHaveBeenCalled();
+    pick('checkout')?.click();
+    expect(selected).toHaveBeenCalledExactlyOnceWith({ ...request, baggage: 'hotel', afterCheckout: true });
+    const switched = vi.fn();
+    fixture.componentInstance.switchMode.subscribe(switched);
+    root.querySelector<HTMLButtonElement>('#compare-carry')?.click();
+    fixture.detectChanges();
+    expect(switched).toHaveBeenCalledExactlyOnceWith('carry');
+    expect(pick('checkout')?.disabled).toBe(true);
+    expect(root.querySelector<HTMLInputElement>('#confirm-checkout')?.checked).toBe(false);
+    fixture.componentRef.setInput('entries', [
+      { blockId: 'third', date: '2026-10-31', start: '12:20', end: '13:10', title: 'Обед' },
+    ]);
+    fixture.detectChanges();
+    expect(root.querySelector('#compare-morning')?.textContent).toContain('11 мин');
+    expect(root.querySelector('.summary')?.textContent).toContain('В воскресенье');
+    fixture.componentRef.setInput('entries', [
+      { blockId: 'third', date: '2026-10-31', start: '12:20', end: '13:10', title: 'Обед' },
+      { blockId: 'fourth', date: '2026-10-31', start: '12:09', end: '12:15', title: 'Документы' },
+    ]);
+    fixture.detectChanges();
+    expect(root.querySelector('#compare-morning .gap')?.textContent).toContain('0 мин до записи в 12:09');
+    fixture.componentRef.setInput('comparison', { request, days: [{ issue: 'Не хватает времени' }, sunday] });
+    fixture.detectChanges();
+    expect(pick('checkout')?.disabled).toBe(true);
+    expect(pick('morning')).toBeNull();
+    expect(root.querySelector('.summary')).toBeNull();
+    expect(root.textContent).toContain('Не хватает времени');
+    fixture.componentRef.setInput('comparison', {
+      request: { ...request, baggage: 'carry' },
+      days: [
+        {
+          option: {
+            ...prior,
+            morning: { ...morning, leaveMinute: 630, returnMinute: 714, pickupMinute: null, dropEndMinute: null },
+          },
+        },
+        { issue: 'Заняты сборы' },
+      ],
+    });
+    fixture.detectChanges();
+    expect(root.querySelector('input')).toBeNull();
+    expect(pick('checkout')).toBeNull();
+    pick('morning')?.click();
+    expect(selected).toHaveBeenLastCalledWith({ ...request, baggage: 'carry' });
+  });
+
+  it.each([
+    ['hotel', 735, 819, 875, '21 мин'],
+    ['carry', 720, 804, null, '36 мин'],
+  ] as const)(
+    'shows the next calendar entry in the chosen %s walk as in the comparison',
+    (baggage, leaveMinute, returnMinute, pickupMinute, gap) => {
+      TestBed.configureTestingModule({ imports: [TripHotelWalkComponent] });
+      const fixture = TestBed.createComponent(TripHotelWalkComponent);
+      const sunday = { ...option.days[1], date: '2026-11-01' };
+      const trip = {
+        ...option,
+        days: [{ ...option.days[0], date: '2026-10-31' }, sunday],
+        afterCheckout: {
+          baggage,
+          leaveMinute,
+          returnMinute,
+          pickupMinute,
+          airportMinute: 900,
+          dropEndMinute: pickupMinute === null ? null : 735,
+          requiredBufferMinutes: 15,
+          bufferMinutes: 30,
+        },
+      };
+      fixture.componentRef.setInput('entries', [
+        {
+          blockId: 'first',
+          date: trip.days[0].date,
+          start: '14:30',
+          end: '15:30',
+          title: 'Первая встреча',
+          selected: true,
+        },
+        {
+          blockId: 'second',
+          date: trip.days[0].date,
+          start: '16:00',
+          end: '18:00',
+          title: 'Вторая встреча',
+          selected: true,
+        },
+        { blockId: 'third', date: sunday.date, start: '14:00', end: '14:10', title: 'Документы' },
+      ]);
+      fixture.componentRef.setInput('review', {
+        request: { baggage, afterCheckout: true },
+        response: { items: [{ preview: { option: trip } }] },
+      });
+      fixture.detectChanges();
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('[data-return-gap]')?.textContent).toContain(`${gap} до записи в 14:00`);
+      expect(root.textContent).toContain('14:45–15:00');
+    },
+  );
   it('explains unavailable pickup without offering storage and requires a new calculation to carry bags', () => {
     TestBed.configureTestingModule({ imports: [TripHotelWalkComponent] });
     const fixture = TestBed.createComponent(TripHotelWalkComponent);

@@ -1,0 +1,84 @@
+<section id="walk-compare" aria-labelledby="walk-compare-heading">
+  <header>
+    <div>
+      <p class="eyebrow">Петербург · местное время</p>
+      <h3 id="walk-compare-heading" #heading tabindex="-1">Когда погулять?</h3>
+    </div>
+    <fieldset class="modes" aria-label="Багаж всей группы">
+      <button id="compare-storage" type="button" [attr.aria-pressed]="storage()" (click)="changeMode('estimate')">Со сдачей багажа</button>
+      <button id="compare-carry" type="button" [attr.aria-pressed]="!storage()" (click)="changeMode('carry')">Без сдачи багажа</button>
+    </fieldset>
+  </header>
+  @if(notice()){
+    <p id="revision-message" role="status" [class.warning]="!busy()">{{notice()}} @if(!busy()){Показан предыдущий расчёт.}</p>
+  }
+  @if(difference(); as diff){
+    <p class="summary">@if(diff.minutes){В {{diff.day}} до следующего дела останется <strong>на {{diff.minutes}} мин больше</strong>.} @else {После прогулки в оба дня остаётся одинаковый запас времени.} Встречи остаются на месте.</p>
+  }
+  @if(storage() && hasChoice()){
+    <p class="meta">Предварительный расчёт. Подтвердите бесплатное хранение для всей группы в выбранный день.</p>
+  } @else if(!storage()){
+    <p class="meta">Вещи остаются с вами. Время на сдачу и получение не требуется.</p>
+  }
+  <div class="days">
+    @for(item of days();track $index;let i=$index){
+      @let key=i===0?'morning':'checkout';
+      @let label=i===0?'субботу':'воскресенье';
+      <article [id]="'compare-'+key" [class.problem]="!item.walk">
+        <p class="eyebrow">{{i===0?'Суббота':'Воскресенье'}} · {{dateLabel(prior().days[i].date)}}</p>
+        <h4>{{i===0?'До заселения':'После выезда'}}</h4>
+        @if(item.walk; as walk){
+          @let m=walk.schedule;
+          <div class="interval"><strong>{{clock(m.leaveMinute)}}–{{clock(m.returnMinute)}}</strong>
+            <span>{{m.returnMinute-m.leaveMinute}} мин с дорогой</span>
+          </div>
+          <div class="route">
+            @for(stop of walk.day.stops;track stop.id){
+              <div><b>{{stop.start}}–{{stop.end}}</b>{{place(stop.title)}}</div>
+            }
+          </div>
+          <p class="gap"><strong>{{walk.gap}} мин</strong> {{walk.endLabel}}</p>
+          <div class="details">
+            <div><b>{{clock(walk.from)}}</b> {{i===0?'Прибытие в гостиницу':'Выезд из номера'}}</div>
+            @if(m.dropEndMinute!==null && m.pickupMinute!==null){
+              <div><b>{{clock(walk.from)}}–{{clock(m.dropEndMinute)}}</b> Сдать вещи</div>
+              <div><b>{{clock(m.pickupMinute)}}–{{clock(walk.until)}}</b> Забрать вещи</div>
+            }
+            @if(walk.airport!==undefined){
+              <div><b>{{clock(walk.until)}}–{{clock(walk.airport)}}</b> Сборы</div>
+              <div><b>{{clock(walk.airport)}}</b> В аэропорт · вылет в {{prior().flight.inbound.departsAt.slice(11,16)}}</div>
+            } @else {
+              <div><b>{{clock(walk.until)}}</b> Заселение</div>
+              <div>Воскресенье без изменений</div>
+            }
+          </div>
+          <div class="choose">
+            @if(storage()){
+              <label><input type="checkbox" #consent [id]="'confirm-'+key" [checked]="confirmed()[i]" (change)="confirm(i,consent.checked)" />
+                <span>Гостиница подтвердила бесплатное хранение в {{label}} с {{clock(walk.from)}} до {{clock(walk.until)}}</span>
+              </label>
+            }
+            <button type="button" [id]="'choose-'+key" [disabled]="storage()&&!confirmed()[i]" (click)="choose(i)">Выбрать {{label}}</button>
+          </div>
+        } @else {
+          <strong class="warning">Не подходит</strong>
+          <p>{{item.issue}}</p>
+        }
+      </article>
+    }
+  </div>
+  <div class="calendar">
+    @for(entry of entries();track entry.blockId){
+      <span>{{entry.title}} · {{entry.date===prior().days[0].date?'сб':'вс'}} {{entry.start}}–{{entry.end}}</span>
+    }
+    @if(calendarEvent();as call){<span>{{call.kind==='call'?'Созвон':'Событие'}} · {{call.date===prior().days[0].date?'сб':'вс'}} {{call.start}}–{{call.end}}</span>}
+  </div>
+  <p class="meta">{{prior().flight.id}} и {{prior().hotel.name}} · {{price(prior())}} за {{prior().flight.adults}} взр.@if(budget();as total){ · бюджет {{amount(total,prior().price.currency)}}}
+    @if(exclusions().length){ · исключено: {{exclusions().join(', ')}}}
+  </p>
+  <p class="meta">Время в пути расчётное. Часы доступа не подтверждены. После выбора ещё раз проверим день перед сохранением.</p>
+  <div class="actions">
+    <button id="compare-back" type="button" (click)="backRequested.emit()">Другие варианты</button>
+    <button id="compare-cancel" type="button" (click)="returnRequested.emit()">Оставить всё как было</button>
+  </div>
+</section>

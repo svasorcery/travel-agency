@@ -1,0 +1,44 @@
+:host{display:block;min-width:0}
+section{margin-block:1.2rem;font-variant-numeric:tabular-nums}
+header,.modes,.actions,.interval,.calendar{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}
+header,.interval{justify-content:space-between}
+h3,h4,p{margin:0}
+h3{font-size:1.55rem;scroll-margin-block-start:5rem}
+h4{font-size:1.18rem}
+.summary{margin-top:1rem}
+.summary strong{white-space:nowrap;color:#07564b}
+.eyebrow,.meta,.interval span,.calendar{font-size:.92rem;color:#416056}
+.eyebrow{font-weight:650}
+p{margin:.5rem 0}
+header p,article>p:first-child{margin:0}
+button{border:1px solid #67988a;border-radius:6px;min-height:44px;background:white;padding:.5rem .85rem;font:inherit;color:#134940;cursor:pointer;font-weight:600;max-width:100%}
+button:focus-visible,input:focus-visible{outline:3px solid #206859;outline-offset:3px}
+button:disabled{opacity:.55;cursor:default}
+.modes{margin:0;min-width:0;border:1px solid #82ac9c;background:white;border-radius:9px;padding:.2rem;gap:.2rem}
+.modes button{border:0;flex:1;white-space:nowrap}
+.modes button[aria-pressed=true],.choose button{background:#07564b;color:white}
+.days{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin:1rem 0}
+article{min-width:0;display:flex;flex-direction:column;border:1px solid #94baae;border-radius:10px;background:white;padding:1rem}
+.interval{padding:.75rem 0;gap:.2rem}
+.interval strong{font-size:1.58rem;line-height:1.2;white-space:nowrap}
+.route div,.details div{display:flex;gap:.6rem;align-items:baseline;margin:.3rem 0}
+.route div{position:relative;padding-left:1rem}
+.route div::before{content:'';position:absolute;left:0;top:.45rem;width:.55rem;height:.55rem;border-radius:50%;background:#16715e}
+b{white-space:nowrap}
+.gap{color:#07564b;background:#e4f4ed;padding:.6rem .75rem;border-radius:5px;margin:.65rem 0}
+.gap strong{font-size:1.1rem}
+.details{color:#36594e;font-size:.95rem;margin-bottom:.75rem}
+.choose{margin-top:auto}
+.choose button{width:100%}
+label{display:flex;gap:.6rem;cursor:pointer;margin:.35rem 0 .75rem;align-items:start}
+input{accent-color:#07564b;margin:.18rem 0 0;width:1.15rem;height:1.15rem;flex:none}
+.calendar{gap:.4rem 1rem;font-weight:600}
+.actions{margin-top:.9rem}
+.problem{background:#fffbf1;border-color:#dbc08e}
+.warning{margin-top:1rem;color:#87460d}
+@container trip-comparison (width < 44rem){
+ .days{grid-template-columns:1fr}
+ .modes{display:grid;grid-template-columns:1fr 1fr;width:100%}
+ .modes button{padding:.3rem;white-space:normal}
+ .actions button{width:100%}
+}
