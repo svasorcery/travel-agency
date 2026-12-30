@@ -79,17 +79,20 @@
             </label>
           }
         }
-        @if(!s.meeting){
+        @if(!s.meeting && !s.morning){
         <app-trip-walk-rebuild [session]="s.draft" [options]="s.options" [draft]="s.plan.brief" [requiredDays]="s.days"
           [savedReference]="original" [hotelEntries]="marked()" [calendarEvent]="s.calendarEvent" [editHeading]="revisionHeading" [reviewPending]="!!s.outdated.length && !calendarReviewed()" (inspectOption)="inspect($event)" (edit)="edit($event)" (rebuild)="calculate()" (returnRequested)="close()"/>
         }
-        @if(canMove()){
+        @if(s.morning;as morning){
+          <app-trip-morning [review]="morning" [entries]="s.entries" [calendarEvent]="s.calendarEvent" [budget]="s.plan.brief.totalBudget" [exclusions]="excludedNames()"
+            (chooseBaggage)="suggest($event)" (backRequested)="backFromMorning()" (returnRequested)="close()"/>
+        } @else if(canMove()){
           <app-trip-meeting [entries]="marked()" [draft]="s.draft" [prior]="original" [brief]="s.plan.brief" [review]="s.meeting" [chosen]="!!s.draft.candidate"
             (acceptAlternative)="acceptAlternative($event)" (backRequested)="backToAlternatives()" (check)="suggest($event)" (choose)="chooseMeeting()" (editRequested)="resetMeeting()" (returnRequested)="close()"/>
         }
       </fieldset>
-      @if(s.meeting && s.draft.candidate && !s.draft.candidate.selection){<p role="status">Сохранение недоступно. Проверьте условия ещё раз.</p>}
-      @if(!s.meeting && s.draft.outcomes && !s.draft.candidate){
+      @if((s.meeting || s.morning) && s.draft.candidate && !s.draft.candidate.selection){<p role="status">Сохранение недоступно. Проверьте условия ещё раз.</p>}
+      @if(!s.meeting && !s.morning && s.draft.outcomes && !s.draft.candidate){
         @if (s.draft.original === undefined && hasAlternative()) {
           <p class="notice" role="status">Сохранённого рейса нет среди подходящих вариантов. Выберите другой рейс, чтобы увидеть его программу.</p>
         } @else {

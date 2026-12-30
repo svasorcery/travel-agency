@@ -82,6 +82,15 @@
               >.
             </p>
           }
+          @if ($first && option.morning; as m) {
+            <div data-saved-morning>
+              <strong>Прогулка до заселения · {{clock(m.leaveMinute)}}–{{clock(m.returnMinute)}}</strong>
+              @if(m.dropEndMinute!==null && m.pickupMinute!==null){
+                <p>Вы подтвердили бесплатное хранение для всей группы. Сдать вещи {{clock(m.arrivalMinute)}}–{{clock(m.dropEndMinute)}}, забрать {{clock(m.pickupMinute)}}–{{option.hotel.checkInAt.slice(11,16)}}.</p>
+              } @else {<p>Без сдачи багажа. Вещи остаются с вами.</p>}
+              <p>Заселение до {{clock(m.checkInDoneMinute)}}. В расчёте перед второй встречей свободно {{m.bufferMinutes}} мин при нужных {{m.requiredBufferMinutes}} мин.</p>
+            </div>
+          }
           @if ($last) {
             <p>
               Выезд из гостиницы:

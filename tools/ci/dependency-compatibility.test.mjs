@@ -18,7 +18,7 @@ test('pacote and node-gyp consume ordinary tar archives through the tar 8 stream
   const pacoteRequire = createRequire(require.resolve('pacote/package.json'));
   const nodeGypRequire = createRequire(require.resolve('node-gyp/package.json'));
   for (const resolveFor of [pacoteRequire, nodeGypRequire]) {
-    assert.equal(resolveFor('tar/package.json').version, '8.0.5');
+    assert.equal(resolveFor('tar/package.json').version, '8.2.3');
   }
   const packageTar = pacoteRequire('tar');
   const nodeGypTar = nodeGypRequire('tar');
@@ -106,11 +106,11 @@ test('tar integrity verification rejects installed upstream bundle drift', async
   await mkdir(resolve('TestResults'), { recursive: true });
   const base = await realpath(resolve('TestResults'));
   const directory = await mkdtemp(join(base, 'tar-proof-'));
-  const entry = 'node_modules/tar-upstream/dist/commonjs/server/index.min.js';
+  const entry = 'node_modules/tar-upstream/dist/commonjs/index.min.js';
   try {
     for (const path of [
       'tools/vendor/tar-stream-compat',
-      'tools/vendor/tar-stream-compat-8.0.5.tgz',
+      'tools/vendor/tar-stream-compat-8.2.3.tgz',
       'node_modules/tar',
       'node_modules/tar-upstream/package.json',
       'node_modules/tar-upstream/dist/commonjs/package.json',
@@ -125,10 +125,11 @@ test('tar integrity verification rejects installed upstream bundle drift', async
     }
     const proof = await verifyTarStreamArtifact(directory);
     await verifyInstalledTarStream(proof);
-    const shadow = join(directory, dirname(entry), 'package.json');
-    await writeFile(shadow, '{"type":"module"}');
-    await assert.rejects(verifyInstalledTarStream(proof), /Unexpected upstream tar bundle package scope/);
-    await rm(shadow);
+    const scope = join(directory, dirname(entry), 'package.json');
+    const original = await readFile(scope);
+    await writeFile(scope, '{"type":"module"}');
+    await assert.rejects(verifyInstalledTarStream(proof), /Installed upstream tar drift: .*commonjs\/package.json/);
+    await writeFile(scope, original);
     await appendFile(join(directory, entry), '\n');
     await assert.rejects(verifyInstalledTarStream(proof), /Installed upstream tar drift/);
   } finally {

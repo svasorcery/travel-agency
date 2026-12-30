@@ -12,7 +12,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import type { TripBrief, TripMeetingFlexibility, TripWalkAlternative } from '@travel/api-client';
+import type { TripBeforeCheckIn, TripBrief, TripMeetingFlexibility, TripWalkAlternative } from '@travel/api-client';
 import { describeMeeting, freeBefore, type MeetingReview, meetingIntent } from './trip-meeting';
 import { displayAmount } from './trip-option-comparison';
 import { type CalendarEntry, clock, minute } from './trip-walk-calendar';
@@ -32,7 +32,29 @@ export class TripMeetingComponent {
   readonly brief = input.required<TripBrief>();
   readonly review = input<MeetingReview>();
   readonly chosen = input(false);
-  readonly check = output<TripMeetingFlexibility>();
+  readonly check = output<TripMeetingFlexibility | TripBeforeCheckIn>();
+  readonly morning = computed<TripBeforeCheckIn | null>(() => {
+    const r = this.review(),
+      first = this.first(),
+      date = this.brief().startDate;
+    if (
+      !r ||
+      r.accepted ||
+      r.response.outcome !== 'noMatch' ||
+      !first ||
+      first.end > r.entry.start ||
+      date !== '2026-10-31' ||
+      first.date !== date ||
+      !this.prior().days[0]?.stops.length
+    )
+      return null;
+    return {
+      secondBlockId: r.entry.blockId,
+      bufferMinutes: r.request.bufferMinutes,
+      baggage: 'estimate',
+      replaceWalkAfter: true,
+    };
+  });
   readonly editRequested = output<void>();
   readonly returnRequested = output<void>();
   readonly choose = output<void>();
@@ -109,6 +131,14 @@ export class TripMeetingComponent {
     });
   }
   change() {
+    // Returning from the morning result recreates this form.
+    const review = this.review();
+    const request = review?.previous?.request ?? review?.request;
+    if (request) {
+      this.block.set(request.blockId);
+      this.limit.set(request.maxDelayMinutes);
+      this.buffer.set(request.bufferMinutes);
+    }
     this.text.set('');
     this.message.set('');
     this.permission.set(null);

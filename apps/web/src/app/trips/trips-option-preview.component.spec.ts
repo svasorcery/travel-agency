@@ -19,6 +19,7 @@ import { BehaviorSubject, of } from 'rxjs';
 import type { TravelAuthStatus } from '../auth/keycloak-session';
 import { alternativeRequest, describeMeeting, meetingIntent, meetingReview } from './trip-meeting';
 import { TripMeetingComponent } from './trip-meeting.component';
+import { TripMorningComponent } from './trip-morning.component';
 import { calendarConflict, laterWalk } from './trip-walk-calendar';
 import { TripsAuthService } from './trips-auth.service';
 import { TripsAvailabilityService } from './trips-availability.service';
@@ -797,6 +798,34 @@ describe('Rebuilding a saved journey', () => {
         meetingReview(flex, { ...response, meeting: { ...meeting, ...patch } }, entries, prior, undefined),
       ).toThrow();
   });
+  it('explains unavailable pickup without offering storage and requires a new calculation to carry bags', () => {
+    TestBed.configureTestingModule({ imports: [TripMorningComponent] });
+    const fixture = TestBed.createComponent(TripMorningComponent);
+    const request = { baggage: 'estimate', bufferMinutes: 15, replaceWalkAfter: true, secondBlockId: 'second' };
+    fixture.componentRef.setInput('entries', []);
+    fixture.componentRef.setInput('review', {
+      request,
+      response: { outcome: 'noMatch', reasons: ['pickupBusy'], items: [] },
+    });
+    const choose = vi.fn();
+    fixture.componentInstance.chooseBaggage.subscribe(choose);
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.textContent).toContain('Получение багажа');
+    expect(root.querySelector('#morning-hotel')).toBeNull();
+    expect(choose).not.toHaveBeenCalled();
+    root.querySelector<HTMLButtonElement>('#morning-carry')?.click();
+    expect(choose).toHaveBeenCalledExactlyOnceWith({ ...request, baggage: 'carry' });
+    for (const reason of ['calendarConflict', 'meetingBuffer', 'checkInBusy']) {
+      fixture.componentRef.setInput('review', {
+        request,
+        response: { outcome: 'noMatch', reasons: [reason], items: [] },
+      });
+      fixture.detectChanges();
+      expect(root.querySelector('#morning-carry,#morning-hotel')).toBeNull();
+      expect(root.querySelector('#morning-back')).not.toBeNull();
+    }
+  });
   it('displays the actual stop count, free preparation time and consent before moving an earlier meeting', () => {
     const prior = decodeSavedTripOption(history)?.preview.option;
     if (!prior) throw new Error('Missing option');
@@ -880,6 +909,10 @@ describe('Rebuilding a saved journey', () => {
     fixture.detectChanges();
     expect(root.textContent).toContain('Начало первой встречи можно оставить');
     expect(root.textContent).not.toContain('нужно закончить не позднее');
+    root.querySelector<HTMLButtonElement>('#meeting-edit')?.click();
+    expect(fixture.componentInstance.block()).toBe(request.blockId);
+    expect(fixture.componentInstance.limit()).toBe(request.maxDelayMinutes);
+    expect(fixture.componentInstance.buffer()).toBe(request.bufferMinutes);
   });
   it.each(['check', 'save'])(
     'discards all flexible choices on a stale %s and waits for a new baseline',

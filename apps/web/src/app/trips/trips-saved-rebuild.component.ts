@@ -14,6 +14,7 @@ import {
 import {
   fitsHotelBlocks,
   type SavedTripOption,
+  type TripBeforeCheckIn,
   type TripComparisonAvailability,
   type TripHotelBlock,
   type TripHotelEvent,
@@ -28,6 +29,7 @@ import {
 import { firstValueFrom, forkJoin, Subject, takeUntil } from 'rxjs';
 import { alternativeRequest, type MeetingReview, meetingReview } from './trip-meeting';
 import { TripMeetingComponent } from './trip-meeting.component';
+import { checkMorning, type MorningReview, TripMorningComponent } from './trip-morning.component';
 import { displayAmount } from './trip-option-comparison';
 import { type CalendarEntry, calendarConflict, laterWalk } from './trip-walk-calendar';
 import {
@@ -60,6 +62,7 @@ interface Session {
   calendarEvent?: TripHotelEvent;
   outdated: TripHotelBlock[];
   meeting?: MeetingReview;
+  morning?: MorningReview;
 }
 export interface RevisionResult {
   id: string;
@@ -173,7 +176,7 @@ export function reviseCall(text: string, draft: WalkSession, options: WalkingOpt
   selector: 'app-trips-saved-rebuild',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TripWalkRebuildComponent, TripMeetingComponent],
+  imports: [TripWalkRebuildComponent, TripMeetingComponent, TripMorningComponent],
   templateUrl: './trips-saved-rebuild.component.html',
   styleUrl: './trips-saved-rebuild.component.scss',
 })
@@ -202,7 +205,7 @@ export class TripsSavedRebuildComponent {
       s.draft.target === i &&
       s.draft.phase === 'review' &&
       !!s.draft.outcomes?.[i]?.reason &&
-      (!!s.meeting || !s.draft.candidate) &&
+      (!!s.meeting || !!s.morning || !s.draft.candidate) &&
       this.marked().some((b) => !b.walkAfter) &&
       !!this.saved().decisions &&
       JSON.stringify(s.calendarEvent) === JSON.stringify(s.draft.hotelEvent)
@@ -423,19 +426,33 @@ export class TripsSavedRebuildComponent {
     this.message.set('');
     this.session.set({ ...s, meeting: s.meeting.previous, draft: { ...s.draft, candidate: undefined } });
   }
-  async suggest(flexibility: TripMeetingFlexibility, accepted?: TripWalkAlternative) {
+  readonly excludedNames = computed(() => {
+    const draft = this.session()?.draft;
+    return draft?.places.filter((p) => draft.excluded.includes(p.id)).map((p) => p.name) ?? [];
+  });
+  backFromMorning() {
+    const s = this.session();
+    if (!s?.morning || this.busy() || this.uncertain()) return;
+    this.action.set(null);
+    this.message.set('');
+    this.session.set({ ...s, morning: undefined, draft: { ...s.draft, candidate: undefined } });
+  }
+  async suggest(proposal: TripMeetingFlexibility | TripBeforeCheckIn, accepted?: TripWalkAlternative) {
     const s = this.session(),
       i = s?.draft.original;
     if (!s || i === undefined || !this.canMove() || !this.usable() || this.busy() || this.uncertain()) return;
     const blocks = this.marked(),
       request = walkRequest(s.options[i], s.draft, s.days);
-    if (!request || !blocks.some((b) => !b.walkAfter && b.blockId === flexibility.blockId)) return;
-    if (flexibility.releasedPin) request.pinned = request.pinned.filter((id) => id !== flexibility.releasedPin);
+    const morning = 'baggage' in proposal;
+    const blockId = morning ? proposal.secondBlockId : proposal.blockId;
+    if (!request || !blocks.some((b) => !b.walkAfter && b.blockId === blockId)) return;
+    if (!morning && proposal.releasedPin) request.pinned = request.pinned.filter((id) => id !== proposal.releasedPin);
+    if (s.morning && s.draft.candidate) this.session.set({ ...s, draft: { ...s.draft, candidate: undefined } });
     const source = {
       ...s.source,
       hotelBlockIds: blocks.map((b) => b.blockId),
       walkAfterBlockId: this.after()?.blockId,
-      flexibility,
+      ...(morning ? { beforeCheckIn: proposal } : { flexibility: proposal }),
     };
     const epoch = ++this.epoch,
       identity = this.editor.auth.identityEpoch();
@@ -468,8 +485,18 @@ export class TripsSavedRebuildComponent {
               ))))
       )
         throw new TripsContractError();
+      if (morning) {
+        if (card?.preview.option) checkMorning(card.preview.option, prior, s.entries, proposal);
+        this.session.set({
+          ...s,
+          morning: { request: proposal, response },
+          draft: { ...s.draft, candidate: proposal.baggage === 'estimate' ? undefined : card },
+        });
+        this.message.set('');
+        return;
+      }
       const meeting = meetingReview(
-        flexibility,
+        proposal,
         response,
         s.entries,
         prior,
@@ -480,7 +507,7 @@ export class TripsSavedRebuildComponent {
       this.session.set({
         ...s,
         meeting,
-        draft: { ...s.draft, candidate: flexibility.delayMinutes === undefined ? undefined : card },
+        draft: { ...s.draft, candidate: proposal.delayMinutes === undefined ? undefined : card },
       });
       this.message.set('');
     } catch (error) {

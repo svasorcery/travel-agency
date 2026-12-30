@@ -41,6 +41,7 @@ public sealed class SavedOptionProtection(TripsProtectionProvider keys) : ISaved
             || !HistoricalOptionV1.Matches(normalized.Value.ToInput(), preview)
             || (decisions is not null && !decisions.Matches(preview.Option!))
             || !HotelBlock.MatchesSource(decisions?.HotelBlocks, source)
+            || !ConfirmedMorning(preview, source)
             || (
                 source is not null
                 && (!source.IsValid() || decisions is null || preview.CatalogueVersion != "C")
@@ -89,6 +90,7 @@ public sealed class SavedOptionProtection(TripsProtectionProvider keys) : ISaved
             && selection.ExpiresAtUtc - selection.IssuedAtUtc == SelectionLifetime
             && HistoricalOptionV1.Matches(selection.Brief, selection.Preview)
             && HotelBlock.MatchesSource(selection.Decisions?.HotelBlocks, selection.Source)
+            && ConfirmedMorning(selection.Preview, selection.Source)
             && (
                 selection.Decisions is null
                 || selection.Decisions.Matches(selection.Preview.Option!)
@@ -126,12 +128,26 @@ public sealed class SavedOptionProtection(TripsProtectionProvider keys) : ISaved
             : TripErrors.Unavailable;
     }
 
+    private static bool ConfirmedMorning(TripOptionPreview preview, RebuildSource? source) =>
+        source?.BeforeCheckIn is { } request
+            ? request.Baggage != "estimate"
+                && preview.Option?.Morning?.Baggage == request.Baggage
+                && preview.Option.Morning.RequiredBufferMinutes == request.BufferMinutes
+            : preview.Option?.Morning is null;
+
     private static bool ValidHistory(HistoricalTripOption value) =>
         value.Version == 1
         && value.SavedAtUtc != default
         && value.SavedAtUtc.Offset == TimeSpan.Zero
         && HistoricalOptionV1.Matches(value.Brief, value.Preview)
         && (value.Decisions is null || value.Decisions.Matches(value.Preview.Option!))
+        && (
+            value.Preview.Option!.Morning is null
+            || value.Decisions?.HotelBlocks is { } blocksForMorning
+                && value.Decisions.WalkDates.Contains(value.Brief.StartDate)
+                && blocksForMorning.Count(b => b.Date == value.Brief.StartDate) >= 2
+                && blocksForMorning.All(b => !b.WalkAfter)
+        )
         && (
             value.EventBlockId is null
             || (value.EventBlockId != Guid.Empty && value.Preview.Option!.HotelEvent is not null)

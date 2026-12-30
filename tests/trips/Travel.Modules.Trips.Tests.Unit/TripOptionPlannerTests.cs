@@ -870,6 +870,116 @@ public sealed class TripOptionPlannerTests
         accepted.Decisions!.HotelBlocks!.Count.ShouldBe(marked ? 3 : 2);
     }
 
+    [Theory]
+    [InlineData("14:35", "14:45", "estimate", "calendarConflict", null)]
+    [InlineData("16:05", "16:15", "hotel", "calendarConflict", null)]
+    [InlineData("15:59", "16:05", "carry", "calendarConflict", null)]
+    [InlineData("18:00", "18:15", "carry", null, 630)]
+    [InlineData("10:45", "12:40", "hotel", null, 760)]
+    [InlineData("10:45", "12:41", "hotel", "noWalks", null)]
+    [InlineData("13:59", "14:00", "hotel", "pickupBusy", null)]
+    [InlineData("13:59", "14:00", "carry", null, 630)]
+    [InlineData("10:30", "10:45", "hotel", "dropOffBusy", null)]
+    [InlineData("14:14", "14:16", "carry", "checkInBusy", null)]
+    [InlineData("15:40", "15:55", "carry", "meetingBuffer", null)]
+    [InlineData("15:40", "15:45", "hotel", null, 645)]
+    public void Before_check_in_uses_current_calendar_including_unmarked_intervals(
+        string from,
+        string until,
+        string baggage,
+        string? failure,
+        int? leave
+    )
+    {
+        var input = Input with { StartDate = new(2026, 10, 31), EndDate = new(2026, 11, 1) };
+        var brief = TripBrief.Create(input).Value;
+        var catalogue = FictionalOptionCatalogue.For("C", brief);
+        var walk = new WalkRebuild(
+            "RT5",
+            "H4",
+            ["p0"],
+            Facts.Pois.Select(p => p.Id).Where(p => p != "p0").ToArray(),
+            [input.StartDate]
+        );
+        RankedTripOptions Run(WalkRebuild request) =>
+            OptionPlanner
+                .Rank(
+                    brief,
+                    Facts,
+                    AsOf,
+                    catalogue,
+                    true,
+                    TestContext.Current.CancellationToken,
+                    request
+                )
+                .Value;
+        var original = Run(walk);
+        var first = Guid.NewGuid();
+        var last = Guid.NewGuid();
+        var day = new TripDayInput(
+            input.StartDate,
+            [
+                new(first, "Before", null, "14:30", "15:30"),
+                new(last, "After", null, "16:00", "18:00"),
+                new(Guid.NewGuid(), "Other", null, from, until),
+            ]
+        );
+        var plan = TripPlan
+            .Create(
+                Guid.NewGuid(),
+                OwnerIdentity.Create("https://example.test", Guid.NewGuid()).Value,
+                "Weekend",
+                input,
+                AsOf,
+                initialDay: day
+            )
+            .Value;
+        var source = new RebuildSource(
+            plan.TripId,
+            "1",
+            HotelBlockIds: [first, last],
+            WalkAfterBlockId: first,
+            BeforeCheckIn: new(last, 15, baggage, true)
+        );
+        var request = (walk with { Source = source })
+            .BindCalendar(plan, original.First.Option, original.Decisions)
+            .Value;
+        var result = Run(request);
+        if (failure is not null)
+        {
+            result.First.Option.ShouldBeNull();
+            result.First.Reasons.ShouldBe([failure]);
+            return;
+        }
+        var option = result.First.Option.ShouldNotBeNull();
+        var morning = option.Morning.ShouldNotBeNull();
+        morning.LeaveMinute.ShouldBe(leave!.Value);
+        // This fixture has a 30-minute visit plus 20 minutes in each direction.
+        morning.ReturnMinute.ShouldBe(leave.Value + 70);
+        option.Hotel.CheckInAt.Hour.ShouldBe(14);
+        result.Decisions!.HotelBlocks!.All(b => !b.WalkAfter).ShouldBeTrue();
+        var changed = option with
+        {
+            Morning = morning with { ReturnMinute = morning.ReturnMinute + 1 },
+        };
+        PlanRevision
+            .Build(
+                plan,
+                plan.TripId,
+                plan.Title,
+                AsOf,
+                null,
+                null,
+                null,
+                changed,
+                source,
+                result.Decisions,
+                original.First.Option,
+                original.Decisions
+            )
+            .IsError.ShouldBeTrue();
+    }
+
     [Fact]
     public void Flexible_start_respects_an_unmarked_later_entry_and_never_rounds_through_it()
     {

@@ -194,6 +194,42 @@ function priceLine(value: unknown, format: OptionFormat) {
     currency: v['currency'] === null ? null : oneOf(v['currency'], tripCurrencies),
   };
 }
+export interface TripBeforeCheckIn {
+  secondBlockId: string;
+  bufferMinutes: number;
+  baggage: 'estimate' | 'carry' | 'hotel';
+  replaceWalkAfter: true;
+}
+
+const morningReasons = ['morningUnavailable', 'dropOffBusy', 'pickupBusy', 'checkInBusy', 'meetingBuffer'] as const;
+
+function readMorning(value: unknown) {
+  const v = tripRecord(value, [
+    'baggage',
+    'arrivalMinute',
+    'dropEndMinute',
+    'pickupMinute',
+    'checkInDoneMinute',
+    'leaveMinute',
+    'returnMinute',
+    'requiredBufferMinutes',
+    'bufferMinutes',
+  ]);
+  const baggage = oneOf(v['baggage'], ['estimate', 'carry', 'hotel'] as const);
+  const optional = (key: string) => (v[key] === null ? null : number(v[key], 1439));
+  return {
+    baggage,
+    arrivalMinute: number(v['arrivalMinute'], 1439),
+    dropEndMinute: optional('dropEndMinute'),
+    pickupMinute: optional('pickupMinute'),
+    checkInDoneMinute: number(v['checkInDoneMinute'], 1439),
+    leaveMinute: number(v['leaveMinute'], 1079, 600),
+    returnMinute: number(v['returnMinute'], 1080, 601),
+    requiredBufferMinutes: number(v['requiredBufferMinutes'], 1439),
+    bufferMinutes: number(v['bufferMinutes'], 1439),
+  };
+}
+
 function tripOption(value: unknown, brief: TripBrief, format: OptionFormat, comparisonCatalogue: boolean) {
   const v = tripRecord(
     value,
@@ -210,7 +246,7 @@ function tripOption(value: unknown, brief: TripBrief, format: OptionFormat, comp
       'hotelToWalkMinutes',
       'walkToHotelMinutes',
     ],
-    comparisonCatalogue ? ['hotelEvent'] : [],
+    comparisonCatalogue ? ['hotelEvent', 'morning'] : [],
   );
   const f = tripRecord(v['flight'], ['id', 'adults', 'outbound', 'inbound']);
   const h = tripRecord(v['hotel'], ['id', 'name', 'adults', 'nights', 'checkInAt', 'checkOutAt']);
@@ -277,6 +313,7 @@ function tripOption(value: unknown, brief: TripBrief, format: OptionFormat, comp
     arrivalTransferMinutes: number(v['arrivalTransferMinutes'], 1440),
     departureTransferMinutes: number(v['departureTransferMinutes'], 1440),
     ...(event ? { hotelEvent: event } : {}),
+    ...(Object.hasOwn(v, 'morning') ? { morning: readMorning(v['morning']) } : {}),
     hotelToWalkMinutes: number(v['hotelToWalkMinutes'], 1440),
     walkToHotelMinutes: number(v['walkToHotelMinutes'], 1440),
     price: {
@@ -539,6 +576,7 @@ export function decodeTripComparison(
   discovery: TripComparisonAvailability,
   expectedEvent?: TripHotelEvent,
   flexibility?: TripMeetingFlexibility,
+  beforeCheckIn?: TripBeforeCheckIn,
 ) {
   const v = tripRecord(
     parseTripsJson(raw, 128 * 1024),
@@ -547,9 +585,28 @@ export function decodeTripComparison(
   );
   const outcome = oneOf(v['outcome'], ['options', 'noMatch', 'unsupported'] as const);
   const reasons = list(v['reasons'], 8, (r) =>
-    outcome === 'unsupported' ? oneOf(r, unsupportedReasons) : oneOf(r, noMatchReasons),
+    outcome === 'unsupported'
+      ? oneOf(r, unsupportedReasons)
+      : beforeCheckIn
+        ? oneOf(r, [...noMatchReasons, ...morningReasons] as const)
+        : oneOf(r, noMatchReasons),
   );
   const items = list(v['items'], 2, (item) => optionEnvelope(item, brief, discovery, expectedEvent));
+  const morning = items[0]?.preview.option?.morning;
+  if (beforeCheckIn) {
+    if (
+      flexibility ||
+      discovery.profileId !== 'compare-spb-options' ||
+      !beforeCheckIn.replaceWalkAfter ||
+      items.length > 1 ||
+      (outcome === 'options' &&
+        (!morning ||
+          morning.baggage !== beforeCheckIn.baggage ||
+          morning.requiredBufferMinutes !== beforeCheckIn.bufferMinutes ||
+          (morning.baggage === 'estimate' && items[0].selection)))
+    )
+      return fail();
+  } else if (items.some((item) => item.preview.option?.morning)) return fail();
   if ((outcome === 'options') !== items.length > 0 || (outcome === 'options') !== (reasons.length === 0)) return fail();
   for (const [index, item] of items.entries()) {
     const option = item.preview.option;
@@ -667,6 +724,15 @@ export function decodeSavedTripOption(value: unknown) {
   const createdAs = Object.hasOwn(s, 'createdAs') ? oneOf(s['createdAs'], ['copy', 'previous'] as const) : undefined;
   const decisions = Object.hasOwn(s, 'decisions') ? decodeDecisions(s['decisions'], preview.option) : undefined;
   if (
+    preview.option.morning &&
+    (preview.option.morning.baggage === 'estimate' ||
+      !decisions?.hotelBlocks ||
+      !decisions.walkDates.includes(brief.startDate) ||
+      decisions.hotelBlocks.filter((b) => b.date === brief.startDate).length < 2 ||
+      decisions.hotelBlocks.some((b) => b.walkAfter))
+  )
+    return fail();
+  if (
     decisions?.hotelBlocks &&
     (preview.catalogueVersion !== 'C' || decisions.hotelBlocks.some((b) => b.blockId === eventBlockId))
   )
@@ -775,6 +841,34 @@ function historicalTicks(iso: string): bigint {
   return ticks >= firstHistoricalTick && ticks <= lastHistoricalTick ? ticks : fail();
 }
 
+function validMorning(option: HistoricalOption, brief: TripBrief): boolean {
+  const m = option.morning;
+  const weekend = brief.startDate === '2026-10-31' && brief.endDate === '2026-11-01';
+  if (!m && !weekend) return true;
+  const minute = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5));
+  const day = option.days[0],
+    last = day?.stops.at(-1);
+  const checkIn = minute(option.hotel.checkInAt.slice(11, 16));
+  if (!m) return !last || (!!day.windowStart && minute(day.windowStart) - option.hotelToWalkMinutes >= checkIn);
+  const storage = m.baggage !== 'carry';
+  return (
+    weekend &&
+    option.selectionReason === 'singleDisplayedMatch' &&
+    !!day.windowStart &&
+    !!day.windowEnd &&
+    !!last &&
+    m.arrivalMinute === minute(option.flight.outbound.arrivesAt.slice(11, 16)) + option.arrivalTransferMinutes &&
+    m.dropEndMinute === (storage ? m.arrivalMinute + 15 : null) &&
+    m.pickupMinute === (storage ? checkIn - 10 : null) &&
+    m.checkInDoneMinute === checkIn + 15 &&
+    m.leaveMinute === minute(day.windowStart) - option.hotelToWalkMinutes &&
+    m.returnMinute === minute(last.end) + option.walkToHotelMinutes &&
+    m.leaveMinute >= (m.dropEndMinute ?? m.arrivalMinute) &&
+    minute(day.windowEnd) + option.walkToHotelMinutes <= (m.pickupMinute ?? checkIn) &&
+    m.bufferMinutes >= m.requiredBufferMinutes
+  );
+}
+
 function validHistoricalOption(option: HistoricalOption, brief: TripBrief): boolean {
   const { flight, hotel } = option;
   const { outbound, inbound } = flight;
@@ -796,7 +890,8 @@ function validHistoricalOption(option: HistoricalOption, brief: TripBrief): bool
     displayed.length === brief.interests.length &&
     brief.interests.every((interest) => displayed.includes(interest)) &&
     validHistoricalPrice(option.price, brief) &&
-    validHistoricalDays(option.days)
+    validHistoricalDays(option.days) &&
+    validMorning(option, brief)
   );
 }
 

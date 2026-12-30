@@ -205,6 +205,13 @@ public sealed class TripsHostTests
             .GetString()
             .ShouldBe("uuid");
         source.GetProperty("walkAfterBlockId").GetProperty("format").GetString().ShouldBe("uuid");
+        var morning = Deref(source.GetProperty("beforeCheckIn")).GetProperty("properties");
+        morning.GetProperty("secondBlockId").GetProperty("format").GetString().ShouldBe("uuid");
+        morning
+            .EnumerateObject()
+            .Select(p => p.Name)
+            .Order()
+            .ShouldBe(["baggage", "bufferMinutes", "replaceWalkAfter", "secondBlockId"]);
         var flexibility = Deref(source.GetProperty("flexibility")).GetProperty("properties");
         flexibility.GetProperty("blockId").GetProperty("format").GetString().ShouldBe("uuid");
         flexibility

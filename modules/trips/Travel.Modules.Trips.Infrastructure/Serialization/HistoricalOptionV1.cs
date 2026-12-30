@@ -96,6 +96,49 @@ internal static class HistoricalOptionV1
             )
                 return false;
         }
+        var firstDay = option.Days[0];
+        var checkIn = (int)stay.CheckInAt.TimeOfDay.TotalMinutes;
+        var weekend =
+            preview.CatalogueVersion == FictionalOptionCatalogue.ComparisonVersion
+            && brief.StartDate == FictionalOptionCatalogue.WeekendStart
+            && brief.EndDate == FictionalOptionCatalogue.WeekendEnd;
+        if (
+            weekend
+            && firstDay.Stops.Count > 0
+            && option.Morning is null
+            && Minute(firstDay.WindowStart, out var fromHotel)
+            && fromHotel - option.HotelToWalkMinutes < checkIn
+        )
+            return false;
+        if (option.Morning is { } morning)
+        {
+            var day = firstDay;
+            var arrival =
+                (int)flight.Outbound.ArrivesAt.TimeOfDay.TotalMinutes
+                + option.ArrivalTransferMinutes;
+            var storage = morning.Baggage == "hotel";
+            if (
+                !weekend
+                || option.SelectionReason != "singleDisplayedMatch"
+                || morning.Baggage is not ("carry" or "hotel")
+                || day.Stops.Count == 0
+                || !Minute(day.WindowStart, out var start)
+                || !Minute(day.WindowEnd, out var end)
+                || !Minute(day.Stops[^1].End, out var last)
+                || morning.ArrivalMinute != arrival
+                || morning.CheckInDoneMinute != checkIn + 15
+                || morning.DropEndMinute != (storage ? arrival + 15 : (int?)null)
+                || morning.PickupMinute != (storage ? checkIn - 10 : (int?)null)
+                || morning.LeaveMinute != start - option.HotelToWalkMinutes
+                || morning.ReturnMinute != last + option.WalkToHotelMinutes
+                || morning.LeaveMinute < Math.Max(600, morning.DropEndMinute ?? arrival)
+                || end + option.WalkToHotelMinutes > Math.Min(1080, morning.PickupMinute ?? checkIn)
+                || morning.RequiredBufferMinutes < 0
+                || morning.BufferMinutes < morning.RequiredBufferMinutes
+                || morning.BufferMinutes >= 1440
+            )
+                return false;
+        }
         return visited.Count > 0 && ValidPrices(brief, price);
     }
 
