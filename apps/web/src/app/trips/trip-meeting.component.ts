@@ -35,6 +35,7 @@ export class TripMeetingComponent {
   readonly chosen = input(false);
   readonly check = output<TripMeetingFlexibility | HotelWalkChoice>();
   readonly saturdayRequired = input(false);
+  readonly compareWalks = output<void>();
   checkSunday(request: HotelWalkChoice) {
     if (!this.saturdayRequired() && !this.text().trim()) this.check.emit({ ...request, afterCheckout: true });
   }

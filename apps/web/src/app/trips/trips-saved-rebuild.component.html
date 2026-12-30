@@ -8,7 +8,7 @@
         </div>
         <span>{{s.plan.brief.adults}} взр. · {{s.plan.brief.startDate}} — {{s.plan.brief.endDate}}</span>
       </div>
-      <p>{{s.hotelWalk?'Рейс и гостиница остаются прежними.':'Сравниваем вымышленные рейсы на те же даты.'}} До подтверждения план не изменится.</p>
+      <p>{{s.hotelWalk || s.comparison?'Рейс и гостиница остаются прежними.':'Сравниваем вымышленные рейсы на те же даты.'}} До подтверждения план не изменится.</p>
       @if (s.draft.phase==='edit' && original.hotelEvent; as priorEvent) {
         <p data-old-event>В сохранённой программе — {{label(priorEvent.date)}}, {{priorEvent.start}}–{{priorEvent.end}} в гостинице. В форме показаны данные календаря.</p>
       }
@@ -84,10 +84,14 @@
           [savedReference]="original" [hotelEntries]="marked()" [calendarEvent]="s.calendarEvent" [editHeading]="revisionHeading" [reviewPending]="!!s.outdated.length && !calendarReviewed()" (inspectOption)="inspect($event)" (edit)="edit($event)" (rebuild)="calculate()" (returnRequested)="close()"/>
         }
         @if(s.hotelWalk;as hotelWalk){
-          <app-trip-hotel-walk [review]="hotelWalk" [entries]="s.entries" [calendarEvent]="s.calendarEvent" [budget]="s.plan.brief.totalBudget" [exclusions]="excludedNames()"
+          <app-trip-hotel-walk [fromComparison]="!!s.comparison" [review]="hotelWalk" [entries]="s.entries" [calendarEvent]="s.calendarEvent" [budget]="s.plan.brief.totalBudget" [exclusions]="excludedNames()"
             (chooseBaggage)="suggest($event)" (backRequested)="backFromHotelWalk()" (returnRequested)="close()"/>
+        } @else if(s.comparison;as comparison){
+          <app-trip-walk-comparison [comparison]="comparison" [prior]="original" [busy]="busy()" [notice]="message()"
+            [entries]="s.entries" [calendarEvent]="s.calendarEvent" [budget]="s.plan.brief.totalBudget" [exclusions]="excludedNames()"
+            (switchMode)="compareWalks($event)" (chooseDay)="suggest($event)" (backRequested)="backFromHotelWalk()" (returnRequested)="close()"/>
         } @else if(canMove()){
-          <app-trip-meeting [saturdayRequired]="s.days.includes(6)" [entries]="marked()" [draft]="s.draft" [prior]="original" [brief]="s.plan.brief" [review]="s.meeting" [chosen]="!!s.draft.candidate"
+          <app-trip-meeting (compareWalks)="compareWalks('estimate')" [saturdayRequired]="s.days.includes(6)" [entries]="marked()" [draft]="s.draft" [prior]="original" [brief]="s.plan.brief" [review]="s.meeting" [chosen]="!!s.draft.candidate"
             (acceptAlternative)="acceptAlternative($event)" (backRequested)="backToAlternatives()" (check)="suggest($event)" (choose)="chooseMeeting()" (editRequested)="resetMeeting()" (returnRequested)="close()"/>
         }
       </fieldset>
@@ -132,5 +136,5 @@
     <button class="primary" type="button" id="trip-saved-rebuild" [disabled]="locked()||busy()" (click)="start()">Пересобрать поездку</button>
     @if (locked() && !stale()){<p>Сначала сохраните или отмените правки календаря и параметров поездки.</p>}
   }
-  <div role="status" aria-live="polite">@if(message()){<p class="notice" id="revision-message">{{message()}}</p>}</div>
+  <div role="status" aria-live="polite">@if(message() && (!session()?.comparison || session()?.hotelWalk)){<p class="notice" id="revision-message">{{message()}}</p>}</div>
 }

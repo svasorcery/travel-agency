@@ -81,13 +81,19 @@
     }
     @if (morning();as request) {
       <h4>Можно ли оставить обе встречи на месте?</h4>
-      <p>Проверим ту же прогулку утром вместо условия «после первой встречи». Расписание встреч и воскресенье сохраним.</p>
-      <button type="button" class="primary" id="morning-start" [disabled]="!!text().trim()" (click)="check.emit(request)">Проверить до заселения</button>
       @if(!saturdayRequired() && !prior().days[1].stops.length){
-        <p>Если воскресенье можно изменить, проверим прогулку после выезда вместо субботы. Время встреч и других записей сохраним.</p>
-        <button type="button" id="checkout-start" [disabled]="!!text().trim()" (click)="checkSunday(request)">Проверить перенос на воскресенье после выезда</button>
-      } @else if(saturdayRequired()){
-        <p>Прогулка в субботу обязательна. Чтобы проверить воскресенье, сначала измените это условие.</p>
+        <p>Сравним ту же прогулку до заселения и после выезда вместо условия «после первой встречи». Воскресенье изменится только при выборе и сохранении переноса.</p>
+        <div class="buttons">
+          <button type="button" class="primary" id="compare-walks" [disabled]="!!text().trim()" (click)="compareWalks.emit()">Сравнить субботу и воскресенье</button>
+          <button type="button" id="morning-start" [disabled]="!!text().trim()" (click)="check.emit(request)">Только до заселения</button>
+          <button type="button" id="checkout-start" [disabled]="!!text().trim()" (click)="checkSunday(request)">Только после выезда</button>
+        </div>
+      } @else {
+        <p>Проверим ту же прогулку утром вместо условия «после первой встречи». Воскресенье сохраним.</p>
+        <button type="button" class="primary" id="morning-start" [disabled]="!!text().trim()" (click)="check.emit(request)">Проверить до заселения</button>
+        @if(saturdayRequired()){
+          <p>Прогулка в субботу обязательна. Чтобы проверить воскресенье, сначала измените это условие.</p>
+        } @else {<p>В воскресенье уже есть прогулка. Заменять её не будем.</p>}
       }
     }
     @if (first();as earlier) {

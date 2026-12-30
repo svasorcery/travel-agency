@@ -1,4 +1,4 @@
-import type { TripHotelBlock, TripWalkRebuild } from '@travel/api-client';
+import type { TripHotelBlock, TripHotelEvent, TripWalkRebuild } from '@travel/api-client';
 import { eventIssue, readHotelEvent, readPlaces, type WalkDraft, type WalkingOption } from './trip-walk-rebuild';
 
 export interface CalendarEntry extends TripHotelBlock {
@@ -47,6 +47,40 @@ export function minute(text: string) {
 
 export function clock(value: number) {
   return [Math.floor(value / 60), value % 60].map((n) => String(n).padStart(2, '0')).join(':');
+}
+
+export function hotelWalkDetails(
+  option: WalkingOption | null | undefined,
+  entries: CalendarEntry[],
+  call?: TripHotelEvent,
+) {
+  const schedule = option?.morning ?? option?.afterCheckout;
+  if (!option || !schedule) return;
+  const day = option.days[option.afterCheckout ? 1 : 0];
+  const airport = option.afterCheckout?.airportMinute;
+  const until = airport !== undefined ? airport - 15 : minute(option.hotel.checkInAt.slice(11, 16));
+  const deadline = schedule.pickupMinute ?? until;
+  let next = deadline;
+  for (const entry of call ? [...entries, call] : entries) {
+    const start = minute(entry.start);
+    if (entry.date === day.date && start >= schedule.returnMinute && start < next) next = start;
+  }
+  return {
+    day,
+    schedule,
+    airport,
+    until,
+    from: option.morning?.arrivalMinute ?? minute(option.hotel.checkOutAt.slice(11, 16)),
+    gap: next - schedule.returnMinute,
+    endLabel:
+      next < deadline
+        ? `до записи в ${clock(next)}`
+        : schedule.pickupMinute !== null
+          ? 'до получения вещей'
+          : airport !== undefined
+            ? 'до начала сборов'
+            : 'до заселения',
+  };
 }
 
 export function hotelJourney(option: WalkingOption, day: WalkingOption['days'][number]) {
