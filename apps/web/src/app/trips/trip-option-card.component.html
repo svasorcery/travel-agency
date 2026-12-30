@@ -101,13 +101,24 @@
               {{ option.flight.inbound.departsAt.slice(11, 16) }}.
             </p>
           }
+          @if ($last && option.afterCheckout; as d) {
+            <div data-saved-checkout>
+              <strong>Прогулка после выезда · {{clock(d.leaveMinute)}}–{{clock(d.returnMinute)}}</strong>
+              @if(d.dropEndMinute!==null && d.pickupMinute!==null){
+                <p>Вы подтвердили бесплатное хранение после выезда для всей группы. Сдать вещи {{option.hotel.checkOutAt.slice(11,16)}}–{{clock(d.dropEndMinute)}}, забрать {{clock(d.pickupMinute)}}–{{clock(d.airportMinute-15)}}.</p>
+              } @else {<p>Без сдачи багажа. Вещи остаются с вами.</p>}
+              <p>С {{clock(d.airportMinute-15)}} — 15 минут на сборы. В {{clock(d.airportMinute)}} выезд в аэропорт, до вылета {{option.departureTransferMinutes}} мин.</p>
+            </div>
+          }
           @if (option.hotelEvent; as event) {
             @if (event.date === day.date) {
               <p data-hotel-event><strong>{{event.start}}–{{event.end}}</strong> · {{event.kind === 'call' ? 'Созвон' : event.kind === 'meeting' ? 'Встреча' : 'Личное время'}} в гостинице</p>
             }
           }
           <p data-option-window>
-            @if (day.windowStart && day.windowEnd) {
+            @if ($first && option.afterCheckout) {
+              По вашему выбору прогулка перенесена на воскресенье после выезда.
+            } @else if (day.windowStart && day.windowEnd) {
               Окно для посещений {{ day.windowStart }}–{{ day.windowEnd }}.
             } @else {
               Нет окна для прогулки.
@@ -116,7 +127,7 @@
               Программа — {{ day.programmeMinutes }} мин.
             }
           </p>
-          @if (day.emptyReason; as reason) {
+          @if (!($first && option.afterCheckout) && day.emptyReason; as reason) {
             <p [attr.data-empty-reason]="reason">{{ labels[reason] }}</p>
           }
           @if (day.stops.length) {

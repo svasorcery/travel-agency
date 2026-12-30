@@ -1,0 +1,82 @@
+@let r=review();
+@let trip=option();
+@let m=trip?.morning ?? trip?.afterCheckout;
+@let estimate=r.request.baggage==='estimate';
+@let sunday=departure();
+@let id=prefix();
+@let arrival=trip?.morning;
+@let leaving=trip?.afterCheckout;
+@let from=arrival?clock(arrival.arrivalMinute):trip?.hotel?.checkOutAt?.slice(11,16);
+@let until=leaving?clock(leaving.airportMinute-15):trip?.hotel?.checkInAt?.slice(11,16);
+<section [id]="id+'-review'" [attr.aria-labelledby]="id+'-heading'">
+  <p class="eyebrow">{{sunday?'Воскресенье · после выезда':'Суббота · до заселения'}} · время Петербурга</p>
+  <h3 #heading [id]="id+'-heading'" tabindex="-1">
+    @if (!m){ {{sunday?'Прогулка после выезда':'Утро'}} {{estimate && canTryCarry()?'со сдачей багажа ':''}}не подходит}
+    @else if (estimate){Если оставить вещи в гостинице}
+    @else if (m.baggage==='hotel'){Прогулка со сдачей багажа}
+    @else {Прогулка без сдачи багажа}
+  </h3>
+  @if(trip && m){
+    @let day=trip.days[sunday?1:0];
+    <p class="lead">Выход в <strong>{{clock(m.leaveMinute)}}</strong>, возвращение в <strong>{{clock(m.returnMinute)}}</strong>. Обе встречи остаются на месте.</p>
+    @if(leaving){
+      <p>Выезд из номера в <strong>{{from}}</strong>. Прогулку переносим с субботы на воскресенье.</p>
+    }
+    <div class="timeline">
+      <div><b>{{clock(m.leaveMinute)}}</b>Выход из гостиницы</div>
+      @for(stop of day.stops;track stop.id){
+        <div><b>{{stop.start}}–{{stop.end}}</b>{{place(stop.title)}}</div>
+      }
+      <div><b>{{clock(m.returnMinute)}}</b>Возвращение</div>
+    </div>
+    <p class="muted">{{trip.hotelToWalkMinutes}} мин туда + {{day.programmeMinutes}} мин прогулки + {{trip.walkToHotelMinutes}} мин обратно = {{m.returnMinute-m.leaveMinute}} мин. Время в пути расчётное, часы доступа не подтверждены.</p>
+    <div class="schedule">
+      @if(arrival){<p><b>{{trip.flight.outbound.arrivesAt.slice(11,16)}}–{{from}}</b> Прилёт и дорога до гостиницы</p>}
+      @if(m.dropEndMinute!==null && m.pickupMinute!==null){
+        <p><b>{{from}}–{{clock(m.dropEndMinute)}}</b> Оставить вещи</p>
+        <p><b>{{clock(m.pickupMinute)}}–{{until}}</b> Забрать вещи</p>
+        @if(!estimate){<p class="confirmed">Вы подтвердили бесплатное хранение для всей группы с {{from}} до {{until}}.</p>}
+      } @else {
+        <p class="confirmed">Вы выбрали прогулку без хранения. Вещи остаются с вами.</p>
+      }
+      @if(leaving){
+        @let gap=(leaving.pickupMinute ?? leaving.airportMinute-15)-leaving.returnMinute;
+        <p>От возвращения до {{leaving.pickupMinute===null?'начала сборов':'получения вещей'}} — <strong>{{gap}} мин</strong>.</p>
+        <p><b>{{until}}–{{clock(leaving.airportMinute)}}</b> 15 минут на сборы</p>
+        <p><b>{{clock(leaving.airportMinute)}}</b> Выезд в аэропорт · <span class="flight">вылет в <strong>{{trip.flight.inbound.departsAt.slice(11,16)}}</strong></span></p>
+        <p class="confirmed">На дорогу и подготовку к вылету остаётся {{trip.departureTransferMinutes}} мин.</p>
+      } @else if(arrival){
+        <p><b>{{until}}–{{clock(arrival.checkInDoneMinute)}}</b> Заселение · ещё 15 мин на подготовку к первой встрече</p>
+      }
+    </div>
+  } @else {<p class="warning" role="status">{{issue()}}</p>}
+  @for(b of entries();track b.blockId){
+    <p><b>{{b.start}}–{{b.end}}</b> {{b.title}} · {{b.date===entries()[0].date?'суббота':'воскресенье'}}@if(!b.selected){ · запись календаря}</p>
+  }
+  @if(m){<p class="confirmed">Перед второй встречей свободно {{m.bufferMinutes}} мин при нужных {{m.requiredBufferMinutes}} мин.</p>}
+  @if(calendarEvent();as call){<p>{{call.date===entries()[0].date?'Суббота':'Воскресенье'}} · {{call.kind==='call'?'созвон':'событие'}} {{call.start}}–{{call.end}} без изменений</p>}
+  @if(trip){
+    <p class="muted">{{trip.flight.id}} и {{trip.hotel.name}} · {{price(trip)}} за {{trip.flight.adults}} взр.@if(budget();as total){ · бюджет {{amount(total,trip.price.currency)}}}
+      @if(exclusions().length){ · исключено: {{exclusions().join(', ')}}}
+    </p>
+  }
+  @if(estimate && canTryCarry()){
+    @if(m){
+      <h4>Как поступим с вещами{{sunday?' после выезда':''}}?</h4>
+      <p>Это предварительная оценка. Мы не проверяли условия гостиницы. @if(sunday){Хранение в день выезда нужно подтвердить отдельно.} Выберите вариант для всей группы, чтобы перейти к сохранению.</p>
+    } @else {<p>Расчёт со сдачей багажа не подошёл. Если вещи можно взять с собой, проверим это отдельно.</p>}
+    <div class="choices">
+      @if(m && trip){
+        <button type="button" class="primary" [id]="id+'-hotel'" (click)="choose('hotel')">Гостиница подтвердила бесплатное хранение с {{from}} до {{until}}</button>
+      }
+      <button type="button" [id]="id+'-carry'" (click)="choose('carry')">Нам не нужно сдавать вещи</button>
+    </div>
+  } @else if(m && !sunday){
+    <p>Вместо условия «гулять после встречи» выбрано утро. Календарь не изменён.</p>
+  }
+  <div class="actions">
+    @if(!estimate){<button [id]="id+'-change'" type="button" (click)="choose('estimate')">Изменить решение о багаже</button>}
+    <button [id]="id+'-back'" type="button" (click)="backRequested.emit()">Другие варианты</button>
+    <button [id]="id+'-cancel'" type="button" (click)="returnRequested.emit()">Оставить всё как было</button>
+  </div>
+</section>

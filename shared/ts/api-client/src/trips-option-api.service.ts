@@ -9,10 +9,10 @@ import {
   decodeSavedTripOption,
   decodeTripComparison,
   decodeTripOptionAvailability,
-  type TripBeforeCheckIn,
   type TripComparison,
   type TripComparisonAvailability,
   type TripHotelEvent,
+  type TripHotelWalkRequest,
   type TripMeetingFlexibility,
   type TripOptionAvailability,
 } from './trips-option.decoder';
@@ -42,7 +42,8 @@ export interface TripWalkRebuild {
     hotelBlockIds?: string[];
     walkAfterBlockId?: string;
     flexibility?: TripMeetingFlexibility;
-    beforeCheckIn?: TripBeforeCheckIn;
+    beforeCheckIn?: TripHotelWalkRequest;
+    afterCheckout?: TripHotelWalkRequest;
   };
 }
 
@@ -76,6 +77,10 @@ function fitsWalkSchedule(
     if (option.morning && day.date === hotel.checkInAt.slice(0, 10)) {
       start = Math.max(600, option.morning.dropEndMinute ?? option.morning.arrivalMinute);
       end = Math.min(end, option.morning.pickupMinute ?? checkIn);
+    }
+    if (option.afterCheckout && day.date === hotel.checkOutAt.slice(0, 10)) {
+      start = Math.max(start, option.afterCheckout.dropEndMinute ?? checkOut);
+      end = Math.min(1080, option.afterCheckout.pickupMinute ?? option.afterCheckout.airportMinute - 15);
     }
     const event = option.hotelEvent;
     if (event?.date === day.date) {
@@ -131,6 +136,7 @@ export class TripsOptionApiService {
           walk.hotelEvent,
           walk.source?.flexibility,
           walk.source?.beforeCheckIn,
+          walk.source?.afterCheckout,
         );
         if (result.outcome !== 'options') return result;
         const option = result.items[0]?.preview.option;

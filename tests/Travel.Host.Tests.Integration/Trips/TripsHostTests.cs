@@ -206,6 +206,8 @@ public sealed class TripsHostTests
             .ShouldBe("uuid");
         source.GetProperty("walkAfterBlockId").GetProperty("format").GetString().ShouldBe("uuid");
         var morning = Deref(source.GetProperty("beforeCheckIn")).GetProperty("properties");
+        var checkout = Deref(source.GetProperty("afterCheckout")).GetProperty("properties");
+        JsonElement.DeepEquals(morning, checkout).ShouldBeTrue();
         morning.GetProperty("secondBlockId").GetProperty("format").GetString().ShouldBe("uuid");
         morning
             .EnumerateObject()

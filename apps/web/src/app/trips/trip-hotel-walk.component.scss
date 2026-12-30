@@ -6,7 +6,8 @@ p{margin:.42rem 0}
 .eyebrow,.muted{color:#416056;font-size:.92rem}
 .eyebrow,.confirmed{font-weight:600;color:#07564b}
 .warning{color:#87460d}
-b{white-space:nowrap;margin-right:.35rem}
+.flight,b{white-space:nowrap}
+b{margin-right:.35rem}
 .timeline{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:1rem 0 .4rem}
 .timeline div{position:relative;padding:.55rem .4rem 0 0;border-top:2px solid #82ac9c}
 .timeline div::before{content:'';position:absolute;top:-.37rem;left:0;width:.62rem;height:.62rem;background:#07564b;border-radius:50%}

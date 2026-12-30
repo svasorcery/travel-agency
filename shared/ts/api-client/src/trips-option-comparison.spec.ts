@@ -54,7 +54,7 @@ function sample() {
   };
 }
 const decode = (body: unknown) => decodeTripComparison(JSON.stringify(body), brief, discovery);
-it('binds the morning to the selected baggage mode and rejects a writable estimate or contradictory history', () => {
+function weekendSample() {
   const { preview, selection } = sample().items[0];
   const weekend = { ...brief, startDate: '2026-10-31', endDate: '2026-11-01' };
   const option = JSON.parse(
@@ -64,6 +64,10 @@ it('binds the morning to the selected baggage mode and rejects a writable estima
   );
   preview.option = option;
   option.selectionReason = 'singleDisplayedMatch';
+  return { preview, selection, weekend, option };
+}
+it('binds the morning to the selected baggage mode and rejects a writable estimate or contradictory history', () => {
+  const { preview, selection, weekend, option } = weekendSample();
   const day = option.days[0];
   Object.assign(day, { windowStart: '11:05', windowEnd: '13:30' });
   Object.assign(day.stops[0], { start: '11:05', end: '11:15' });
@@ -122,6 +126,96 @@ it('binds the morning to the selected baggage mode and rejects a writable estima
   Object.assign(option.morning, { dropEndMinute: null, pickupMinute: null });
   expect(check('carry', true).items[0].preview.option?.morning).toEqual(option.morning);
   hotelBlocks[0].walkAfter = true;
+  expect(saved).toThrow(TripsContractError);
+});
+it('requires a separate checkout choice, both travel legs, pickup and the full airport reserve', () => {
+  const { preview, selection, weekend, option } = weekendSample();
+  const [sat, sun] = option.days;
+  option.hotel.checkOutAt = weekend.endDate + 'T12:00:00+03:00';
+  Object.assign(option.flight.inbound, {
+    departsAt: weekend.endDate + 'T18:00:00+03:00',
+    arrivesAt: weekend.endDate + 'T19:30:00+03:00',
+  });
+  Object.assign(sun, {
+    windowStart: '12:35',
+    windowEnd: '14:15',
+    stops: sat.stops,
+    programmeMinutes: 25,
+    emptyReason: null,
+  });
+  Object.assign(sat, {
+    windowStart: null,
+    windowEnd: null,
+    stops: [],
+    programmeMinutes: 0,
+    emptyReason: 'noWalkingWindow',
+  });
+  Object.assign(sun.stops[0], { start: '12:35', end: '12:45' });
+  Object.assign(sun.stops[1], { start: '12:50', end: '13:00' });
+  const secondBlockId = '80000000-0000-4000-8000-000000000003';
+  const request = { secondBlockId, baggage: 'hotel', bufferMinutes: 15, replaceWalkAfter: true } as const;
+  const check = (move = true) =>
+    decodeTripComparison(
+      JSON.stringify({ outcome: 'options', reasons: [], items: [{ preview, selection }] }),
+      weekend,
+      discovery,
+      undefined,
+      undefined,
+      move ? undefined : request,
+      move ? request : undefined,
+    );
+  const blocked = JSON.stringify({ outcome: 'noMatch', reasons: ['airportTravelBusy'], items: [] });
+  expect(decodeTripComparison(blocked, weekend, discovery, undefined, undefined, undefined, request).reasons).toEqual([
+    'airportTravelBusy',
+  ]);
+  expect(() => decodeTripComparison(blocked, weekend, discovery, undefined, undefined, request)).toThrow(
+    TripsContractError,
+  );
+  const mark = { date: weekend.startDate, walkAfter: false };
+  const hotelBlocks = [
+    { ...mark, blockId: selection.tripId, start: '14:30', end: '15:30' },
+    { ...mark, blockId: secondBlockId, start: '16:00', end: '18:00' },
+  ];
+  const saved = () =>
+    decodeSavedTripOption({
+      savedOption: {
+        ...historical,
+        brief: weekend,
+        preview,
+        decisions: { walkDates: [weekend.endDate], hotelBlocks, pinned: [], excluded: [] },
+      },
+    });
+  expect(saved).toThrow(TripsContractError);
+  const timing = {
+    baggage: 'hotel',
+    dropEndMinute: 735,
+    pickupMinute: 875,
+    airportMinute: 900,
+    leaveMinute: 735,
+    returnMinute: 800,
+    requiredBufferMinutes: 15,
+    bufferMinutes: 30,
+  };
+  option.afterCheckout = timing;
+  expect(check().items[0].preview.option?.afterCheckout).toEqual(timing);
+  expect(saved()?.preview.option?.afterCheckout).toEqual(timing);
+  expect(() => check(false)).toThrow(TripsContractError);
+  for (const patch of [
+    { baggage: 'estimate' },
+    { airportMinute: 901 },
+    { pickupMinute: 876 },
+    { dropEndMinute: 730 },
+    { returnMinute: 799 },
+    { leaveMinute: 734 },
+    { bufferMinutes: 14 },
+  ]) {
+    option.afterCheckout = { ...timing, ...patch };
+    expect(() => check()).toThrow(TripsContractError);
+    expect(saved).toThrow(TripsContractError);
+  }
+  option.afterCheckout = { ...timing, baggage: 'carry', dropEndMinute: null, pickupMinute: null };
+  expect(saved()?.preview.option?.afterCheckout?.baggage).toBe('carry');
+  option.departureTransferMinutes = 170;
   expect(saved).toThrow(TripsContractError);
 });
 it('accepts timing advice only for the matching bounded flexible request and rejects contradictory choices', () => {
