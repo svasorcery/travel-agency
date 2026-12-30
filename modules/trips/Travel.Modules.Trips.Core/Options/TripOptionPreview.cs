@@ -75,7 +75,11 @@ public sealed record TripOption(
     [property: System.Text.Json.Serialization.JsonIgnore(
         Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
     )]
-        MorningWalk? Morning = null
+        MorningWalk? Morning = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    )]
+        CheckoutWalk? AfterCheckout = null
 );
 
 public sealed record OptionFlight(string Id, int Adults, OptionLeg Outbound, OptionLeg Inbound);

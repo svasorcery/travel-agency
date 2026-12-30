@@ -196,22 +196,27 @@ internal static class TripOptionRoutes
                     + (value.TryGetProperty("hotelBlockIds", out var entries) ? 1 : 0)
                     + (value.TryGetProperty("walkAfterBlockId", out var after) ? 1 : 0)
                     + (value.TryGetProperty("flexibility", out var flex) ? 1 : 0)
-                    + (value.TryGetProperty("beforeCheckIn", out var morning) ? 1 : 0)
+                    + (
+                        value.TryGetProperty("beforeCheckIn", out var hotelWalk)
+                        || value.TryGetProperty("afterCheckout", out hotelWalk)
+                            ? 1
+                            : 0
+                    )
             && (
-                morning.ValueKind == JsonValueKind.Undefined
+                hotelWalk.ValueKind == JsonValueKind.Undefined
                 || (
                     flex.ValueKind == JsonValueKind.Undefined
-                    && morning.ValueKind == JsonValueKind.Object
-                    && morning.EnumerateObject().Count() == 4
-                    && morning.TryGetProperty("secondBlockId", out var second)
+                    && hotelWalk.ValueKind == JsonValueKind.Object
+                    && hotelWalk.EnumerateObject().Count() == 4
+                    && hotelWalk.TryGetProperty("secondBlockId", out var second)
                     && Id(second)
-                    && morning.TryGetProperty("baggage", out var baggage)
+                    && hotelWalk.TryGetProperty("baggage", out var baggage)
                     && baggage.ValueKind == JsonValueKind.String
-                    && morning.TryGetProperty("bufferMinutes", out var reserve)
+                    && hotelWalk.TryGetProperty("bufferMinutes", out var reserve)
                     && reserve.TryGetInt32(out var required)
-                    && morning.TryGetProperty("replaceWalkAfter", out var replace)
+                    && hotelWalk.TryGetProperty("replaceWalkAfter", out var replace)
                     && replace.ValueKind == JsonValueKind.True
-                    && new BeforeCheckInRequest(
+                    && new HotelWalkRequest(
                         second.GetGuid(),
                         required,
                         baggage.GetString()!,

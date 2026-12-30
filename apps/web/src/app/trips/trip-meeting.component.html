@@ -83,6 +83,12 @@
       <h4>Можно ли оставить обе встречи на месте?</h4>
       <p>Проверим ту же прогулку утром вместо условия «после первой встречи». Расписание встреч и воскресенье сохраним.</p>
       <button type="button" class="primary" id="morning-start" [disabled]="!!text().trim()" (click)="check.emit(request)">Проверить до заселения</button>
+      @if(!saturdayRequired() && !prior().days[1].stops.length){
+        <p>Если воскресенье можно изменить, проверим прогулку после выезда вместо субботы. Время встреч и других записей сохраним.</p>
+        <button type="button" id="checkout-start" [disabled]="!!text().trim()" (click)="checkSunday(request)">Проверить перенос на воскресенье после выезда</button>
+      } @else if(saturdayRequired()){
+        <p>Прогулка в субботу обязательна. Чтобы проверить воскресенье, сначала измените это условие.</p>
+      }
     }
     @if (first();as earlier) {
       @if(!r.accepted && choicesToShow().length){

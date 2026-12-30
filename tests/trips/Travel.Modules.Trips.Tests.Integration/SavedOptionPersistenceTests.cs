@@ -303,14 +303,18 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
     [InlineData(true, true, true, "shorter")]
     [InlineData(true, true, true, "hotel")]
     [InlineData(true, true, false, "carry")]
+    [InlineData(true, true, true, "hotel", true)]
+    [InlineData(true, true, false, "carry", true)]
     public async Task Saved_rebuild_copies_or_replaces_once_and_refuses_a_stale_source(
         bool calendar,
         bool flexible,
         bool callEdited,
-        string? compromise = null
+        string? compromise = null,
+        bool departure = false
     )
     {
-        var morning = compromise is "hotel" or "carry";
+        var hotelWalk = compromise is "hotel" or "carry";
+        var scheduleName = departure ? "afterCheckout" : "morning";
         var callStart = callEdited ? "11:00" : "10:30";
         var callEnd = callEdited ? "11:45" : "11:30";
         await using var db = Db();
@@ -527,51 +531,69 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
             .GetProperty("outcome")
             .GetString()
             .ShouldBe("noMatch");
-        if (morning)
+        if (hotelWalk)
         {
-            object Before(string baggage, bool replace = true, int buffer = 15) =>
-                new
+            Dictionary<string, object> Visit(
+                string baggage,
+                bool replace = true,
+                int buffer = 15
+            ) =>
+                new()
                 {
-                    tripId = id,
-                    revision = "2",
-                    eventBlockId,
-                    hotelBlockIds = new[] { next, meeting },
-                    walkAfterBlockId = meeting,
-                    beforeCheckIn = new BeforeCheckInRequest(next, buffer, baggage, replace),
+                    ["tripId"] = id,
+                    ["revision"] = "2",
+                    ["eventBlockId"] = eventBlockId,
+                    ["hotelBlockIds"] = new[] { next, meeting },
+                    ["walkAfterBlockId"] = meeting,
+                    [departure ? "afterCheckout" : "beforeCheckIn"] = new HotelWalkRequest(
+                        next,
+                        buffer,
+                        baggage,
+                        replace
+                    ),
                 };
-            await Proposal("RT5", callStart, callEnd, Before("paid"), HttpStatusCode.BadRequest);
+            if (departure)
+            {
+                var both = Visit("hotel");
+                both.Add("beforeCheckIn", both["afterCheckout"]);
+                await Proposal("RT5", callStart, callEnd, both, HttpStatusCode.BadRequest);
+            }
+            await Proposal("RT5", callStart, callEnd, Visit("paid"), HttpStatusCode.BadRequest);
             await Proposal(
                 "RT5",
                 callStart,
                 callEnd,
-                Before("carry", false),
+                Visit("carry", false),
                 HttpStatusCode.BadRequest
             );
-            await Proposal("RT6", callStart, callEnd, Before("hotel"), HttpStatusCode.Conflict);
-            await Proposal("RT5", "10:00", "10:30", Before("carry"), HttpStatusCode.Conflict);
+            await Proposal("RT6", callStart, callEnd, Visit("hotel"), HttpStatusCode.Conflict);
+            await Proposal("RT5", "10:00", "10:30", Visit("carry"), HttpStatusCode.Conflict);
             var estimate = (
-                await Proposal("RT5", callStart, callEnd, Before("estimate"))
+                await Proposal("RT5", callStart, callEnd, Visit("estimate"))
             ).GetProperty("items")[0];
             estimate.GetProperty("selection").ValueKind.ShouldBe(JsonValueKind.Null);
             estimate
                 .GetProperty("preview")
                 .GetProperty("option")
-                .GetProperty("morning")
+                .GetProperty(scheduleName)
                 .GetProperty("returnMinute")
                 .GetInt32()
-                .ShouldBe(729);
+                .ShouldBe(departure ? 819 : 729);
             var preview = estimate
                 .GetProperty("preview")
                 .Deserialize<TripOptionPreview>(JsonSerializerOptions.Web)!;
-            var missingDecision = preview with { Option = preview.Option! with { Morning = null } };
+            var missingDecision = preview with
+            {
+                Option = preview.Option! with { Morning = null, AfterCheckout = null },
+            };
             fixture
                 .App.Services.GetRequiredService<ISavedOptionProtection>()
                 .Issue(Owner, brief, missingDecision, DateTimeOffset.UtcNow)
                 .IsError.ShouldBeTrue();
-            var tooTight = await Proposal("RT5", callStart, callEnd, Before("carry", buffer: 31));
+            var tooTight = await Proposal("RT5", callStart, callEnd, Visit("carry", buffer: 31));
             tooTight.GetProperty("reasons")[0].GetString().ShouldBe("meetingBuffer");
             tooTight.GetProperty("items").GetArrayLength().ShouldBe(0);
-            source = Before(compromise!);
+            source = Visit(compromise!);
         }
         else if (flexible)
         {
@@ -873,25 +895,45 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
             {
                 var marks = result.GetProperty("decisions").GetProperty("hotelBlocks");
                 marks.GetArrayLength().ShouldBe(2);
-                marks[0].GetProperty("walkAfter").GetBoolean().ShouldBe(!morning);
-                var stops = result
+                marks[0].GetProperty("walkAfter").GetBoolean().ShouldBe(!hotelWalk);
+                var programmeDays = result
                     .GetProperty("preview")
                     .GetProperty("option")
-                    .GetProperty("days")[0]
-                    .GetProperty("stops");
+                    .GetProperty("days");
+                if (departure)
+                {
+                    programmeDays[0].GetProperty("stops").GetArrayLength().ShouldBe(0);
+                    result
+                        .GetProperty("decisions")
+                        .GetProperty("walkDates")[0]
+                        .GetString()
+                        .ShouldBe("2026-11-01");
+                }
+                var stops = programmeDays[departure ? 1 : 0].GetProperty("stops");
                 var shortFirst = compromise == "shorter";
                 var one = compromise == "bridge";
-                if (morning)
+                if (hotelWalk)
                 {
                     var schedule = result
                         .GetProperty("preview")
                         .GetProperty("option")
-                        .GetProperty("morning");
+                        .GetProperty(scheduleName);
                     var hotel = compromise == "hotel";
                     schedule.GetProperty("baggage").GetString().ShouldBe(compromise);
-                    schedule.GetProperty("arrivalMinute").GetInt32().ShouldBe(630);
-                    schedule.GetProperty("leaveMinute").GetInt32().ShouldBe(hotel ? 645 : 630);
-                    schedule.GetProperty("returnMinute").GetInt32().ShouldBe(hotel ? 729 : 714);
+                    if (departure)
+                    {
+                        schedule.GetProperty("airportMinute").GetInt32().ShouldBe(900);
+                        schedule.GetProperty("leaveMinute").GetInt32().ShouldBe(hotel ? 735 : 720);
+                        schedule.GetProperty("returnMinute").GetInt32().ShouldBe(hotel ? 819 : 804);
+                        if (hotel)
+                            schedule.GetProperty("pickupMinute").GetInt32().ShouldBe(875);
+                    }
+                    else
+                    {
+                        schedule.GetProperty("arrivalMinute").GetInt32().ShouldBe(630);
+                        schedule.GetProperty("leaveMinute").GetInt32().ShouldBe(hotel ? 645 : 630);
+                        schedule.GetProperty("returnMinute").GetInt32().ShouldBe(hotel ? 729 : 714);
+                    }
                     schedule.GetProperty("bufferMinutes").GetInt32().ShouldBe(30);
                     schedule
                         .GetProperty("pickupMinute")
@@ -901,6 +943,8 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
                 }
                 var (start, end) = compromise switch
                 {
+                    "hotel" when departure => ("12:35", "13:19"),
+                    "carry" when departure => ("12:20", "13:04"),
                     "hotel" => ("11:05", "11:49"),
                     "carry" => ("10:50", "11:34"),
                     "shorter" => ("15:05", "15:49"),
@@ -958,7 +1002,7 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
                         .GetProperty("amount")
                         .GetString()
                         .ShouldBe("90.00");
-                    if (callEdited)
+                    if (callEdited || departure)
                     {
                         var programme = result.GetProperty("preview").GetProperty("option");
                         programme
@@ -975,7 +1019,7 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
                             .GetProperty("days")[1]
                             .GetProperty("stops")
                             .GetArrayLength()
-                            .ShouldBe(0);
+                            .ShouldBe(departure ? 2 : 0);
                     }
                     else
                         JsonElement

@@ -26,7 +26,6 @@ public static class OptionValidator
             || !OptionSchedule.Matches(room, brief)
             || flight.Inbound is not { } inbound
             || option.HotelEvent != rebuild?.HotelEvent
-            || (option.Morning is null) != (rebuild?.Morning is null)
             || (option.HotelEvent is { } commitment && !commitment.Fits(option.Hotel))
             || option.Flight.Id != flight.Id
             || option.Flight.Adults != flight.Adults
@@ -71,10 +70,10 @@ public static class OptionValidator
             var leaveHotel = index == 0 ? Math.Max(600, Minute(hotel.CheckInAt)) : 600;
             var returnToHotel =
                 index == option.Days.Count - 1 ? Math.Min(1080, Minute(hotel.CheckOutAt)) : 1080;
-            if (index == 0 && rebuild?.Morning is { } morning)
+            if (rebuild?.HotelWalk is { } hotelWalk && index == hotelWalk.DayIndex)
             {
-                leaveHotel = morning.Window.Start;
-                returnToHotel = morning.Window.End;
+                leaveHotel = hotelWalk.Window.Start;
+                returnToHotel = hotelWalk.Window.End;
             }
             var minimum = OptionHotelWalks.MinimumMinutes(december);
             var approach =
@@ -198,7 +197,14 @@ public static class OptionValidator
             .Order(StringComparer.Ordinal)
             .ToArray();
         var cost = OptionPricing.Calculate(brief, flight, room);
-        if (visited.Count == 0 || (rebuild is not null && !rebuild.Matches(option)))
+        if (
+            visited.Count == 0
+            || (
+                rebuild is null
+                    ? option.Morning is not null || option.AfterCheckout is not null
+                    : !rebuild.Matches(option)
+            )
+        )
             return false;
         var hotelWalks = OptionHotelWalks.Maximums(option.Days, december);
         return option.HotelToWalkMinutes == hotelWalks.ToFirst

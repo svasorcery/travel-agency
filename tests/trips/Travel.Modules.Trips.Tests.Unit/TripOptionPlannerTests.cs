@@ -883,12 +883,26 @@ public sealed class TripOptionPlannerTests
     [InlineData("14:14", "14:16", "carry", "checkInBusy", null)]
     [InlineData("15:40", "15:55", "carry", "meetingBuffer", null)]
     [InlineData("15:40", "15:45", "hotel", null, 645)]
-    public void Before_check_in_uses_current_calendar_including_unmarked_intervals(
+    [InlineData("12:15", "13:25", "hotel", null, 805, true)]
+    [InlineData("12:15", "13:26", "hotel", "noWalks", null, true)]
+    [InlineData("12:00", "13:35", "carry", null, 815, true)]
+    [InlineData("12:00", "13:36", "carry", "noWalks", null, true)]
+    [InlineData("14:35", "14:45", "hotel", "pickupBusy", null, true)]
+    [InlineData("14:35", "14:45", "carry", null, 720, true)]
+    [InlineData("12:00", "12:01", "hotel", "dropOffBusy", null, true)]
+    [InlineData("15:00", "15:01", "hotel", "airportTravelBusy", null, true)]
+    [InlineData("15:05", "15:25", "estimate", "airportTravelBusy", null, true)]
+    [InlineData("18:45", "19:30", "carry", "airportTravelBusy", null, true)]
+    [InlineData("19:30", "19:45", "carry", null, 720, true)]
+    [InlineData("14:59", "15:00", "carry", "airportBuffer", null, true)]
+    [InlineData("14:45", "14:46", "hotel", "airportBuffer", null, true)]
+    public void Hotel_walk_uses_current_calendar_including_unmarked_intervals(
         string from,
         string until,
         string baggage,
         string? failure,
-        int? leave
+        int? leave,
+        bool departure = false
     )
     {
         var input = Input with { StartDate = new(2026, 10, 31), EndDate = new(2026, 11, 1) };
@@ -899,7 +913,7 @@ public sealed class TripOptionPlannerTests
             "H4",
             ["p0"],
             Facts.Pois.Select(p => p.Id).Where(p => p != "p0").ToArray(),
-            [input.StartDate]
+            departure ? [] : [input.StartDate]
         );
         RankedTripOptions Run(WalkRebuild request) =>
             OptionPlanner
@@ -934,13 +948,32 @@ public sealed class TripOptionPlannerTests
                 initialDay: day
             )
             .Value;
+        if (departure)
+        {
+            var sat = day with { Blocks = day.Blocks.Take(2).ToArray() };
+            plan = plan.Replace(
+                plan.Title,
+                input,
+                [sat, new TripDayInput(input.EndDate, [day.Blocks[2]])],
+                AsOf
+            ).Value;
+        }
+        var choice = new HotelWalkRequest(last, 15, baggage, true);
         var source = new RebuildSource(
             plan.TripId,
-            "1",
+            departure ? "2" : "1",
             HotelBlockIds: [first, last],
             WalkAfterBlockId: first,
-            BeforeCheckIn: new(last, 15, baggage, true)
+            BeforeCheckIn: departure ? null : choice,
+            AfterCheckout: departure ? choice : null
         );
+        if (departure)
+        {
+            (source with { BeforeCheckIn = choice }).IsValid().ShouldBeFalse();
+            (walk with { Source = source, WalkDates = [input.StartDate] })
+                .BindCalendar(plan, original.First.Option, original.Decisions)
+                .IsError.ShouldBeTrue();
+        }
         var request = (walk with { Source = source })
             .BindCalendar(plan, original.First.Option, original.Decisions)
             .Value;
@@ -952,15 +985,35 @@ public sealed class TripOptionPlannerTests
             return;
         }
         var option = result.First.Option.ShouldNotBeNull();
-        var morning = option.Morning.ShouldNotBeNull();
-        morning.LeaveMinute.ShouldBe(leave!.Value);
+        (option.AfterCheckout is not null).ShouldBe(departure);
+        (option.Morning is not null).ShouldBe(!departure);
+        (option.AfterCheckout?.LeaveMinute ?? option.Morning!.LeaveMinute).ShouldBe(leave!.Value);
         // This fixture has a 30-minute visit plus 20 minutes in each direction.
-        morning.ReturnMinute.ShouldBe(leave.Value + 70);
+        (option.AfterCheckout?.ReturnMinute ?? option.Morning!.ReturnMinute).ShouldBe(
+            leave.Value + 70
+        );
+        if (departure)
+        {
+            option.Days[0].Stops.ShouldBeEmpty();
+            option.Days[1].Stops.Single().Id.ShouldBe("p0");
+            result.Decisions!.WalkDates.ShouldBe([input.EndDate]);
+        }
         option.Hotel.CheckInAt.Hour.ShouldBe(14);
         result.Decisions!.HotelBlocks!.All(b => !b.WalkAfter).ShouldBeTrue();
         var changed = option with
         {
-            Morning = morning with { ReturnMinute = morning.ReturnMinute + 1 },
+            Morning = option.Morning is { } morning
+                ? morning with
+                {
+                    ReturnMinute = morning.ReturnMinute + 1,
+                }
+                : null,
+            AfterCheckout = option.AfterCheckout is { } after
+                ? after with
+                {
+                    AirportMinute = after.AirportMinute + 1,
+                }
+                : null,
         };
         PlanRevision
             .Build(

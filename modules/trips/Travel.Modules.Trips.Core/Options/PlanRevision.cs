@@ -47,7 +47,7 @@ public static class PlanRevision
             .ToArray();
         if (next is not null)
         {
-            if (source?.Flexibility is not null || source?.BeforeCheckIn is not null)
+            if (source?.Flexibility is not null || source?.HotelWalk is not null)
             {
                 if (previousOption is null || decisions?.HotelBlocks is not { } marks)
                     return TripErrors.CalendarConflict;
@@ -69,9 +69,9 @@ public static class PlanRevision
                     || !decisions.Matches(next)
                 )
                     return TripErrors.CalendarConflict;
-                if (bound.Value.Morning is { } morning)
+                if (bound.Value.HotelWalk is { } hotelWalk)
                 {
-                    if (!morning.Matches(next))
+                    if (!hotelWalk.Matches(next))
                         return TripErrors.CalendarConflict;
                 }
                 else if (source.Flexibility is { } flex)

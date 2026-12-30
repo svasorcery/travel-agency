@@ -12,7 +12,8 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import type { TripBeforeCheckIn, TripBrief, TripMeetingFlexibility, TripWalkAlternative } from '@travel/api-client';
+import type { TripBrief, TripMeetingFlexibility, TripWalkAlternative } from '@travel/api-client';
+import type { HotelWalkChoice } from './trip-hotel-walk.component';
 import { describeMeeting, freeBefore, type MeetingReview, meetingIntent } from './trip-meeting';
 import { displayAmount } from './trip-option-comparison';
 import { type CalendarEntry, clock, minute } from './trip-walk-calendar';
@@ -32,8 +33,12 @@ export class TripMeetingComponent {
   readonly brief = input.required<TripBrief>();
   readonly review = input<MeetingReview>();
   readonly chosen = input(false);
-  readonly check = output<TripMeetingFlexibility | TripBeforeCheckIn>();
-  readonly morning = computed<TripBeforeCheckIn | null>(() => {
+  readonly check = output<TripMeetingFlexibility | HotelWalkChoice>();
+  readonly saturdayRequired = input(false);
+  checkSunday(request: HotelWalkChoice) {
+    if (!this.saturdayRequired() && !this.text().trim()) this.check.emit({ ...request, afterCheckout: true });
+  }
+  readonly morning = computed<HotelWalkChoice | null>(() => {
     const r = this.review(),
       first = this.first(),
       date = this.brief().startDate;

@@ -96,7 +96,7 @@ public static class OptionPlanner
     )
     {
         var december = catalogue.Version == DecemberTestingCatalogue.Version;
-        if (rebuild?.Morning?.Conflict is { } problem)
+        if (rebuild?.HotelWalk?.Conflict is { } problem)
             return new RankedTripOptions(Response(facts, asOfUtc, catalogue, "noMatch", [problem]));
         if (rebuild is not null && HotelBlock.Overlap(rebuild.Appointments))
             return new RankedTripOptions(
@@ -141,8 +141,17 @@ public static class OptionPlanner
                 continue;
             }
             var windows = OptionSchedule.Windows(stay);
-            if (rebuild?.Morning is { } morning)
-                windows = windows with { First = morning.Window };
+            if (rebuild?.HotelWalk is { } hotelWalk)
+                windows =
+                    hotelWalk.DayIndex == 0
+                        ? windows with
+                        {
+                            First = hotelWalk.Window,
+                        }
+                        : windows with
+                        {
+                            Last = hotelWalk.Window,
+                        };
             var days = rebuild is null
                 ? walks.Generate(windows, cancellationToken)
                 : walks.Rebuild(windows, rebuild, cancellationToken);
@@ -174,9 +183,10 @@ public static class OptionPlanner
                 OptionSchedule.DepartureTransfer,
                 hotelWalks.ToFirst,
                 hotelWalks.FromLast,
-                rebuild?.HotelEvent,
-                rebuild?.Morning?.Schedule(days[0], hotelWalks.ToFirst, hotelWalks.FromLast)
+                rebuild?.HotelEvent
             );
+            if (rebuild?.HotelWalk is { } schedule)
+                option = schedule.Schedule(option);
             candidates.Add(
                 new(
                     flight,

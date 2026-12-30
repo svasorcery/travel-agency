@@ -214,7 +214,7 @@ public sealed class TripOptionComparisonEndpoint
         var feature = services.GetRequiredService<TripOptionFeature>();
         if (
             feature.SaveEnabled
-            && source?.BeforeCheckIn?.Baggage != "estimate"
+            && (source?.BeforeCheckIn ?? source?.AfterCheckout)?.Baggage != "estimate"
             && await services.GetRequiredService<SavedOptionPreviewReadiness>().IsReadyAsync(ct)
         )
         {

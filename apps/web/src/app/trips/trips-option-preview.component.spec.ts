@@ -17,9 +17,10 @@ import {
 import { tripsExample } from '@travel/api-client/testing/trips';
 import { BehaviorSubject, of } from 'rxjs';
 import type { TravelAuthStatus } from '../auth/keycloak-session';
+import { TripHotelWalkComponent } from './trip-hotel-walk.component';
 import { alternativeRequest, describeMeeting, meetingIntent, meetingReview } from './trip-meeting';
 import { TripMeetingComponent } from './trip-meeting.component';
-import { TripMorningComponent } from './trip-morning.component';
+import { TripOptionCardComponent } from './trip-option-card.component';
 import { calendarConflict, laterWalk } from './trip-walk-calendar';
 import { TripsAuthService } from './trips-auth.service';
 import { TripsAvailabilityService } from './trips-availability.service';
@@ -799,8 +800,8 @@ describe('Rebuilding a saved journey', () => {
       ).toThrow();
   });
   it('explains unavailable pickup without offering storage and requires a new calculation to carry bags', () => {
-    TestBed.configureTestingModule({ imports: [TripMorningComponent] });
-    const fixture = TestBed.createComponent(TripMorningComponent);
+    TestBed.configureTestingModule({ imports: [TripHotelWalkComponent] });
+    const fixture = TestBed.createComponent(TripHotelWalkComponent);
     const request = { baggage: 'estimate', bufferMinutes: 15, replaceWalkAfter: true, secondBlockId: 'second' };
     fixture.componentRef.setInput('entries', []);
     fixture.componentRef.setInput('review', {
@@ -825,6 +826,64 @@ describe('Rebuilding a saved journey', () => {
       expect(root.querySelector('#morning-carry,#morning-hotel')).toBeNull();
       expect(root.querySelector('#morning-back')).not.toBeNull();
     }
+  });
+  it('shows an explicit move instead of an unavailable walk on the original date', () => {
+    TestBed.configureTestingModule({ imports: [TripOptionCardComponent] });
+    const fixture = TestBed.createComponent(TripOptionCardComponent);
+    const saturday = { ...option.days[2], date: '2026-10-31' };
+    const sunday = { ...option.days[0], date: '2026-11-01' };
+    const afterCheckout = {
+      baggage: 'carry',
+      leaveMinute: 840,
+      returnMinute: 910,
+      dropEndMinute: null,
+      pickupMinute: null,
+      airportMinute: 990,
+    };
+    fixture.componentRef.setInput('brief', { ...brief, startDate: saturday.date, endDate: sunday.date });
+    fixture.componentRef.setInput('historical', true);
+    fixture.componentRef.setInput('result', {
+      ...success,
+      option: { ...option, days: [saturday, sunday], afterCheckout },
+    });
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('[data-option-day="2026-10-31"]')?.textContent).toContain('перенесена на воскресенье');
+    expect(root.querySelector('[data-empty-reason]')).toBeNull();
+    expect(root.querySelector('[data-saved-checkout]')?.textContent).toContain('Без сдачи багажа');
+  });
+  it('keeps the Sunday decision when retrying without baggage storage and protects airport preparation', () => {
+    TestBed.configureTestingModule({ imports: [TripHotelWalkComponent] });
+    const fixture = TestBed.createComponent(TripHotelWalkComponent);
+    fixture.componentRef.setInput('entries', []);
+    const request = {
+      baggage: 'estimate',
+      bufferMinutes: 15,
+      replaceWalkAfter: true,
+      secondBlockId: 'second',
+      afterCheckout: true,
+    };
+    const show = (reason: string) => {
+      fixture.componentRef.setInput('review', {
+        request,
+        response: { outcome: 'noMatch', reasons: [reason], items: [] },
+      });
+      fixture.detectChanges();
+    };
+    const choose = vi.fn();
+    fixture.componentInstance.chooseBaggage.subscribe(choose);
+    const root = fixture.nativeElement as HTMLElement;
+    show('pickupBusy');
+    expect(root.textContent).toContain('перед отъездом в аэропорт');
+    expect(root.querySelector('#checkout-hotel')).toBeNull();
+    root.querySelector<HTMLButtonElement>('#checkout-carry')?.click();
+    expect(choose).toHaveBeenCalledExactlyOnceWith({ ...request, baggage: 'carry' });
+    show('airportBuffer');
+    expect(root.querySelector('#checkout-carry,#checkout-hotel')).toBeNull();
+    expect(root.textContent).toContain('15 свободных минут');
+    show('airportTravelBusy');
+    expect(root.querySelector('#checkout-carry,#checkout-hotel')).toBeNull();
+    expect(root.textContent).toContain('дорогу в аэропорт');
   });
   it('displays the actual stop count, free preparation time and consent before moving an earlier meeting', () => {
     const prior = decodeSavedTripOption(history)?.preview.option;
@@ -1069,6 +1128,18 @@ describe('Rebuilding a saved journey', () => {
     expect(heading?.textContent).toContain('2 взр.');
     expect(heading?.textContent).toContain('1 взр.');
     expect(root.querySelector('.delta')).toBeNull();
+  });
+  it('lets the traveler retry a busy saved comparison without retrying it automatically', async () => {
+    const { click, http, root, render } = await scene();
+    await click('#trip-walk-submit');
+    const requests = http.match(comparisonUrl + '/rebuild');
+    requests[0].flush(JSON.stringify({ code: 'Trips.ItineraryBusy' }), { status: 429, statusText: 'Busy' });
+    await render();
+    expect(root.querySelector('#revision-message')?.textContent).toContain('занят');
+    expect(root.querySelector('#revision-copy,#revision-apply')).toBeNull();
+    expect(root.querySelector<HTMLButtonElement>('#trip-walk-submit')?.disabled).toBe(false);
+    http.expectNone(comparisonUrl + '/rebuild');
+    http.expectNone(createUrl);
   });
   it.each([401, 403])('denies the current session on a rejected rebuild (%s)', async (status) => {
     const { click, http, editor, render, root } = await scene();

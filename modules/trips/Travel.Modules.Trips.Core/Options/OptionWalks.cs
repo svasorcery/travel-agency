@@ -85,8 +85,8 @@ internal sealed class OptionWalks(
                     )
                 );
             }
-            if (request.Morning is { } morning)
-                routes.RemoveAll(day => !morning.KeepsVisits(day, index));
+            if (request.HotelWalk is { } hotelWalk)
+                routes.RemoveAll(day => !hotelWalk.KeepsVisits(day, index));
             if (request.Search is { } search)
                 routes.RemoveAll(day => !search.Allows(day, request.HotelBlocks));
             if (routes.Count == 0)
