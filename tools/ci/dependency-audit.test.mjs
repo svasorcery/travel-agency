@@ -4,6 +4,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { expectedBracesLock, verifyBracesArtifact } from '../security/braces-artifact.mjs';
 import { expectedDeepmergeLock, verifyDeepmergeArtifact } from '../security/deepmerge-artifact.mjs';
+import { verifyHtmlMinifierLock } from '../security/html-minifier-artifact.mjs';
 import {
   expectedMinimatchLock,
   expectedRegistryMinimatchLocks,
@@ -15,6 +16,19 @@ import { validateAuditReport, validateLockProvenance } from './dependency-audit.
 const url = 'https://github.com/advisories/GHSA-vfj7-8cjw-p6xm';
 const proof = await verifyBracesArtifact(fileURLToPath(new URL('../..', import.meta.url)));
 const canonical = expectedBracesLock(proof, 'root');
+test('the Storybook minifier lock requires the exact adapter and upstream package', () => {
+  const lock = JSON.parse(readFileSync(new URL('../../package-lock.json', import.meta.url)));
+  verifyHtmlMinifierLock(lock);
+  for (const key of ['node_modules/html-minifier-terser', 'node_modules/html-minifier']) {
+    const changed = structuredClone(lock);
+    changed.packages[key].integrity = 'changed';
+    assert.throws(() => verifyHtmlMinifierLock(changed), /HTML minifier lock drift/);
+  }
+  lock.packages['node_modules/html-webpack-plugin/node_modules/html-minifier-terser'] =
+    lock.packages['node_modules/html-minifier-terser'];
+  assert.throws(() => verifyHtmlMinifierLock(lock), /HTML minifier lock drift/);
+});
+
 test('the tar stream adapter lock requires the verified local archive and exact upstream tar', async () => {
   const root = fileURLToPath(new URL('../..', import.meta.url));
   const tarProof = await verifyTarStreamArtifact(root);

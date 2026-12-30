@@ -406,6 +406,40 @@ for (const [name, headers, sensitiveHeaders] of [
   });
 }
 
+test('Storybook production HTML keeps its content and minifies with the maintained package', async () => {
+  const require = createRequire(import.meta.url);
+  const storybook = createRequire(require.resolve('@storybook/builder-webpack5'));
+  const webpack = storybook('webpack');
+  const HtmlWebpackPlugin = storybook('html-webpack-plugin');
+  const compiler = webpack({
+    mode: 'production',
+    entry: {},
+    plugins: [
+      new HtmlWebpackPlugin({
+        templateContent: `<!doctype html><html><head><!--remove--><style type="text/css">p { color: red }</style></head>
+          <body><p>Trips    weekend</p><script type="text/javascript" src="/demo.js"></script>
+          <script type="application/json">{"ok":true}</script></body></html>`,
+      }),
+    ],
+  });
+  // Inspect the actual generated HTML without writing build output.
+  compiler.hooks.shouldEmit.tap('InspectHtml', () => false);
+  try {
+    const stats = await new Promise((resolve, reject) =>
+      compiler.run((error, result) => (error ? reject(error) : resolve(result))),
+    );
+    assert.equal(stats.hasErrors(), false, stats.toString('errors-only'));
+    const html = stats.compilation.getAsset('index.html').source.source().toString();
+    assert.match(html, /<p>Trips weekend<\/p>/);
+    assert.match(html, /<style>p \{ color: red \}<\/style>/);
+    assert.match(html, /<script src="\/demo.js"><\/script>/);
+    assert.match(html, /<script type="application\/json">\{"ok":true\}<\/script>/);
+    assert.doesNotMatch(html, /<!--remove-->/);
+  } finally {
+    await new Promise((resolve, reject) => compiler.close((error) => (error ? reject(error) : resolve())));
+  }
+});
+
 test('Storybook resolves patched middleware and its retained Webpack API serves an asset', {
   timeout: 30_000,
 }, async () => {

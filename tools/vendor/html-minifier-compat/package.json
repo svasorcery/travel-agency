@@ -1,0 +1,16 @@
+{
+  "name": "@travel/html-minifier-compat",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CommonJS entry for html-webpack-plugin to use HTML Minifier",
+  "main": "./index.cjs",
+  "files": [
+    "index.cjs"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "html-minifier": "5.7.0"
+  }
+}
