@@ -20,6 +20,7 @@ import {
   verifyInstalledDeepmerge,
 } from '../security/deepmerge-artifact.mjs';
 
+import { verifyHtmlMinifierAdapter, verifyHtmlMinifierLock } from '../security/html-minifier-artifact.mjs';
 import {
   requireMinimatchProof,
   verifyInstalledMinimatch,
@@ -82,6 +83,11 @@ export function validateLockProvenance(
     if (name === 'node_modules/minimatch' && entry.resolved?.startsWith('file:')) {
       if (scope !== 'root') throw new Error('Backport scope drift');
       verifyMinimatchLock(lock, minimatchProof);
+      continue;
+    }
+    if (name === 'node_modules/html-minifier-terser' && entry.resolved?.startsWith('file:')) {
+      if (scope !== 'root') throw new Error('HTML minifier adapter scope drift');
+      verifyHtmlMinifierLock(lock);
       continue;
     }
     if (name === 'node_modules/tar' && entry.resolved?.startsWith('file:')) {
@@ -361,6 +367,8 @@ async function main() {
         verifyDeepmergeManifest(manifest, deepmergeProof);
         verifyMinimatchManifest(manifest, minimatchProof);
         verifyTarStreamManifest(manifest);
+        verifyHtmlMinifierLock(lock);
+        await verifyHtmlMinifierAdapter(root, manifest, artifactsOnly);
       }
       const installed = artifactsOnly ? null : await verifyInstalledBraces(proof, name, lock);
       const installedDeepmerge =
