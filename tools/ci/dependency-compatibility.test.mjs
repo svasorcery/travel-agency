@@ -160,7 +160,7 @@ test('the installed WebSocket consumers exchange an ordinary message over loopba
     assert.equal(resolveFor('websocket-driver/package.json').version, '0.8.3');
   }
   const resolveForWebpack = createRequire(require.resolve('webpack-dev-server/package.json'));
-  assert.equal(resolveForWebpack('ws/package.json').version, '8.23.0');
+  assert.equal(resolveForWebpack('ws/package.json').version, '8.23.4');
   const Client = resolveForWebpack('ws');
   const Faye = require('faye-websocket');
   const server = createServer();
