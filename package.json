@@ -145,7 +145,7 @@
     },
     "tar": "$tar",
     "websocket-driver": "0.8.3",
-    "ws": "8.23.0",
+    "ws": "8.23.4",
     "sockjs": {
       "uuid": "11.1.1"
     },
@@ -161,11 +161,8 @@
     "commitizen": {
       "cz-conventional-changelog": "$cz-conventional-changelog"
     },
-    "glob@>=9 <15": {
-      ".": "14.0.6",
-      "minimatch": "11.0.31"
-    },
-    "glob@15.0.0": {
+    "glob@>=9 <16": {
+      ".": "15.0.14",
       "minimatch": "11.0.31"
     },
     "minimatch": "$minimatch"

@@ -229,12 +229,14 @@ export function verifyMinimatchManifest(manifest, proof) {
 }
 export function expectedRegistryMinimatchLocks(proof) {
   requireMinimatchProof(proof);
-  return ['node_modules/glob/node_modules/minimatch', 'node_modules/commitizen/node_modules/minimatch'].map((node) => ({
-    node,
-    version: '11.0.31',
-    resolved: 'https://registry.npmjs.org/minimatch/-/minimatch-11.0.31.tgz',
-    integrity: 'sha512-0VVQGntbs5RFfnaw6ANgBB/l2Vxwxah4TK+yhXnTkpSpnQiBksd+msHqiZj3qhn3iTwZpFWTXZPfnOQCMTtcfA==',
-  }));
+  return [
+    {
+      node: 'node_modules/glob/node_modules/minimatch',
+      version: '11.0.31',
+      resolved: 'https://registry.npmjs.org/minimatch/-/minimatch-11.0.31.tgz',
+      integrity: 'sha512-0VVQGntbs5RFfnaw6ANgBB/l2Vxwxah4TK+yhXnTkpSpnQiBksd+msHqiZj3qhn3iTwZpFWTXZPfnOQCMTtcfA==',
+    },
+  ];
 }
 export function verifyMinimatchLock(lock, proof) {
   const e = expectedMinimatchLock(proof);
