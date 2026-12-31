@@ -39,6 +39,18 @@ dd {
   padding-inline-start: 1rem;
   margin: 1rem 0;
 }
+[data-saved-evening] {
+  margin-block: .75rem;
+  padding: .8rem 1rem;
+  color: #134940;
+  background: #f5fbf8;
+  border: 1px solid #94baae;
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.access {
+  color: #87460d;
+}
 .option-day p {
   margin-block: 0.35rem;
 }

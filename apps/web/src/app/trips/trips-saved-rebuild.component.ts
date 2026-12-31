@@ -1,15 +1,19 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import {
+  afterNextRender,
   ChangeDetectionStrategy,
   Component,
   computed,
   DestroyRef,
+  type ElementRef,
   effect,
+  Injector,
   inject,
   input,
   output,
   signal,
   untracked,
+  viewChild,
 } from '@angular/core';
 import {
   fitsHotelBlocks,
@@ -33,10 +37,10 @@ import {
   hotelWalkIssue,
   TripHotelWalkComponent,
 } from './trip-hotel-walk.component';
-import { alternativeRequest, type MeetingReview, meetingReview } from './trip-meeting';
+import { alternativeRequest, eveningWalk, type MeetingReview, meetingReview, reviewedEvening } from './trip-meeting';
 import { TripMeetingComponent } from './trip-meeting.component';
 import { displayAmount } from './trip-option-comparison';
-import { type CalendarEntry, calendarConflict, laterWalk } from './trip-walk-calendar';
+import { type CalendarEntry, calendarConflict, clock, laterWalk } from './trip-walk-calendar';
 import { TripWalkComparisonComponent, type WalkComparison } from './trip-walk-comparison.component';
 import {
   displayedPlaces,
@@ -77,9 +81,32 @@ export interface RevisionResult {
   action: Action;
 }
 
+function matchesEvening(
+  option: WalkingOption,
+  prior: WalkingOption,
+  estimate: ReturnType<typeof eveningWalk> | undefined,
+) {
+  const plan = estimate?.schedule;
+  return (
+    !!plan &&
+    plan.margin >= 0 &&
+    reviewedEvening(prior) &&
+    option.evening?.leaveMinute === plan.leave &&
+    option.evening.returnMinute === plan.back &&
+    JSON.stringify(option.days[1].stops) === JSON.stringify(prior.days[1].stops) &&
+    option.days[0].stops.every(
+      (stop, index) =>
+        stop.start === plan.stops[index].start &&
+        stop.end === plan.stops[index].end &&
+        stop.title === prior.days[0].stops[index].title,
+    )
+  );
+}
+
 function walkPreference(proposal: TripMeetingFlexibility | HotelWalkChoice) {
   if (!('baggage' in proposal)) return { flexibility: proposal };
   const { afterCheckout, ...choice } = proposal;
+  if (choice.baggage === 'room') return { evening: choice };
   return afterCheckout ? { afterCheckout: choice } : { beforeCheckIn: choice };
 }
 
@@ -225,6 +252,45 @@ export class TripsSavedRebuildComponent {
     );
   });
   readonly after = computed(() => this.marked().find((b) => b.walkAfter));
+  readonly priceBasisChanged = computed(() => {
+    const brief = this.session()?.plan.brief,
+      prior = this.prior();
+    return !!brief && !!prior && (brief.adults !== prior.flight.adults || brief.currency !== prior.price.currency);
+  });
+  readonly savedEvening = computed(() => {
+    const s = this.session(),
+      prior = this.prior(),
+      second = this.after();
+    const marks = this.saved().decisions?.hotelBlocks;
+    if (
+      !s ||
+      !prior?.evening ||
+      !second ||
+      this.priceBasisChanged() ||
+      !marks?.some((m) => m.walkAfter && m.blockId === second.blockId && m.date === second.date) ||
+      JSON.stringify(s.calendarEvent) !== JSON.stringify(s.draft.hotelEvent)
+    )
+      return null;
+
+    // The stored condition names the second meeting. The hotel-walk request
+    // names the first as its starting condition and the second separately.
+    const first = this.marked().find(
+      (b) =>
+        b.date === second.date &&
+        b.end <= second.start &&
+        marks.some((old) => old.blockId === b.blockId && old.date === b.date),
+    );
+    if (!first) return null;
+    const request = {
+      secondBlockId: second.blockId,
+      bufferMinutes: prior.evening.requiredBufferMinutes,
+      baggage: 'room',
+      replaceWalkAfter: true,
+    } as const;
+    const calendar = s.entries.map((b) => ({ ...b, walkAfter: b.blockId === first.blockId }));
+    const estimate = eveningWalk({ entry: second, calendar, request }, prior, s.draft, s.days.includes(0));
+    return { first, request, estimate, prior };
+  });
   mark(id: string, selected: boolean) {
     const s = this.session();
     if (!s || this.busy() || s.draft.phase !== 'edit') return;
@@ -319,6 +385,13 @@ export class TripsSavedRebuildComponent {
       this.uncertain.set(false);
       this.editor.revisionWriting.set(false);
     });
+  }
+
+  private readonly trigger = viewChild<ElementRef<HTMLButtonElement>>('rebuildButton');
+  private readonly injector = inject(Injector);
+  cancelReview() {
+    this.close();
+    afterNextRender(() => this.trigger()?.nativeElement.focus(), { injector: this.injector });
   }
 
   close() {
@@ -434,10 +507,10 @@ export class TripsSavedRebuildComponent {
   }
   backToAlternatives() {
     const s = this.session();
-    if (!s?.meeting?.previous || this.busy() || this.uncertain()) return;
+    if (!s?.meeting || this.busy() || this.uncertain()) return;
     this.action.set(null);
     this.message.set('');
-    this.session.set({ ...s, meeting: s.meeting.previous, draft: { ...s.draft, candidate: undefined } });
+    this.session.set({ ...s, meeting: s.meeting.previous ?? s.meeting, draft: { ...s.draft, candidate: undefined } });
   }
   readonly excludedNames = computed(() => {
     const draft = this.session()?.draft;
@@ -530,12 +603,32 @@ export class TripsSavedRebuildComponent {
               )))
         )
           throw new TripsContractError();
-        if ('baggage' in choice && card?.preview.option) checkHotelWalk(card.preview.option, prior, s.entries, choice);
+        if ('baggage' in choice && choice.baggage !== 'room' && card?.preview.option)
+          checkHotelWalk(card.preview.option, prior, s.entries, choice);
         return response;
       };
       const response = await check(proposal);
       if (!current()) return;
       const card = response.items[0];
+      if (hotelWalk && proposal.baggage === 'room') {
+        const option = card?.preview.option;
+        if (!option) {
+          this.message.set('Вечерняя прогулка не прошла проверку календаря. Поездка не изменена.');
+          return;
+        }
+        const estimate = s.meeting && eveningWalk(s.meeting, prior, s.draft, s.days.includes(0));
+        if (
+          !matchesEvening(option, prior, estimate) ||
+          !fitsHotelBlocks(
+            option,
+            blocks.map((b) => ({ ...b, walkAfter: b.blockId === proposal.secondBlockId })),
+          )
+        )
+          throw new TripsContractError();
+        this.session.set({ ...s, draft: { ...s.draft, candidate: card } });
+        this.message.set('');
+        return;
+      }
       if (hotelWalk) {
         if (compare && proposal.baggage !== 'hotel') {
           // Keep the two checks on one revision. Only a fresh single-day
@@ -613,9 +706,12 @@ export class TripsSavedRebuildComponent {
       ...(blocks.length ? { hotelBlockIds: blocks.map((b) => b.blockId) } : {}),
       ...(after ? { walkAfterBlockId: after.blockId } : {}),
     };
-    const requests = s.options.map((option) => {
+    const evening = this.savedEvening();
+    const requests = s.options.map((option, index) => {
       const request = walkRequest(option, s.draft, s.days);
       if (!request) throw new TripsContractError();
+      if (evening && index === s.draft.original)
+        return { ...request, source: { ...source, walkAfterBlockId: evening.first.blockId, evening: evening.request } };
       return { ...request, source };
     });
     this.busy.set(true);
@@ -633,6 +729,17 @@ export class TripsSavedRebuildComponent {
       if (!current()) return;
       const seen = s.cards.map((c) => c.selection);
       const outcomes = responses.map((response, index) => {
+        const repeat = evening && index === s.draft.original;
+        if (repeat && response.outcome !== 'options') {
+          const timing = evening.estimate?.schedule;
+          return {
+            reason:
+              evening.estimate?.issue ??
+              (timing && 0 > timing.margin
+                ? `Вернётесь в ${clock(timing.back)}. До 20:00 не хватает ${-timing.margin} мин.`
+                : 'Сохранённая вечерняя прогулка не подходит при этих условиях. Проверьте календарь и места.'),
+          };
+        }
         if (response.outcome !== 'options')
           return {
             reason:
@@ -648,6 +755,7 @@ export class TripsSavedRebuildComponent {
             blocks.map((b) => b.date),
           ) ||
           !card.preview.option ||
+          (repeat && !matchesEvening(card.preview.option, evening.prior, evening.estimate)) ||
           !fitsHotelBlocks(card.preview.option, blocks) ||
           (selection &&
             seen.some(

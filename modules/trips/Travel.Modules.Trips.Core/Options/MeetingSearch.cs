@@ -177,8 +177,26 @@ internal sealed partial class MeetingSearch(
             )
                 return false;
         }
+        // An evening stores the second mark. Rechecking that pair or explicitly
+        // returning to the first meeting still requires both known timed entries.
+        bool EveningPair(HotelBlock second) =>
+            prior.Evening is not null
+            && second.Date == plan.Brief.StartDate
+            && second.BlockId
+                == (walk.Source?.HotelWalk?.SecondBlockId ?? walk.Source?.Flexibility?.BlockId)
+            && walk.HotelBlocks.Any(first =>
+                first.WalkAfter
+                && first.Date == second.Date
+                && first.Appointment.EndMinute <= second.Appointment.StartMinute
+                && decisions?.HotelBlocks?.Any(old =>
+                    old.BlockId == first.BlockId && old.Date == first.Date
+                ) == true
+            );
+
         if (
-            walk.FlightId != prior.Flight.Id
+            plan.Brief.Adults != prior.Flight.Adults
+            || plan.Brief.Currency != prior.Price.Currency
+            || walk.FlightId != prior.Flight.Id
             || walk.HotelId != prior.Hotel.Id
             || decisions is null
             || !decisions.Pinned.All(p => p.Id == released || walk.Pinned.Contains(p.Id))
@@ -193,7 +211,7 @@ internal sealed partial class MeetingSearch(
                     )
                 )
                 && !walk.HotelBlocks.Any(b =>
-                    b.BlockId == old.BlockId && (!old.WalkAfter || b.WalkAfter)
+                    b.BlockId == old.BlockId && (!old.WalkAfter || b.WalkAfter || EveningPair(b))
                 )
             ) == true
         )

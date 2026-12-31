@@ -7,10 +7,10 @@ public sealed record HotelWalkRequest(
     bool ReplaceWalkAfter
 )
 {
-    public bool IsValid() =>
+    public bool IsValid(bool evening = false) =>
         SecondBlockId != Guid.Empty
         && BufferMinutes is >= 0 and < 1440
-        && Baggage is "estimate" or "hotel" or "carry"
+        && (evening ? Baggage == "room" : Baggage is "estimate" or "hotel" or "carry")
         && ReplaceWalkAfter;
 
     public override string ToString() => nameof(HotelWalkRequest);
@@ -47,6 +47,33 @@ public sealed record CheckoutWalk(
     public override string ToString() => nameof(CheckoutWalk);
 }
 
+// The v1 outdoor path is reviewed for planning only. Access hours stay unknown.
+public sealed record EveningWalk(
+    int LeaveMinute,
+    int ReturnMinute,
+    int RequiredBufferMinutes,
+    int BufferMinutes
+)
+{
+    public const int Deadline = 20 * 60;
+    public const int RestMinutes = 15;
+
+    public static bool ReviewedRoute(TripOption option) =>
+        option.Flight.Id == "RT5"
+        && option.Hotel.Id == "H4"
+        && option.Days[0].Stops
+            is [
+                { Id: "spb-general-staff", AccessHoursKnown: false },
+                {
+                    Id: "spb-pevchesky-bridge",
+                    IncomingEdgeId: "walk-spb-general-staff-spb-pevchesky-bridge",
+                    AccessHoursKnown: false
+                },
+            ];
+
+    public override string ToString() => nameof(EveningWalk);
+}
+
 internal sealed class HotelWalkPlan
 {
     internal StopWindow Window { get; }
@@ -57,6 +84,7 @@ internal sealed class HotelWalkPlan
     internal DateOnly Date => prior.Days[DayIndex].Date;
     private readonly MorningWalk? morning;
     private readonly CheckoutWalk? checkout;
+    private readonly EveningWalk? evening;
 
     internal HotelWalkPlan(
         TripPlan plan,
@@ -85,7 +113,7 @@ internal sealed class HotelWalkPlan
             (int)prior.Flight.Outbound.ArrivesAt.TimeOfDay.TotalMinutes
             + OptionSchedule.ArrivalTransfer;
         var checkIn = (int)prior.Hotel.CheckInAt.TimeOfDay.TotalMinutes;
-        var storage = request.Baggage != "carry";
+        var storage = request.Baggage is "hotel" or "estimate";
         var checkOut = (int)prior.Hotel.CheckOutAt.TimeOfDay.TotalMinutes;
         var airport =
             (int)prior.Flight.Inbound.DepartsAt.TimeOfDay.TotalMinutes
@@ -104,7 +132,18 @@ internal sealed class HotelWalkPlan
                 .Select(b => b.EndMinute)
                 .DefaultIfEmpty(first.Appointment.EndMinute)
                 .Max();
-        if (afterCheckout)
+        if (request.Baggage == "room")
+        {
+            var leave = second.Appointment.EndMinute + EveningWalk.RestMinutes;
+            var back =
+                leave
+                + prior.HotelToWalkMinutes
+                + prior.Days[0].ProgrammeMinutes
+                + prior.WalkToHotelMinutes;
+            evening = new(leave, back, request.BufferMinutes, free);
+            Window = new(leave, back);
+        }
+        else if (afterCheckout)
             checkout = new(
                 request.Baggage,
                 storage ? dropEnd : null,
@@ -127,7 +166,8 @@ internal sealed class HotelWalkPlan
                 request.BufferMinutes,
                 free
             );
-        Window = new(Math.Max(600, dropEnd), Math.Min(1080, pickup));
+        if (evening is null)
+            Window = new(Math.Max(600, dropEnd), Math.Min(1080, pickup));
 
         static bool Taken(IReadOnlyList<HotelAppointment> entries, int from, int until) =>
             entries.Any(b => b.StartMinute < until && b.EndMinute > from);
@@ -148,6 +188,10 @@ internal sealed class HotelWalkPlan
             || Taken(saturday, firstStart - 15, firstStart)
                 ? "checkInBusy"
             : free < request.BufferMinutes ? "meetingBuffer"
+            : evening is not null && evening.ReturnMinute > EveningWalk.Deadline ? "noWalks"
+            : evening is not null
+            && Taken(saturday, second.Appointment.EndMinute, evening.ReturnMinute)
+                ? "calendarConflict"
             : afterCheckout && prior.Days[DayIndex].Stops.Count > 0 ? "departureOccupied"
             : afterCheckout
             && Taken(Busy, airport, (int)prior.Flight.Inbound.ArrivesAt.TimeOfDay.TotalMinutes)
@@ -175,6 +219,7 @@ internal sealed class HotelWalkPlan
         var back = HotelAppointment.Minute(day.Stops[^1].End) + option.WalkToHotelMinutes;
         return option with
         {
+            Evening = evening,
             Morning = morning is null
                 ? null
                 : morning with
@@ -206,9 +251,30 @@ internal sealed class HotelWalkPlan
         )
             return false;
         var expected = Schedule(next);
+        if (evening is not null)
+        {
+            var day = next.Days[0];
+            return next.Evening == evening
+                && next.Morning is null
+                && next.AfterCheckout is null
+                && EveningWalk.ReviewedRoute(next)
+                && next.HotelToWalkMinutes == prior.HotelToWalkMinutes
+                && next.WalkToHotelMinutes == prior.WalkToHotelMinutes
+                && day.WindowStart
+                    == StopWindow.Clock(evening.LeaveMinute + next.HotelToWalkMinutes)
+                && day.WindowEnd == StopWindow.Clock(evening.ReturnMinute - next.WalkToHotelMinutes)
+                && day.Stops[^1].End == day.WindowEnd
+                && day.ProgrammeMinutes == prior.Days[0].ProgrammeMinutes
+                && day.Stops.Zip(prior.Days[0].Stops)
+                    .All(pair =>
+                        pair.First
+                        == (pair.Second with { Start = pair.First.Start, End = pair.First.End })
+                    );
+        }
         var leave = expected.Morning?.LeaveMinute ?? expected.AfterCheckout!.LeaveMinute;
         var back = expected.Morning?.ReturnMinute ?? expected.AfterCheckout!.ReturnMinute;
-        return next.Morning == expected.Morning
+        return next.Evening is null
+            && next.Morning == expected.Morning
             && next.AfterCheckout == expected.AfterCheckout
             && leave >= Window.Start
             && back <= Window.End

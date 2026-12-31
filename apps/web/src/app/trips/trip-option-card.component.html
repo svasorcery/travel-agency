@@ -82,6 +82,15 @@
               >.
             </p>
           }
+          @if ($first && option.evening; as e) {
+            <div data-saved-evening>
+              <strong>Вечерняя прогулка · {{clock(e.leaveMinute)}}–{{clock(e.returnMinute)}}</strong>
+              <p>Вторая встреча до {{clock(e.leaveMinute-15)}}. Затем 15 минут отдыха. Вещи остаются в номере.</p>
+              <p>Выход в {{clock(e.leaveMinute)}}, возвращение в {{clock(e.returnMinute)}}.
+                @if(e.returnMinute===1200){Ровно к 20:00, без запаса.}@else{До 20:00 остаётся {{1200-e.returnMinute}} мин.}</p>
+              <p class="access">Вечерний проход и часы доступа не подтверждены. У моста есть участок без освещения по карте. Перед выходом проверьте временные перекрытия.</p>
+            </div>
+          }
           @if ($first && option.morning; as m) {
             <div data-saved-morning>
               <strong>Прогулка до заселения · {{clock(m.leaveMinute)}}–{{clock(m.returnMinute)}}</strong>

@@ -301,6 +301,10 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
     [InlineData(true, true, true, "late")]
     [InlineData(true, true, true, "bridge")]
     [InlineData(true, true, true, "shorter")]
+    [InlineData(true, true, true, "room")]
+    [InlineData(true, true, false, "room", false, "18:21")]
+    [InlineData(true, true, false, "room", false, "18:22")]
+    [InlineData(true, true, false, "room", false, "18:30")]
     [InlineData(true, true, true, "hotel")]
     [InlineData(true, true, false, "carry")]
     [InlineData(true, true, true, "hotel", true)]
@@ -310,9 +314,11 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
         bool flexible,
         bool callEdited,
         string? compromise = null,
-        bool departure = false
+        bool departure = false,
+        string meetingEnd = "18:00"
     )
     {
+        var evening = compromise == "room";
         var hotelWalk = compromise is "hotel" or "carry";
         var scheduleName = departure ? "afterCheckout" : "morning";
         var callStart = callEdited ? "11:00" : "10:30";
@@ -344,7 +350,8 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
             string start,
             string end,
             object? origin = null,
-            HttpStatusCode expected = HttpStatusCode.OK
+            HttpStatusCode expected = HttpStatusCode.OK,
+            bool saturday = false
         )
         {
             var walk = new Dictionary<string, object>
@@ -353,7 +360,7 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
                 ["hotelId"] = "H4",
                 ["pinned"] = pins,
                 ["excluded"] = new[] { "spb-green-bridge" },
-                ["walkDates"] = Array.Empty<string>(),
+                ["walkDates"] = saturday ? new[] { "2026-10-31" } : Array.Empty<string>(),
                 ["hotelEvent"] = new
                 {
                     date = "2026-11-01",
@@ -435,7 +442,7 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
                             compromise == "late" ? "17:15"
                                 : flexible ? "16:00"
                                 : "17:00",
-                            compromise == "late" ? "19:15" : "18:00",
+                            compromise == "late" ? "19:15" : meetingEnd,
                             new("90.00", "RUB")
                         ),
                         new(untimed, "В гостинице", "Без времени"),
@@ -531,7 +538,57 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
             .GetProperty("outcome")
             .GetString()
             .ShouldBe("noMatch");
-        if (hotelWalk)
+        if (evening)
+        {
+            var choice = new HotelWalkRequest(next, 15, "room", true);
+            var proposed = new
+            {
+                tripId = id,
+                revision = "2",
+                eventBlockId,
+                hotelBlockIds = new[] { next, meeting },
+                walkAfterBlockId = meeting,
+                evening = choice,
+            };
+            await Proposal(
+                "RT5",
+                callStart,
+                callEnd,
+                proposed with
+                {
+                    evening = choice with { Baggage = "carry" },
+                },
+                HttpStatusCode.BadRequest
+            );
+            await Proposal(
+                "RT5",
+                callStart,
+                callEnd,
+                proposed with
+                {
+                    evening = choice with { ReplaceWalkAfter = false },
+                },
+                HttpStatusCode.BadRequest
+            );
+            var result = await Proposal("RT5", callStart, callEnd, proposed);
+            if (string.CompareOrdinal(meetingEnd, "18:21") > 0)
+            {
+                result.GetProperty("items").GetArrayLength().ShouldBe(0);
+                result.GetProperty("reasons")[0].GetString().ShouldBe("noWalks");
+                return;
+            }
+            var preview = result
+                .GetProperty("items")[0]
+                .GetProperty("preview")
+                .Deserialize<TripOptionPreview>(JsonSerializerOptions.Web)!;
+            var missing = preview with { Option = preview.Option! with { Evening = null } };
+            fixture
+                .App.Services.GetRequiredService<ISavedOptionProtection>()
+                .Issue(Owner, brief, missing, DateTimeOffset.UtcNow)
+                .IsError.ShouldBeTrue();
+            source = proposed;
+        }
+        else if (hotelWalk)
         {
             Dictionary<string, object> Visit(
                 string baggage,
@@ -871,6 +928,52 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
         (await Commit(stale, "apply")).ShouldBe(HttpStatusCode.PreconditionFailed);
         (await db.Plans.CountAsync(Ct)).ShouldBe(3);
         (await db.SavedOptionReceipts.CountAsync(Ct)).ShouldBe(3);
+        if (evening && meetingEnd == "18:00")
+        {
+            // The saved walk-after mark now names the second meeting. Recheck
+            // this pair, then explicitly reconsider walking after the first.
+            async Task<JsonElement> Again(string field, object choice) =>
+                await Proposal(
+                    "RT5",
+                    callStart,
+                    callEnd,
+                    new Dictionary<string, object>
+                    {
+                        ["tripId"] = id,
+                        ["revision"] = "3",
+                        ["eventBlockId"] = eventBlockId,
+                        ["hotelBlockIds"] = new[] { meeting, next },
+                        ["walkAfterBlockId"] = meeting,
+                        [field] = choice,
+                    },
+                    saturday: true
+                );
+            var visit = new HotelWalkRequest(next, 15, "room", true);
+            var recheck = await Again("evening", visit);
+            recheck
+                .GetProperty("items")[0]
+                .GetProperty("preview")
+                .GetProperty("option")
+                .GetProperty("evening")
+                .GetProperty("returnMinute")
+                .GetInt32()
+                .ShouldBe(1179);
+            var retry = await Again(
+                "flexibility",
+                new MeetingFlexibility(next, 30, 15, ExploreMinutes: 30)
+            );
+            retry.GetProperty("alternatives").GetArrayLength().ShouldBe(3);
+            var morning = await Again("beforeCheckIn", visit with { Baggage = "carry" });
+            morning
+                .GetProperty("items")[0]
+                .GetProperty("preview")
+                .GetProperty("option")
+                .GetProperty("morning")
+                .GetProperty("returnMinute")
+                .GetInt32()
+                .ShouldBe(714);
+            (await db.Plans.CountAsync(Ct)).ShouldBe(3);
+        }
         var previous = await History(apply.GetProperty("tripId").GetGuid());
         JsonElement
             .DeepEquals(previous.GetProperty("preview"), initial.GetProperty("preview"))
@@ -895,7 +998,23 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
             {
                 var marks = result.GetProperty("decisions").GetProperty("hotelBlocks");
                 marks.GetArrayLength().ShouldBe(2);
-                marks[0].GetProperty("walkAfter").GetBoolean().ShouldBe(!hotelWalk);
+                marks[0].GetProperty("walkAfter").GetBoolean().ShouldBe(!hotelWalk && !evening);
+                marks[1].GetProperty("walkAfter").GetBoolean().ShouldBe(evening);
+                if (evening)
+                {
+                    var timing = result
+                        .GetProperty("preview")
+                        .GetProperty("option")
+                        .GetProperty("evening");
+                    timing
+                        .GetProperty("leaveMinute")
+                        .GetInt32()
+                        .ShouldBe(meetingEnd == "18:21" ? 1116 : 1095);
+                    timing
+                        .GetProperty("returnMinute")
+                        .GetInt32()
+                        .ShouldBe(meetingEnd == "18:21" ? 1200 : 1179);
+                }
                 var programmeDays = result
                     .GetProperty("preview")
                     .GetProperty("option")
@@ -943,6 +1062,8 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
                 }
                 var (start, end) = compromise switch
                 {
+                    "room" when meetingEnd == "18:21" => ("18:56", "19:40"),
+                    "room" => ("18:35", "19:19"),
                     "hotel" when departure => ("12:35", "13:19"),
                     "carry" when departure => ("12:20", "13:04"),
                     "hotel" => ("11:05", "11:49"),
@@ -970,6 +1091,7 @@ public sealed class SavedOptionPersistenceTests(SavedOptionPostgres postgres)
                 {
                     var (secondStart, secondEnd) = compromise switch
                     {
+                        "room" => ("16:00", meetingEnd),
                         "hotel" or "carry" => ("16:00", "18:00"),
                         null => ("17:15", "19:15"),
                         _ => ("16:30", "18:30"),

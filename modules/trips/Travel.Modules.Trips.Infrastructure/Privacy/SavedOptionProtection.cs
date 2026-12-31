@@ -129,13 +129,17 @@ public sealed class SavedOptionProtection(TripsProtectionProvider keys) : ISaved
     }
 
     private static bool ConfirmedHotelWalk(TripOptionPreview preview, RebuildSource? source) =>
-        source?.AfterCheckout is { } departure
+        source?.Evening is { } evening
+            ? preview.Option?.Evening?.RequiredBufferMinutes == evening.BufferMinutes
+        : source?.AfterCheckout is { } departure
             ? preview.Option?.AfterCheckout?.Baggage == departure.Baggage
                 && preview.Option.AfterCheckout.RequiredBufferMinutes == departure.BufferMinutes
         : source?.BeforeCheckIn is { } request
             ? preview.Option?.Morning?.Baggage == request.Baggage
                 && preview.Option.Morning.RequiredBufferMinutes == request.BufferMinutes
-        : preview.Option?.Morning is null && preview.Option?.AfterCheckout is null;
+        : preview.Option?.Morning is null
+            && preview.Option?.AfterCheckout is null
+            && preview.Option?.Evening is null;
 
     private static bool ValidHistory(HistoricalTripOption value) =>
         value.Version == 1
@@ -143,6 +147,7 @@ public sealed class SavedOptionProtection(TripsProtectionProvider keys) : ISaved
         && value.SavedAtUtc.Offset == TimeSpan.Zero
         && HistoricalOptionV1.Matches(value.Brief, value.Preview)
         && (value.Decisions is null || value.Decisions.Matches(value.Preview.Option!))
+        && (value.Preview.Option!.Evening is null || value.Decisions is not null)
         && (
             value.Preview.Option!.Morning is null && value.Preview.Option.AfterCheckout is null
             || value.Decisions?.HotelBlocks is { } meetings

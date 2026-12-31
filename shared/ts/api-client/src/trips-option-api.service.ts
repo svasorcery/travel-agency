@@ -44,6 +44,7 @@ export interface TripWalkRebuild {
     flexibility?: TripMeetingFlexibility;
     beforeCheckIn?: TripHotelWalkRequest;
     afterCheckout?: TripHotelWalkRequest;
+    evening?: TripHotelWalkRequest;
   };
 }
 
@@ -74,6 +75,10 @@ function fitsWalkSchedule(
     if (!day.windowStart || !day.windowEnd) return false;
     let start = Math.max(600, day.date === hotel.checkInAt.slice(0, 10) ? checkIn : 0);
     let end = Math.min(1080, day.date === hotel.checkOutAt.slice(0, 10) ? checkOut : 1440);
+    if (option.evening && day.date === hotel.checkInAt.slice(0, 10)) {
+      start = Math.max(start, option.evening.leaveMinute);
+      end = option.evening.returnMinute;
+    }
     if (option.morning && day.date === hotel.checkInAt.slice(0, 10)) {
       start = Math.max(600, option.morning.dropEndMinute ?? option.morning.arrivalMinute);
       end = Math.min(end, option.morning.pickupMinute ?? checkIn);
@@ -137,6 +142,7 @@ export class TripsOptionApiService {
           walk.source?.flexibility,
           walk.source?.beforeCheckIn,
           walk.source?.afterCheckout,
+          walk.source?.evening,
         );
         if (result.outcome !== 'options') return result;
         const option = result.items[0]?.preview.option;

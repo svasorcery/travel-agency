@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Globalization;
 using System.Text;
 using Travel.Modules.Trips.Core;
+using Travel.Modules.Trips.Core.Itineraries;
 using Travel.Modules.Trips.Core.Options;
 
 namespace Travel.Modules.Trips.Infrastructure.Serialization;
@@ -108,6 +109,36 @@ internal static class HistoricalOptionV1
             && option.Morning is null
             && Minute(firstDay.WindowStart, out var fromHotel)
             && fromHotel - option.HotelToWalkMinutes < checkIn
+        )
+            return false;
+        if (option.Evening is { } evening)
+        {
+            if (
+                !weekend
+                || preview.DatasetHash != SaintPetersburgOutdoorV1.PayloadHash
+                || preview.DatasetVersion != SaintPetersburgOutdoorV1.Version
+                || !EveningWalk.ReviewedRoute(option)
+                || option.Morning is not null
+                || option.AfterCheckout is not null
+                || option.SelectionReason != "singleDisplayedMatch"
+                || !Minute(firstDay.WindowStart, out var start)
+                || !Minute(firstDay.WindowEnd, out var end)
+                || firstDay.Stops[0].Start != firstDay.WindowStart
+                || firstDay.Stops[^1].End != firstDay.WindowEnd
+                || evening.LeaveMinute != start - option.HotelToWalkMinutes
+                || evening.ReturnMinute != end + option.WalkToHotelMinutes
+                || evening.ReturnMinute > EveningWalk.Deadline
+                || evening.RequiredBufferMinutes < 0
+                || evening.BufferMinutes < evening.RequiredBufferMinutes
+                || evening.BufferMinutes >= 1440
+            )
+                return false;
+        }
+        else if (
+            weekend
+            && firstDay.Stops.Count > 0
+            && Minute(firstDay.Stops[^1].End, out var lastVisit)
+            && lastVisit + option.WalkToHotelMinutes > 1080
         )
             return false;
         if (option.Morning is { } morning)

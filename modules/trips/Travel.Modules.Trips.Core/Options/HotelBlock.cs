@@ -22,7 +22,7 @@ public sealed record HotelBlock(
             && blocks.All(b =>
                 b is not null
                 && ids.Contains(b.BlockId)
-                && b.WalkAfter == (source.HotelWalk is null && source.WalkAfterBlockId == b.BlockId)
+                && b.WalkAfter == (source.PlannedWalkAfter == b.BlockId)
             );
     }
 

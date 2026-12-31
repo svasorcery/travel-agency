@@ -199,6 +199,7 @@ internal static class TripOptionRoutes
                     + (
                         value.TryGetProperty("beforeCheckIn", out var hotelWalk)
                         || value.TryGetProperty("afterCheckout", out hotelWalk)
+                        || value.TryGetProperty("evening", out hotelWalk)
                             ? 1
                             : 0
                     )
@@ -221,7 +222,7 @@ internal static class TripOptionRoutes
                         required,
                         baggage.GetString()!,
                         true
-                    ).IsValid()
+                    ).IsValid(value.TryGetProperty("evening", out _))
                 )
             )
             && (

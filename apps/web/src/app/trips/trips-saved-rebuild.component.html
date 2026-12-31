@@ -58,6 +58,7 @@
                     }
                   </select>
                 </label>
+                @if(savedEvening()){<p>Проверим сохранённую вечернюю прогулку с возвращением к 20:00. Вещи остаются в номере.</p>}
               }
             </fieldset>
           }
@@ -90,9 +91,11 @@
           <app-trip-walk-comparison [comparison]="comparison" [prior]="original" [busy]="busy()" [notice]="message()"
             [entries]="s.entries" [calendarEvent]="s.calendarEvent" [budget]="s.plan.brief.totalBudget" [exclusions]="excludedNames()"
             (switchMode)="compareWalks($event)" (chooseDay)="suggest($event)" (backRequested)="backFromHotelWalk()" (returnRequested)="close()"/>
+        } @else if(canMove() && priceBasisChanged()){
+          <p>Состав группы или валюта изменились. Варианты переноса встречи и прогулки требуют прежних условий перелёта и проживания.</p>
         } @else if(canMove()){
-          <app-trip-meeting (compareWalks)="compareWalks('estimate')" [saturdayRequired]="s.days.includes(6)" [entries]="marked()" [draft]="s.draft" [prior]="original" [brief]="s.plan.brief" [review]="s.meeting" [chosen]="!!s.draft.candidate"
-            (acceptAlternative)="acceptAlternative($event)" (backRequested)="backToAlternatives()" (check)="suggest($event)" (choose)="chooseMeeting()" (editRequested)="resetMeeting()" (returnRequested)="close()"/>
+          <app-trip-meeting (compareWalks)="compareWalks('estimate')" [saturdayRequired]="s.days.includes(6)" [sundayRequired]="s.days.includes(0)" [entries]="marked()" [draft]="s.draft" [prior]="original" [brief]="s.plan.brief" [review]="s.meeting" [chosen]="!!s.draft.candidate"
+            (acceptAlternative)="acceptAlternative($event)" (backRequested)="backToAlternatives()" (check)="suggest($event)" (choose)="chooseMeeting()" (editRequested)="resetMeeting()" (returnRequested)="cancelReview()"/>
         }
       </fieldset>
       @if((s.meeting || s.hotelWalk) && s.draft.candidate && !s.draft.candidate.selection){<p role="status">Сохранение недоступно. Проверьте условия ещё раз.</p>}
@@ -133,7 +136,7 @@
       }
     </section>
   } @else {
-    <button class="primary" type="button" id="trip-saved-rebuild" [disabled]="locked()||busy()" (click)="start()">Пересобрать поездку</button>
+    <button #rebuildButton class="primary" type="button" id="trip-saved-rebuild" [disabled]="locked()||busy()" (click)="start()">Пересобрать поездку</button>
     @if (locked() && !stale()){<p>Сначала сохраните или отмените правки календаря и параметров поездки.</p>}
   }
   <div role="status" aria-live="polite">@if(message() && (!session()?.comparison || session()?.hotelWalk)){<p class="notice" id="revision-message">{{message()}}</p>}</div>

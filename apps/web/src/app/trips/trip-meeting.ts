@@ -14,6 +14,7 @@ export interface MeetingReview {
   entry: CalendarEntry;
   response: TripComparison;
   busy: { start: number; end: number }[];
+  calendar: CalendarEntry[];
   unmarked: CalendarEntry[];
   previous?: MeetingReview;
   accepted?: TripWalkAlternative;
@@ -135,7 +136,16 @@ export function meetingReview(
   const busy = [...fixed, ...(calendarEvent?.date === entry.date ? [calendarEvent] : [])]
     .map((b) => ({ start: minute(b.start), end: minute(b.end) }))
     .sort((a, b) => a.start - b.start);
-  const review = { request, entry, response, busy, previous, accepted, unmarked: fixed.filter((b) => !b.selected) };
+  const review = {
+    request,
+    entry,
+    response,
+    busy,
+    previous,
+    accepted,
+    calendar: entries,
+    unmarked: fixed.filter((b) => !b.selected),
+  };
   if (!advice) return review;
 
   const start = minute(entry.start),
@@ -247,6 +257,91 @@ export function meetingIntent(
 // Only a continuous interval immediately before the appointment is free.
 export function freeBefore(at: number, from: number, busy: MeetingReview['busy']) {
   return Math.max(0, at - Math.max(from, ...busy.filter((b) => b.end <= at).map((b) => b.end)));
+}
+
+// Only this ordered outdoor route has been reviewed for an evening plan.
+export function reviewedEvening(option: WalkingOption) {
+  const stops = option.days[0].stops;
+  return (
+    option.flight.id === 'RT5' &&
+    option.hotel.id === 'H4' &&
+    stops.length === 2 &&
+    stops[0].id === 'spb-general-staff' &&
+    stops[1].id === 'spb-pevchesky-bridge' &&
+    stops[1].incomingEdgeId === 'walk-spb-general-staff-spb-pevchesky-bridge' &&
+    stops.every((stop) => !stop.accessHoursKnown)
+  );
+}
+
+// The estimate is read-only. Only a matching server proposal can carry a save selection.
+export function eveningWalk(
+  { entry, calendar, request }: Pick<MeetingReview, 'entry' | 'calendar'> & { request: { bufferMinutes: number } },
+  prior: WalkingOption,
+  draft: WalkSession,
+  sundayRequired: boolean,
+) {
+  const [sat, sun] = prior.days;
+  const first = calendar.find((b) => b.walkAfter && b.date === sat.date);
+  if (!first || entry.date !== sat.date || first.end > entry.start || !sat.stops.length) return null;
+
+  const events = draft.hotelEvent ? [...calendar, draft.hotelEvent] : calendar;
+  const busy = (date: string, from: number, until: number) =>
+    events.find((b) => b.date === date && minute(b.start) < until && minute(b.end) > from);
+  const visits = new Set(prior.days.flatMap((day) => day.stops.map((stop) => stop.id)));
+  if (sundayRequired && !sun.stops.length)
+    return { issue: 'Прогулка в воскресенье обязательна. Субботний вечер её не заменит.' };
+  if (draft.pinned.some((id) => !visits.has(id)) || draft.excluded.some((id) => visits.has(id)))
+    return { issue: 'Сохранённый маршрут не учитывает текущие закрепления или исключения.' };
+
+  const hotelEvents = events.filter((b) => !('selected' in b) || b.selected);
+  for (const b of hotelEvents) {
+    if (events.some((other) => other !== b && other.date === b.date && other.start < b.end && other.end > b.start))
+      return { issue: `Событие в гостинице ${b.start}–${b.end} пересекается с другой записью.` };
+  }
+  const { checkInAt, checkOutAt } = prior.hotel;
+  const local = (timestamp: string) => minute(timestamp.slice(11, 16));
+  const { outbound, inbound } = prior.flight;
+  if (
+    busy(sat.date, local(outbound.departsAt), local(outbound.arrivesAt) + prior.arrivalTransferMinutes) ||
+    busy(sun.date, local(inbound.departsAt) - prior.departureTransferMinutes, local(inbound.arrivesAt))
+  )
+    return { issue: 'Запись в календаре пересекается с рейсом или трансфером.' };
+  if (
+    hotelEvents.some(
+      (b) => b.date + 'T' + b.start < checkInAt.slice(0, 16) || b.date + 'T' + b.end > checkOutAt.slice(0, 16),
+    )
+  )
+    return { issue: 'Встреча или созвон выходит за время проживания в гостинице.' };
+  if (
+    sun.stops.length &&
+    busy(
+      sun.date,
+      minute(sun.stops[0].start) - prior.hotelToWalkMinutes,
+      minute(sun.stops[sun.stops.length - 1].end) + prior.walkToHotelMinutes,
+    )
+  )
+    return { issue: 'Сохранённая воскресная прогулка пересекается с записью в календаре.' };
+  const checkIn = local(checkInAt);
+  const one = minute(first.start);
+  if (checkIn + 30 > one || busy(sat.date, checkIn, checkIn + 15) || busy(sat.date, one - 15, one))
+    return { issue: 'Для заселения и подготовки к первой встрече нужно по 15 свободных минут.' };
+  if (request.bufferMinutes && busy(sat.date, minute(entry.start) - request.bufferMinutes, minute(entry.start)))
+    return { issue: `Перед второй встречей нужно ${request.bufferMinutes} свободных минут подряд.` };
+
+  const end = minute(entry.end);
+  const leave = end + 15;
+  const back = leave + prior.hotelToWalkMinutes + sat.programmeMinutes + prior.walkToHotelMinutes;
+  const conflict = busy(sat.date, end, back);
+  if (conflict)
+    return { issue: `Запись ${conflict.start}–${conflict.end} занимает время отдыха или прогулки с дорогой.` };
+  if (back >= 1440) return { issue: 'После встречи не получится вернуться даже до полуночи.' };
+  const offset = leave + prior.hotelToWalkMinutes - minute(sat.stops[0].start);
+  const stops = sat.stops.map((s) => ({
+    name: placeName(s.title),
+    start: clock(minute(s.start) + offset),
+    end: clock(minute(s.end) + offset),
+  }));
+  return { schedule: { leave, back, stops, margin: 20 * 60 - back } };
 }
 
 export function describeMeeting({ entry, request, response, busy }: MeetingReview, prior: WalkingOption) {

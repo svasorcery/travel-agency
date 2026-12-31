@@ -1034,6 +1034,47 @@ public sealed class TripOptionPlannerTests
     }
 
     [Fact]
+    public void Fixed_price_meeting_review_requires_the_saved_party()
+    {
+        var input = Input with { StartDate = new(2026, 10, 31), EndDate = new(2026, 11, 1) };
+        var prior = Preview(FictionalOptionCatalogue.For("C", TripBrief.Create(input).Value), input)
+            .Option.ShouldNotBeNull();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var plan = TripPlan
+            .Create(
+                Guid.NewGuid(),
+                OwnerIdentity.Create("https://example.test", Guid.NewGuid()).Value,
+                "Weekend",
+                input with
+                {
+                    Adults = 1,
+                },
+                AsOf,
+                initialDay: new TripDayInput(
+                    input.StartDate,
+                    [
+                        new(first, "First", null, "14:30", "15:30"),
+                        new(second, "Second", null, "16:00", "18:00"),
+                    ]
+                )
+            )
+            .Value;
+        var source = new RebuildSource(
+            plan.TripId,
+            "1",
+            HotelBlockIds: [first, second],
+            WalkAfterBlockId: first
+        );
+        var walk = new WalkRebuild("RT5", "H4", [], [], [], Source: source);
+        walk.BindCalendar(plan, prior, new([], [], [])).IsError.ShouldBeFalse();
+        var locked = walk with { Source = source with { Flexibility = new(second, 30, 15) } };
+        locked
+            .BindCalendar(plan, prior, new([], [], []))
+            .FirstError.Code.ShouldBe("Trips.CalendarConflict");
+    }
+
+    [Fact]
     public void Flexible_start_respects_an_unmarked_later_entry_and_never_rounds_through_it()
     {
         var input = Input with { StartDate = new(2026, 10, 31), EndDate = new(2026, 11, 1) };
