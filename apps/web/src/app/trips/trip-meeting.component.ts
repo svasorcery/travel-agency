@@ -14,10 +14,17 @@ import {
 } from '@angular/core';
 import type { TripBrief, TripMeetingFlexibility, TripWalkAlternative } from '@travel/api-client';
 import type { HotelWalkChoice } from './trip-hotel-walk.component';
-import { describeMeeting, freeBefore, type MeetingReview, meetingIntent } from './trip-meeting';
+import {
+  describeMeeting,
+  eveningWalk,
+  freeBefore,
+  type MeetingReview,
+  meetingIntent,
+  reviewedEvening,
+} from './trip-meeting';
 import { displayAmount } from './trip-option-comparison';
 import { type CalendarEntry, clock, minute } from './trip-walk-calendar';
-import { placeName, type WalkingOption, type WalkSession, walkPrice } from './trip-walk-rebuild';
+import { placeName, readPlaces, type WalkingOption, type WalkSession, walkPrice } from './trip-walk-rebuild';
 
 @Component({
   selector: 'app-trip-meeting',
@@ -35,11 +42,34 @@ export class TripMeetingComponent {
   readonly chosen = input(false);
   readonly check = output<TripMeetingFlexibility | HotelWalkChoice>();
   readonly saturdayRequired = input(false);
+  readonly sundayRequired = input(false);
   readonly compareWalks = output<void>();
+  readonly showEvening = signal(false);
+  readonly evening = computed(() => {
+    const review = this.review();
+    return this.showEvening() && this.weekendChoice() && review
+      ? eveningWalk(review, this.prior(), this.draft(), this.sundayRequired())
+      : null;
+  });
+  readonly reviewed = computed(() => reviewedEvening(this.prior()));
+  readonly canChooseEvening = computed(() => {
+    const plan = this.evening()?.schedule;
+    return !!plan && plan.margin >= 0 && this.reviewed() && !this.chosen();
+  });
+  chooseEvening() {
+    const request = this.weekendChoice();
+    if (request && this.canChooseEvening()) this.check.emit({ ...request, baggage: 'room' });
+  }
+  openEvening() {
+    this.permission.set(null);
+    this.text.set('');
+    this.message.set('');
+    this.showEvening.set(true);
+  }
   checkSunday(request: HotelWalkChoice) {
     if (!this.saturdayRequired() && !this.text().trim()) this.check.emit({ ...request, afterCheckout: true });
   }
-  readonly morning = computed<HotelWalkChoice | null>(() => {
+  readonly weekendChoice = computed<HotelWalkChoice | null>(() => {
     const r = this.review(),
       first = this.first(),
       date = this.brief().startDate;
@@ -120,6 +150,7 @@ export class TripMeetingComponent {
       const review = this.review();
       if (!review) return;
       this.chosen();
+      this.showEvening();
       afterNextRender(() => this.focus(), { injector: this.injector });
     });
   }
@@ -177,6 +208,25 @@ export class TripMeetingComponent {
   parse() {
     if (this.chosen()) return;
     const text = this.text().trim();
+    if (text.length > 500) {
+      this.message.set('Сократите уточнение до 500 символов.');
+      return;
+    }
+    const evening =
+      /^хочу сохранить обе встречи, (.+)\. можно погулять после второй встречи и вернуться в гостиницу к 20:00\? воскресенье не трогай[.!]?$/iu.exec(
+        text.replace(/\s+/gu, ' '),
+      );
+    if (evening && this.weekendChoice()) {
+      const places = readPlaces('оставь ' + evening[1], [this.prior()]);
+      if (
+        places &&
+        !places.excluded.length &&
+        places.pinned.every((id) => this.prior().days[0].stops.some((s) => s.id === id))
+      ) {
+        this.openEvening();
+        return;
+      }
+    }
     const shorter = this.review()?.response.alternatives?.find((a) => a.shorter?.durationMinutes === 30);
     if (
       shorter &&

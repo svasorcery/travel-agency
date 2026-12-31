@@ -201,7 +201,9 @@ public static class OptionValidator
             visited.Count == 0
             || (
                 rebuild is null
-                    ? option.Morning is not null || option.AfterCheckout is not null
+                    ? option.Morning is not null
+                        || option.AfterCheckout is not null
+                        || option.Evening is not null
                     : !rebuild.Matches(option)
             )
         )

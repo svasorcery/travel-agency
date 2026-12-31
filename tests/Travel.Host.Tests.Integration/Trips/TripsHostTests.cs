@@ -208,6 +208,8 @@ public sealed class TripsHostTests
         var morning = Deref(source.GetProperty("beforeCheckIn")).GetProperty("properties");
         var checkout = Deref(source.GetProperty("afterCheckout")).GetProperty("properties");
         JsonElement.DeepEquals(morning, checkout).ShouldBeTrue();
+        var evening = Deref(source.GetProperty("evening")).GetProperty("properties");
+        JsonElement.DeepEquals(morning, evening).ShouldBeTrue();
         morning.GetProperty("secondBlockId").GetProperty("format").GetString().ShouldBe("uuid");
         morning
             .EnumerateObject()

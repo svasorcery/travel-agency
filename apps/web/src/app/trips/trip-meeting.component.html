@@ -1,5 +1,48 @@
 @let r=review();
 @let info=details();
+@if(evening();as walk){
+  @let plan = walk.schedule;
+  <section id="evening-review" [class.problem]="!plan || 0 > plan.margin" aria-labelledby="evening-heading">
+    <h3 #heading id="evening-heading" tabindex="-1">
+      @if(!plan){Вечер не подходит}
+      @else if(0 > plan.margin){К 20:00 не успеваем · <span class="interval">не хватает {{-plan.margin}} мин</span>}
+      @else if(plan.margin === 0){Успеваем ровно к 20:00 · без запаса}
+      @else{К 20:00 успеваем · <span class="interval">запас {{plan.margin}} мин</span>}
+    </h3>
+    @if (r) {
+      <p class="meta">{{date(r.entry.date)}} · {{prior().hotel.name}} · {{chosen() ? 'расписание проверено' : 'предварительный расчёт'}}</p>
+      @if (plan) {
+        <p>Вторая встреча заканчивается в <b>{{r.entry.end}}</b>. Отдыхаем 15 минут, вещи оставляем в номере.</p>
+        <div class="timeline">
+          <div><strong>{{clock(plan.leave)}}</strong>Выход из гостиницы</div>
+          @for(stop of plan.stops;track $index){
+            <div><strong>{{stop.start}}–{{stop.end}}</strong>{{stop.name}}</div>
+          }
+          <div><strong>{{clock(plan.back)}}</strong>Возвращение в гостиницу</div>
+        </div>
+        <p><b>{{plan.back-plan.leave}} мин</b> с дорогой · {{prior().hotelToWalkMinutes}} мин туда + {{prior().days[0].programmeMinutes}} мин прогулки + {{prior().walkToHotelMinutes}} мин обратно</p>
+      } @else {<p>{{walk.issue}}</p>}
+      @if (reviewed()) {
+        <p class="warning">Вечерний проход и часы доступа не подтверждены. У моста есть участок без освещения по карте. Перед выходом проверьте временные перекрытия.</p>
+      } @else {
+        <p class="warning">Этот путь не проверен для вечерней прогулки. Расчёт нельзя сохранить.</p>
+      }
+      <div class="kept">
+        <span>Встречи без переноса · <span class="interval">{{first()?.start}}–{{first()?.end}}</span> и <span class="interval">{{r.entry.start}}–{{r.entry.end}}</span></span>
+        @if(draft().hotelEvent;as event){<span>{{date(event.date)}} · {{event.kind==='call'?'созвон':'событие'}} <span class="interval">{{event.start}}–{{event.end}}</span> без изменений</span>}
+        @if(excluded()){<span>Исключено · {{excluded()}}</span>}
+        <span>{{prior().flight.id}} и {{prior().hotel.name}} · {{price(prior())}} за {{brief().adults}} взр.@if(brief().totalBudget;as budget){ · бюджет {{amount(budget,brief().currency)}}}</span>
+      </div>
+    }
+    <div class="buttons">
+      @if(canChooseEvening()){
+        <button type="button" class="primary" id="evening-choose" (click)="chooseEvening()">Выбрать вечер и проверить поездку</button>
+      }
+      <button type="button" [class.primary]="!canChooseEvening() && !chosen()" id="evening-back" (click)="showEvening.set(false);backRequested.emit()">Другие варианты</button>
+      <button type="button" id="evening-cancel" (click)="returnRequested.emit()">Оставить всё как было</button>
+    </div>
+  </section>
+} @else {
 <section id="meeting-review" [class.problem]="r && !info?.selected">
   @if(!r){
     <h3 #heading id="meeting-heading" tabindex="-1">Можно перенести одну встречу?</h3>
@@ -79,8 +122,9 @@
       @else{<p>Не нашлось прогулки до этой встречи с учётом времени проживания, других записей и обязательных мест. Проверьте календарь и условия прогулки.</p>}
     }
     }
-    @if (morning();as request) {
+    @if (weekendChoice();as request) {
       <h4>Можно ли оставить обе встречи на месте?</h4>
+      <button type="button" id="evening-start" [disabled]="!!text().trim()" (click)="openEvening()">Проверить вечер после второй встречи · вернуться к 20:00</button>
       @if(!saturdayRequired() && !prior().days[1].stops.length){
         <p>Сравним ту же прогулку до заселения и после выезда вместо условия «после первой встречи». Воскресенье изменится только при выборе и сохранении переноса.</p>
         <div class="buttons">
@@ -192,3 +236,4 @@
     @if(message()){<p role="status">{{message()}}</p>}
   }
 </section>
+}
