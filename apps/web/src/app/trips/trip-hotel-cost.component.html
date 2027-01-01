@@ -28,9 +28,36 @@
           @if(c.invalid.amount){Проверьте сумму. Цена проживания и введённая сумма должны быть от 0 до 999 999 999,99 ₽, до двух знаков после запятой.}
           @else {В вашем плане проживание стоит {{rub(c.stay)}}.@if(c.room!==null && c.roomDelta!==null){ Здесь {{rub(c.room)}} · {{delta(c.roomDelta)}}.}}
         </p>
-        <div class="pair">
+        <label>Где пройдут обе встречи?
+          <select #meetingField id="cost-meetings" [value]="meetings()" (change)="changeMeetings(meetingField.value)">
+            <option value="unknown">Неизвестно или разные адреса</option>
+            <option value="move">В новой гостинице</option>
+            <option value="fixed">По прежнему адресу</option>
+          </select>
+        </label>
+        @let travel=rides();
+        @if(fixed()){
+          <p class="meta">Обе встречи в гостинице «{{saved().name}}». Между встречами остаёмся там же.</p>
+          <div class="pair">
+            <label>К встречам, мин
+              <input #out id="ride-out" type="text" inputmode="numeric" form="" autocomplete="off"
+                aria-describedby="ride-help" [attr.aria-invalid]="!!travel?.invalidOut"
+                [value]="outbound()" (input)="outbound.set(out.value)" (keydown.enter)="$event.preventDefault()"/>
+            </label>
+            <label>Обратно, мин
+              <input #back id="ride-back" type="text" inputmode="numeric" form="" autocomplete="off"
+                aria-describedby="ride-help" [attr.aria-invalid]="!!travel?.invalidBack"
+                [value]="inbound()" (input)="inbound.set(back.value)" (keydown.enter)="$event.preventDefault()"/>
+            </label>
+          </div>
+          <p id="ride-help" class="meta" [class.warn]="travel?.invalidOut || travel?.invalidBack">
+            @if(travel?.invalidOut || travel?.invalidBack){Введите целые минуты от нуля. Дорога и прогулка должны закончиться в этот же день.}
+            @else{Оцените оба пути между гостиницами от двери до двери с учётом ожидания. Если дорога не нужна, укажите 0.}
+          </p>
+        }
+        <div class="pair expenses">
           @for(item of expenses;track item.key){
-            <label>{{item.label}}, ₽
+            <label>{{fixed() && item.key==='transfers'?'Все переезды':item.label}}, ₽
               <input #expense [id]="'cost-'+item.key" type="text" inputmode="decimal" form="" maxlength="18" autocomplete="off"
                 [attr.aria-invalid]="c.invalid[item.key]" aria-describedby="expense-help" [value]="draft()[item.key]"
                 (input)="edit(item.key,expense.value)" (keydown.enter)="$event.preventDefault()"/>
@@ -39,6 +66,7 @@
         </div>
         <p id="expense-help" class="meta" [class.warn]="c.invalid.meals || c.invalid.transfers">
           @if(c.invalid.meals || c.invalid.transfers){Введите сумму от 0 до 999 999 999,99 ₽ с точностью до копеек.}
+          @else if(fixed()){Укажите общую стоимость всех переездов за поездку, включая дорогу к встречам и обратно. Если проезд бесплатный, укажите 0.}
           @else {Правки действуют только для этого расчёта. Пустое поле означает неизвестную сумму, 0 — расхода нет.}
         </p>
         @if(c.extras.length){
@@ -52,13 +80,6 @@
             }
           </details>
         }
-        <label>Обе встречи пройдут в новой гостинице?
-          <select #meetingField id="cost-meetings" [value]="meetings()" (change)="meetings.set(meetingField.value)">
-            <option value="unknown">Пока неизвестно</option>
-            <option value="move">Да, обе здесь</option>
-            <option value="fixed">По прежнему адресу</option>
-          </select>
-        </label>
       </div>
       @if(!pending()){
         <div class="result" id="cost-result" role="status">
@@ -99,7 +120,46 @@
       <div class="impact">
         @let walk=walking();
         <b>@if(walk===0){Столько же ходьбы}@else{Пешком на {{walk>0?walk:-walk}} мин {{walk>0?'больше':'меньше'}}}</b> за прогулку от входа и обратно.
-        @if(impact(); as info){
+        @if(fixed()){
+          @if(travel && travel.travelMinutes!==null){ На два переезда уйдёт <b>{{travel.travelMinutes}} мин</b>.}
+          <div class="journeys" role="status">
+            @if(!travel){
+              <p class="warn">Не удалось определить обе встречи по календарю. Проверьте отметки в гостинице.</p>
+            } @else {
+              <div>
+                <h5>К первой встрече в {{clock(travel.firstStart)}}</h5>
+                @if(travel.outward;as o){
+                  <p>После оформления выезд в {{clock(o.depart)}}, прибытие в {{clock(o.arrive)}}. На подготовку нужно 15 минут.</p>
+                  @if(o.conflict){<p class="warn">Дорогу перекрывает запись {{o.conflict}}.</p>}
+                  @if(0 > o.margin){
+                    <p class="warn">На дорогу и подготовку не хватает {{-o.margin}} мин. Закончить оформление нужно к {{clock(o.finishBy)}}.</p>
+                  } @else if(!o.conflict){
+                    <p>{{o.margin ? 'До подготовки останется '+o.margin+' мин.' : 'Успеете ровно к началу подготовки.'}}</p>
+                  }
+                } @else {<p>Уточните время дороги к встречам.</p>}
+              </div>
+              <div>
+                <h5>Вечер с переездом</h5>
+                @if(!travel.checked){
+                  <p class="warn">{{hotel().days[1].issue || 'Нет проверенного времени выхода для вечерней прогулки.'}}</p>
+                } @else if(travel.evening;as e){
+                  @if(!travel.reached){<p class="warn">Только если успеете на первую встречу</p>}
+                  <p>Обратно {{clock(e.depart)}}–{{clock(e.arrive)}}, затем 15 минут отдыха.</p>
+                  <p>Прогулка <b>{{clock(e.leave)}}–{{clock(e.end)}}</b>.</p>
+                  @if(0 > e.margin){
+                    <p class="warn">К {{clock(e.deadline)}} не успеете, не хватает {{-e.margin}} мин.</p>
+                  } @else if(travel.fits){
+                    <p id="rides-fit">По времени успеваете. @if(e.margin){До {{clock(e.deadline)}} останется {{e.margin}} мин.}@else{Ровно к {{clock(e.deadline)}}, без запаса.}</p>
+                  }
+                  @if(e.finishBy!==null){
+                    <p class="meta">Вторую встречу нужно закончить не позже {{clock(e.finishBy)}}.</p>
+                  } @else {<p class="warn">При прежнем начале встречи вечер не помещается.</p>}
+                } @else {<p>Уточните время обратного пути.</p>}
+              </div>
+            }
+          </div>
+          <p class="meta">Расчёт по вашим оценкам. Карточки ниже показывают время без переезда. Проход вечером не подтверждён.</p>
+        } @else if(impact(); as info){
           @for(change of info.changes;track change){<p><b>{{change}}</b></p>}
           @if(info.comparable && !info.changes.length){<p>{{info.fits?'По времени подходят те же проверенные периоды.':'Ни один из сравнимых периодов не подходит.'}}</p>}
           @if(info.evening;as e){

@@ -647,8 +647,20 @@ In the catalogue C RT5/H4 location comparison Trips SHALL let the traveler evalu
 #### Scenario: Meetings and feasible windows
 - **WHEN** the traveler says both meetings can take place at the alternative hotel
 - **THEN** compare the same checked departures against their deadlines, preserving blocked periods, storage assumptions and evening warnings. Show a latest meeting finish only when later than its start. At an 18:30 finish the saved walk misses 20:00 by nine minutes and the Moika estimate leaves 22 minutes.
-- **WHEN** either meeting stays at the original address or the answer is unknown
+- **WHEN** the meeting locations are mixed or unknown
 - **THEN** show only conditional entrance timings for the alternative and explain that travel time and price between addresses are unknown.
+
+#### Scenario: Both meetings stay at H4
+- **WHEN** the traveler selects the original hotel for both meetings
+- **THEN** use independent whole-minute estimates for the outward and return legs. Keep both meetings fixed, allow 15 minutes each for check-in and preparation, stay at the meetings between them, then return to the new hotel before 15 minutes of rest and the same walk. Display this result separately from entrance-only timings. Only an unambiguous pair with both estimates, an eligible checked evening and no calendar conflict can support a positive schedule result.
+- **WHEN** check-in starts at 14:00, travel takes 20 minutes and the first appointment starts at 14:30
+- **THEN** show the 20-minute shortfall and 13:55 check-in finish requirement. Any evening estimate remains conditional.
+- **WHEN** the first appointment starts at 15:00, the second ends at 18:30 and both journeys take 20 minutes
+- **THEN** the Moika estimate leaves at 19:05 and returns at 19:58. Returning exactly at the earlier of the next appointment and 20:00 fits. An occupied interval or missing checked departure cannot be bypassed.
+
+#### Scenario: All transfers for the alternative stay
+- **WHEN** entering or leaving the fixed-address scenario
+- **THEN** clear the alternative transfer input. Until the traveler enters the whole trip transport amount, including both rides where applicable, leave dependent comparisons incomplete. Accept explicit zero, count the amount once and keep the saved estimate unchanged.
 
 #### Scenario: Temporary input
 - **WHEN** a traveler enters values, changes baggage, switches addresses or leaves the comparison

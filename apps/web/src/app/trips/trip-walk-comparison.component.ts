@@ -90,10 +90,12 @@ export class TripWalkComparisonComponent {
   });
   readonly selectedLocation = computed(() => this.locations()?.find((h) => h.key === this.costKey()));
   readonly savedLocation = computed(() => this.locations()?.find((h) => h.key === 'saved'));
-  readonly secondStart = computed(() => {
-    const second = this.entries().find((b) => b.blockId === this.comparison().request.secondBlockId);
-    return second ? minute(second.start) : null;
-  });
+  readonly meetingCalendar = computed(() => ({
+    entries: this.entries(),
+    calendarEvent: this.calendarEvent(),
+    secondBlockId: this.comparison().request.secondBlockId,
+    checkInAt: this.prior().hotel.checkInAt,
+  }));
   private opener?: HTMLButtonElement;
   compareCost(key: EntranceKey, button: HTMLButtonElement) {
     this.opener = button;

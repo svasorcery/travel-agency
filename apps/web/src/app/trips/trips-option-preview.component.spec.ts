@@ -1360,6 +1360,122 @@ describe('Rebuilding a saved journey', () => {
     click('#compare-locations');
     return { get, click, fill, summary, render, root, plan, prior, selected, set, fixture };
   }
+  function fixedMeetingScene(start = '15:00', end = '18:30', next?: string) {
+    const scene = hotelCostScene();
+    const { set, fixture, click, fill } = scene;
+    const prior = decodeSavedTripOption(history)?.preview.option;
+    if (!prior) throw new Error('Missing saved programme');
+    const date = '2026-10-31';
+    Object.assign(prior, structuredClone(scene.prior));
+    prior.hotel.checkInAt = date + 'T14:00:00+03:00';
+    prior.hotel.checkOutAt = '2026-11-01T12:00:00+03:00';
+    prior.flight.outbound.departsAt = date + 'T07:00:00+03:00';
+    prior.flight.outbound.arrivesAt = date + 'T09:00:00+03:00';
+    prior.flight.inbound.departsAt = '2026-11-01T18:00:00+03:00';
+    prior.flight.inbound.arrivesAt = '2026-11-01T19:30:00+03:00';
+    const first = { date, blockId, title: 'Первая', start, end: '15:30', selected: true, walkAfter: true };
+    const second = { ...first, blockId: manualId, title: 'Вторая', start: '16:00', end, walkAfter: false };
+    const calendar = [
+      first,
+      second,
+      ...(next ? [{ ...second, blockId: 'third', start: next, end: '20:15', selected: false }] : []),
+    ];
+    const hotelEvent = { date: '2026-11-01', kind: 'call' as const, start: '10:30', end: '11:30' };
+    const evening = eveningWalk(
+      { entry: second, calendar, request: { bufferMinutes: 15 } },
+      prior,
+      {
+        phase: 'review',
+        target: 0,
+        places: [],
+        hotelEvent,
+        pinned: prior.days[0].stops.map((s) => s.id),
+        excluded: ['spb-green-bridge'],
+      },
+      false,
+    );
+    set('prior', prior);
+    set('entries', calendar);
+    set('calendarEvent', hotelEvent);
+    const comparison = { ...fixture.componentInstance.comparison(), evening };
+    set('comparison', comparison);
+    fixture.detectChanges();
+    click('[data-cost-for="moika"]');
+    fill('#cost-amount', '3000');
+    fill('#cost-meetings', 'fixed');
+    return { ...scene, comparison };
+  }
+  it('keeps a late first arrival separate from an otherwise possible evening', () => {
+    const { fill, summary, root } = fixedMeetingScene('14:30', '18:00');
+    fill('#ride-out', '20');
+    fill('#ride-back', '20');
+    expect(summary()).toContain('13:55');
+    expect(summary()).toContain('не хватает 20 мин');
+    expect(summary()).toContain('18:35–19:28');
+    expect(summary()).toContain('Только если успеете на первую встречу');
+    expect(root.querySelector('#rides-fit')).toBeNull();
+  });
+  it('uses the checked earlier appointment and never invents a departure for a blocked walk', () => {
+    const { summary, fill } = fixedMeetingScene('15:00', '18:00', '19:50');
+    fill('#ride-out', '20');
+    fill('#ride-back', '50');
+    expect(summary()).toContain('19:50');
+    expect(summary()).toContain('не хватает 8 мин');
+  });
+  it('carries the original H4 conflict into the alternative hotel comparison', () => {
+    const { summary, fill, root } = fixedMeetingScene('15:00', '18:30', '19:50');
+    fill('#ride-out', '20');
+    fill('#ride-back', '20');
+    expect(summary()).toContain('19:50–20:15');
+    expect(summary()).not.toContain('19:58');
+    expect(root.querySelector('#rides-fit')).toBeNull();
+  });
+  it('requires fresh all-trip transport and scopes both rides to this entrance and revision', () => {
+    const { get, click, fill, summary, set, fixture, comparison, root, plan, selected } = fixedMeetingScene();
+    expect(get('#cost-transfers').value).toBe('');
+    expect(summary()).not.toContain('Поездка на');
+    expect(summary()).not.toContain('Можно доплатить');
+    expect(summary()).toContain('минимум на 500');
+    fill('#ride-out', '20');
+    expect(root.querySelector('#rides-fit')).toBeNull();
+    fill('#ride-back', '20');
+    fill('#cost-transfers', '2 300');
+    expect(summary()).toContain('32 800');
+    expect(summary()).toContain('3 800');
+    expect(summary()).toContain('2 800');
+    expect(summary()).toContain('14:35');
+    expect(summary()).toContain('19:05–19:58');
+    expect(summary()).toContain('На два переезда уйдёт 40 мин');
+    expect(summary()).toContain('18:32');
+    expect(root.querySelector('#rides-fit')).not.toBeNull();
+    fill('#ride-out', '-1');
+    expect(summary()).not.toContain('На два переезда');
+    expect(get('#ride-out').getAttribute('aria-invalid')).toBe('true');
+    expect(root.querySelector('#rides-fit')).toBeNull();
+    fill('#ride-out', '0');
+    fill('#cost-transfers', '0');
+    expect(summary()).toContain('30 500');
+    click('#compare-carry');
+    set('comparison', { ...comparison, request: { ...comparison.request, baggage: 'carry' } });
+    fixture.detectChanges();
+    expect(get('#ride-back').value).toBe('20');
+    expect(get('#cost-transfers').value).toBe('0');
+    fill('#cost-meetings', 'move');
+    expect(get('#cost-transfers').value).toBe('');
+    expect(root.querySelector('#ride-back')).toBeNull();
+    expect(summary()).toContain('19:38');
+    fill('#cost-meetings', 'fixed');
+    expect(get('#ride-out').value).toBe('');
+    fill('#ride-out', '20');
+    click('[data-cost-for="forum"]');
+    expect(get('#cost-meetings').value).toBe('unknown');
+    fill('#cost-meetings', 'fixed');
+    expect(get('#ride-out').value).toBe('');
+    set('costPlan', { ...plan, revision: '3' });
+    fixture.detectChanges();
+    expect(root.querySelector('#hotel-cost')).toBeNull();
+    expect(selected).not.toHaveBeenCalled();
+  });
   it('does not imply a feasible evening when both hotels miss the only checked deadline', () => {
     const { click, fill, summary, set, fixture } = hotelCostScene();
     set('comparison', {

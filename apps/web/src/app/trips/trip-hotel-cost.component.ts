@@ -10,8 +10,9 @@ import {
 } from '@angular/core';
 import { type TripWorkspacePlan, tripDecimal } from '@travel/api-client';
 import { compareHotelCost, type HotelCostDraft } from './trip-hotel-cost';
+import { type MeetingCalendar, meetingJourneys } from './trip-meeting-journeys';
 import { displayAmount } from './trip-option-comparison';
-import { clock } from './trip-walk-calendar';
+import { clock, minute } from './trip-walk-calendar';
 import type { WalkLocation } from './trip-walk-locations';
 import type { WalkingOption } from './trip-walk-rebuild';
 
@@ -26,7 +27,7 @@ export class TripHotelCostComponent {
   readonly prior = input.required<WalkingOption>();
   readonly saved = input.required<WalkLocation>();
   readonly hotel = input.required<WalkLocation>();
-  readonly secondStart = input.required<number | null>();
+  readonly calendar = input.required<MeetingCalendar>();
   readonly storage = input.required<boolean>();
   readonly pending = input.required<boolean>();
   readonly closed = output<void>();
@@ -55,6 +56,34 @@ export class TripHotelCostComponent {
     };
   });
   readonly costs = computed(() => compareHotelCost(this.prior(), this.plan(), this.draft()));
+  readonly fixed = computed(() => this.meetings() === 'fixed');
+  readonly outbound = linkedSignal(() => {
+    this.key();
+    return '';
+  });
+  readonly inbound = linkedSignal(() => {
+    this.key();
+    return '';
+  });
+  readonly rides = computed(() =>
+    this.fixed()
+      ? meetingJourneys(
+          this.calendar(),
+          this.hotel().days[1].result,
+          this.hotel().duration,
+          this.outbound(),
+          this.inbound(),
+        )
+      : null,
+  );
+  changeMeetings(value: string) {
+    if (this.fixed() !== (value === 'fixed')) {
+      this.outbound.set('');
+      this.inbound.set('');
+      this.edit('transfers', '');
+    }
+    this.meetings.set(value);
+  }
   readonly walking = computed(() => this.hotel().walking - this.saved().walking);
   readonly impact = computed(() => {
     if (this.meetings() !== 'move') return null;
@@ -80,7 +109,9 @@ export class TripHotelCostComponent {
     }
     const current = source[1].result,
       other = target[1].result;
-    const start = this.secondStart();
+    const { entries, secondBlockId } = this.calendar();
+    const second = entries.find((b) => b.blockId === secondBlockId);
+    const start = second ? minute(second.start) : null;
     const evening =
       current && other
         ? {

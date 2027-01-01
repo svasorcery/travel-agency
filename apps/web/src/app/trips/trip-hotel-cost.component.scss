@@ -8,6 +8,10 @@ p{margin:.4rem 0}
 .columns,.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
 .columns{margin:1rem 0}
 .pair{gap:.65rem;align-items:end}
+.expenses{margin-top:.65rem}
+.journeys{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
+.journeys h5{font-weight:700}
+#rides-fit{font-weight:600;color:#07564b}
 label{display:grid;gap:.25rem;font-weight:600;min-width:0}
 button,select,input{font:inherit;font-weight:400;background:white;color:#193d36;border:1px solid #67988a;border-radius:6px;min-height:44px;min-width:0;padding:.4rem .55rem;box-sizing:border-box}
 input,select{width:100%}
@@ -23,5 +27,5 @@ strong{font-size:1.3rem;white-space:nowrap}
 .budget,.impact{border-top:1px solid #b2d2c4;padding-top:.7rem}
 .budget{margin-top:.7rem}
 .warn{color:#91360c}
-@container trip-comparison (width < 46rem){.columns{grid-template-columns:1fr}}
+@container trip-comparison (width < 46rem){.columns,.journeys{grid-template-columns:1fr}.journeys{gap:0}}
 @container trip-comparison (width < 29rem){.price{grid-template-columns:1fr}section{padding:.75rem} .result{padding:.6rem}}
