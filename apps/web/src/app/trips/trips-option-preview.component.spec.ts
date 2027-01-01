@@ -994,6 +994,10 @@ describe('Rebuilding a saved journey', () => {
     root.querySelector<HTMLButtonElement>('#evening-back')?.click();
     fixture.detectChanges();
     expect(root.querySelector('#compare-walks')).not.toBeNull();
+    fixture.componentRef.setInput('saturdayRequired', true);
+    fixture.detectChanges();
+    expect(root.querySelector('#compare-walks')).not.toBeNull();
+    expect(root.querySelector('#checkout-start')).toBeNull();
     expect(submit).not.toHaveBeenCalled();
     fixture.componentRef.setInput('review', review('18:00'));
     fixture.componentRef.setInput('entries', [first, second]);
@@ -1072,10 +1076,11 @@ describe('Rebuilding a saved journey', () => {
     expect(root.querySelector('[data-event-option="0"]')?.textContent).toMatch(/15\s000/u);
     http.verify();
   });
-  it('checks one revision in order, never combines partial results and discards a stale comparison', async () => {
+  async function weekendConflict(keepSaturday = false) {
     const { root, click, render, http } = await scene(false, 'weekend');
     const endpoint = `${comparisonUrl}/rebuild`;
     const refuse = (reason: string) => JSON.stringify({ outcome: 'noMatch', reasons: [reason], items: [] });
+    if (keepSaturday) await click('[data-keep-date="2026-10-31"]');
     await click('[data-hotel-entry="14:30"]');
     await click('[data-hotel-entry="16:00"]');
     const after = root.querySelector<HTMLSelectElement>('#revision-after');
@@ -1095,6 +1100,27 @@ describe('Rebuilding a saved journey', () => {
     http.expectOne(endpoint).flush(refuse('calendarConflict'));
     await render();
     http.expectNone(endpoint);
+    return { root, click, render, http, endpoint, refuse };
+  }
+  it('still compares Saturday when a required day rules out requesting checkout', async () => {
+    const { root, click, render, http, endpoint, refuse } = await weekendConflict(true);
+    expect(root.querySelector('#checkout-start')).toBeNull();
+    await click('#compare-walks');
+    const morning = http.expectOne(endpoint);
+    expect(morning.request.body.walk.source.beforeCheckIn.baggage).toBe('estimate');
+    morning.flush(refuse('dropOffBusy'));
+    await render();
+    http.expectNone(endpoint);
+    expect(root.querySelector('#compare-morning')?.textContent).toContain('сдачи багажа');
+    expect(root.querySelector('#compare-evening')?.textContent).toContain('35 мин');
+    expect(root.querySelector('#compare-checkout')?.textContent).toContain('субботу обязательна');
+    expect(root.querySelector('#choose-checkout,#confirm-checkout')).toBeNull();
+    await click('#compare-back');
+    expect(root.querySelector('#evening-start')).not.toBeNull();
+    http.verify();
+  });
+  it('checks one revision in order, never combines partial results and discards a stale comparison', async () => {
+    const { root, click, render, http, endpoint, refuse } = await weekendConflict();
     await click('#evening-start');
     expect(root.querySelector('#evening-heading')?.textContent).toContain('запас 35 мин');
     expect(root.querySelector('#evening-choose')).toBeNull();
@@ -1119,6 +1145,8 @@ describe('Rebuilding a saved journey', () => {
     await render();
     expect(root.querySelector('#compare-morning')?.textContent).toContain('сдачи багажа');
     expect(root.querySelector('#compare-checkout')?.textContent).toContain('15 свободных минут');
+    expect(root.querySelector('#compare-evening')?.textContent).toContain('35 мин');
+    expect(root.querySelector('#choose-evening')).toBeNull();
     expect(root.querySelector('#choose-morning,#choose-checkout,#revision-copy,#revision-apply')).toBeNull();
     expect(root.querySelector('#walk-compare')?.textContent).not.toContain('Подтвердите бесплатное хранение');
     await click('#compare-carry');
@@ -1145,6 +1173,87 @@ describe('Rebuilding a saved journey', () => {
     expect(root.querySelector('#revision-message')?.textContent).toContain('другой вкладке');
     http.expectNone(createUrl);
     http.verify();
+  });
+  it('compares the evening independently of baggage and keeps a late departure for reference entrances', () => {
+    TestBed.configureTestingModule({ imports: [TripWalkComparisonComponent] });
+    const fixture = TestBed.createComponent(TripWalkComparisonComponent);
+    const root = fixture.nativeElement as HTMLElement;
+    const selected = vi.fn();
+    fixture.componentInstance.chooseDay.subscribe(selected);
+    const stops = [
+      { ...stop, dwellMinutes: 20 },
+      {
+        ...stop,
+        id: 'spb-pevchesky-bridge',
+        dwellMinutes: 15,
+        walkFromPreviousMinutes: 9,
+        incomingEdgeId: 'walk-spb-general-staff-spb-pevchesky-bridge',
+      },
+    ];
+    const date = '2026-10-31';
+    const prior = {
+      ...option,
+      flight: { ...option.flight, id: 'RT5' },
+      hotel: { ...option.hotel, id: 'H4', name: 'Невский двор' },
+      hotelToWalkMinutes: 20,
+      walkToHotelMinutes: 20,
+      days: [
+        { ...option.days[0], date, programmeMinutes: 44, stops },
+        { ...option.days[1], date: '2026-11-01', stops: [] },
+      ],
+    };
+    const input = (leave: number, baggage = 'estimate') => {
+      fixture.componentRef.setInput('comparison', {
+        request: { baggage, secondBlockId: manualId, replaceWalkAfter: true, bufferMinutes: 15 },
+        days: [{ issue: 'Занято утро' }, { issue: 'Обязательна суббота' }],
+        evening: { schedule: { leave, back: leave + 84, margin: 1200 - leave - 84, stops: [] } },
+      });
+      fixture.detectChanges();
+    };
+    const click = (id: string) => {
+      const el = root.querySelector<HTMLButtonElement>(id);
+      if (!el) throw new Error(id);
+      el.click();
+      fixture.detectChanges();
+    };
+    fixture.componentRef.setInput('prior', prior);
+    fixture.componentRef.setInput('entries', []);
+    input(1095);
+    expect(root.querySelector('#compare-evening')?.textContent).toContain('18:15–19:39');
+    expect(root.querySelector('#compare-evening')?.textContent).toContain('без освещения');
+    expect(root.querySelector('#choose-checkout,#confirm-evening')).toBeNull();
+    click('#compare-locations');
+    const cards = () => [...root.querySelectorAll('#walk-locations article')].map((c) => c.textContent);
+    expect(cards()[0]).toContain('18:15–19:08');
+    expect(cards()[1]).toContain('Не хватает 47 мин');
+    expect(cards()[2]).toContain('Запас 21 мин');
+    expect(cards()[2]).toContain('49 мин пешком');
+    fixture.componentInstance.chooseEvening();
+    expect(selected).not.toHaveBeenCalled();
+    input(1125, 'carry');
+    expect(cards()[0]).toContain('18:45–19:38');
+    expect(cards()[0]).toContain('Запас 22 мин');
+    expect(cards()[2]).toContain('Не хватает 9 мин');
+    click('#locations-back');
+    expect(root.querySelector('#choose-evening')).toBeNull();
+    input(1117);
+    expect(root.querySelector('#choose-evening')).toBeNull();
+    input(1116);
+    expect(root.querySelector('#choose-evening')).not.toBeNull();
+    fixture.componentRef.setInput('entries', [{ date, start: '19:39', end: '19:45', title: 'Звонок' }]);
+    input(1095, 'carry');
+    expect(root.querySelector('#compare-evening')?.textContent).toContain('0 мин');
+    click('#compare-locations');
+    expect(cards()[0]).toContain('Запас 31 мин');
+    expect(cards()[1]).toContain('Не хватает 68 мин');
+    click('#locations-back');
+    click('#choose-evening');
+    expect(selected).toHaveBeenCalledExactlyOnceWith({
+      baggage: 'room',
+      secondBlockId: manualId,
+      replaceWalkAfter: true,
+      bufferMinutes: 15,
+    });
   });
   it('compares only the prepared entrances and preserves the original choices on return', () => {
     TestBed.configureTestingModule({ imports: [TripWalkComparisonComponent] });

@@ -524,7 +524,7 @@ export class TripsSavedRebuildComponent {
     this.session.set({
       ...s,
       hotelWalk: undefined,
-      comparison: s.hotelWalk ? s.comparison : undefined,
+      comparison: s.hotelWalk || s.draft.candidate ? s.comparison : undefined,
       draft: { ...s.draft, candidate: undefined },
     });
   }
@@ -537,8 +537,7 @@ export class TripsSavedRebuildComponent {
       s.hotelWalk ||
       meeting.accepted ||
       meeting.response.outcome !== 'noMatch' ||
-      s.days.includes(6) ||
-      this.prior()?.days[1].stops.length
+      s.draft.candidate
     )
       return;
     await this.suggest(
@@ -576,7 +575,7 @@ export class TripsSavedRebuildComponent {
     const current = () => epoch === this.epoch && this.usable();
     this.busy.set(true);
     this.action.set(null);
-    this.message.set(compare ? 'Сверяем оба дня с календарём…' : 'Проверяем время возвращения и остальные дни…');
+    this.message.set(compare ? 'Сверяем время прогулки с календарём…' : 'Проверяем время возвращения и остальные дни…');
     try {
       const token = await this.editor.auth.accessToken();
       if (!current()) return;
@@ -633,16 +632,24 @@ export class TripsSavedRebuildComponent {
         if (compare && proposal.baggage !== 'hotel') {
           // Keep the two checks on one revision. Only a fresh single-day
           // request can supply the candidate for saving.
-          const sunday = await check({ ...proposal, afterCheckout: true });
+          const blocked = s.days.includes(6)
+            ? 'Прогулка в субботу обязательна. Воскресенье оставим без изменений.'
+            : prior.days[1].stops.length
+              ? 'В воскресенье уже есть прогулка. Заменять её не будем.'
+              : null;
+          const sunday = blocked ? null : await check({ ...proposal, afterCheckout: true });
           if (!current()) return;
           this.session.set({
             ...s,
             comparison: {
               request: proposal,
-              days: [response, sunday].map((result, index) => ({
-                option: result.items[0]?.preview.option,
-                issue: hotelWalkIssue(result, index === 1),
-              })),
+              evening: s.meeting && eveningWalk(s.meeting, prior, s.draft, s.days.includes(0)),
+              days: [
+                { option: response.items[0]?.preview.option, issue: hotelWalkIssue(response, false) },
+                sunday
+                  ? { option: sunday.items[0]?.preview.option, issue: hotelWalkIssue(sunday, true) }
+                  : { issue: blocked ?? undefined },
+              ],
             },
             draft: { ...s.draft, candidate: undefined },
           });

@@ -40,6 +40,7 @@ export class TripMeetingComponent {
   readonly brief = input.required<TripBrief>();
   readonly review = input<MeetingReview>();
   readonly chosen = input(false);
+  readonly fromComparison = input(false);
   readonly check = output<TripMeetingFlexibility | HotelWalkChoice>();
   readonly saturdayRequired = input(false);
   readonly sundayRequired = input(false);
@@ -47,7 +48,7 @@ export class TripMeetingComponent {
   readonly showEvening = signal(false);
   readonly evening = computed(() => {
     const review = this.review();
-    return this.showEvening() && this.weekendChoice() && review
+    return (this.showEvening() || this.fromComparison()) && this.weekendChoice() && review
       ? eveningWalk(review, this.prior(), this.draft(), this.sundayRequired())
       : null;
   });

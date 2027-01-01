@@ -38,7 +38,7 @@
       @if(canChooseEvening()){
         <button type="button" class="primary" id="evening-choose" (click)="chooseEvening()">Выбрать вечер и проверить поездку</button>
       }
-      <button type="button" [class.primary]="!canChooseEvening() && !chosen()" id="evening-back" (click)="showEvening.set(false);backRequested.emit()">Другие варианты</button>
+      <button type="button" [class.primary]="!canChooseEvening() && !chosen()" id="evening-back" (click)="showEvening.set(false);backRequested.emit()">{{fromComparison()?'К сравнению':'Другие варианты'}}</button>
       <button type="button" id="evening-cancel" (click)="returnRequested.emit()">Оставить всё как было</button>
     </div>
   </section>
@@ -124,17 +124,19 @@
     }
     @if (weekendChoice();as request) {
       <h4>Можно ли оставить обе встречи на месте?</h4>
-      <button type="button" id="evening-start" [disabled]="!!text().trim()" (click)="openEvening()">Проверить вечер после второй встречи · вернуться к 20:00</button>
+      <p>Проверим утро, вечер с возвращением к 20:00 и возможность переноса на воскресенье. Встречи оставим на месте.</p>
+      <button type="button" class="primary" id="compare-walks" [disabled]="!!text().trim()" (click)="compareWalks.emit()">Сравнить время прогулки</button>
+      <p>Можно проверить отдельно</p>
+      <button type="button" id="evening-start" [disabled]="!!text().trim()" (click)="openEvening()">Вечер после второй встречи · вернуться к 20:00</button>
       @if(!saturdayRequired() && !prior().days[1].stops.length){
         <p>Сравним ту же прогулку до заселения и после выезда вместо условия «после первой встречи». Воскресенье изменится только при выборе и сохранении переноса.</p>
         <div class="buttons">
-          <button type="button" class="primary" id="compare-walks" [disabled]="!!text().trim()" (click)="compareWalks.emit()">Сравнить субботу и воскресенье</button>
           <button type="button" id="morning-start" [disabled]="!!text().trim()" (click)="check.emit(request)">Только до заселения</button>
           <button type="button" id="checkout-start" [disabled]="!!text().trim()" (click)="checkSunday(request)">Только после выезда</button>
         </div>
       } @else {
         <p>Проверим ту же прогулку утром вместо условия «после первой встречи». Воскресенье сохраним.</p>
-        <button type="button" class="primary" id="morning-start" [disabled]="!!text().trim()" (click)="check.emit(request)">Проверить до заселения</button>
+        <button type="button" id="morning-start" [disabled]="!!text().trim()" (click)="check.emit(request)">Проверить до заселения</button>
         @if(saturdayRequired()){
           <p>Прогулка в субботу обязательна. Чтобы проверить воскресенье, сначала измените это условие.</p>
         } @else {<p>В воскресенье уже есть прогулка. Заменять её не будем.</p>}

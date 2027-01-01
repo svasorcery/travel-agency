@@ -17,7 +17,7 @@ button:disabled{opacity:.55;cursor:default}
 .modes{margin:0;min-width:0;border:1px solid #82ac9c;background:white;border-radius:9px;padding:.2rem;gap:.2rem}
 .modes button{border:0;flex:1;white-space:nowrap}
 .modes button[aria-pressed=true],.choose button{background:#07564b;color:white}
-.days{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin:1rem 0}
+.days{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.75rem;margin:1rem 0}
 article{min-width:0;display:flex;flex-direction:column;border:1px solid #94baae;border-radius:10px;background:white;padding:1rem}
 .interval{padding:.75rem 0;gap:.2rem}
 .interval strong{font-size:1.58rem;line-height:1.2;white-space:nowrap}
@@ -45,8 +45,10 @@ input{accent-color:#07564b;margin:.18rem 0 0;width:1.15rem;height:1.15rem;flex:n
 .margin{color:#07564b;background:#e4f4ed;padding:.25rem .55rem;border-radius:5px;font-weight:650}
 .late{color:#8b360f;background:#ffeddc}
 .meta a{color:inherit}
-@container trip-comparison (width < 44rem){
+@container trip-comparison (width < 51rem){
  .days{grid-template-columns:1fr}
+}
+@container trip-comparison (width < 44rem){
  .modes{display:grid;grid-template-columns:1fr 1fr;width:100%}
  .modes button{padding:.3rem;white-space:normal}
  .actions button{width:100%}

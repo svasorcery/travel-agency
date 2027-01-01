@@ -15,13 +15,15 @@ import {
 } from '@angular/core';
 import type { TripHotelEvent } from '@travel/api-client';
 import type { HotelWalkChoice } from './trip-hotel-walk.component';
+import { type eveningWalk, reviewedEvening } from './trip-meeting';
 import { displayAmount } from './trip-option-comparison';
-import { type CalendarEntry, clock, hotelWalkDetails } from './trip-walk-calendar';
+import { type CalendarEntry, clock, hotelWalkDetails, minute } from './trip-walk-calendar';
 import { compareLocations } from './trip-walk-locations';
 import { placeName, type WalkingOption, walkPrice } from './trip-walk-rebuild';
 
 export interface WalkComparison {
   request: HotelWalkChoice;
+  evening?: ReturnType<typeof eveningWalk>;
   // A comparison retains no save selections.
   days: { option?: WalkingOption | null; issue?: string }[];
 }
@@ -58,7 +60,26 @@ export class TripWalkComparisonComponent {
       walk: hotelWalkDetails(option, this.entries(), this.calendarEvent()),
     })),
   );
-  readonly locations = computed(() => compareLocations(this.days()));
+  readonly reviewed = computed(() => reviewedEvening(this.prior()));
+  readonly evening = computed(() => {
+    const plan = this.comparison().evening?.schedule;
+    if (!plan) return;
+    let deadline = plan.back + plan.margin;
+    for (const event of [...this.entries(), this.calendarEvent()]) {
+      if (!event || event.date !== this.prior().days[0].date) continue;
+      const start = minute(event.start);
+      if (start >= plan.leave && start < deadline) deadline = start;
+    }
+    return { ...plan, deadline, gap: deadline - plan.back };
+  });
+  readonly locations = computed(() =>
+    compareLocations(
+      this.days(),
+      this.prior(),
+      this.reviewed() ? this.evening() : undefined,
+      this.comparison().evening?.issue ?? 'Вечерний путь не проверен.',
+    ),
+  );
   readonly showLocations = signal(false);
   readonly hasChoice = computed(() => this.days().some((day) => day.walk));
   readonly difference = computed(() => {
@@ -92,6 +113,11 @@ export class TripWalkComparisonComponent {
     if (this.busy() || this.comparison().request.baggage === baggage) return;
     this.confirmed.set(this.comparison().days.map(() => false));
     this.switchMode.emit(baggage);
+  }
+  chooseEvening() {
+    const plan = this.evening();
+    if (this.busy() || this.showLocations() || !this.reviewed() || !plan || plan.gap < 0) return;
+    this.chooseDay.emit({ ...this.comparison().request, baggage: 'room' });
   }
   confirm(index: number, value: boolean) {
     this.confirmed.update((values) => values.map((v, i) => (i === index ? value : v)));
