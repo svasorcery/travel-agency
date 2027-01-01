@@ -16,7 +16,7 @@
   @if(panel && locations(); as hotels){
     <div id="walk-locations">
       <p class="summary">Арка Главного штаба → Певческий мост</p>
-      <p class="meta">Время выхода, встречи и трансферы оставили как в вашем плане. Вечером вещи в номере. До заселения и после выезда
+      <p class="meta">В карточках ниже — одинаковое время выхода без дороги к встречам. Вечером вещи в номере. До заселения и после выезда
         @if(storage()){ предполагаем бесплатное хранение. Условия нужно уточнить.}
         @else{ вещи остаются с вами.}
       </p>
@@ -25,7 +25,8 @@
       @let source=costPlan();
       @if(selected && saved && source){
         <app-trip-hotel-cost [plan]="source" [prior]="prior()" [hotel]="selected" [saved]="saved"
-          [secondStart]="secondStart()" [storage]="storage()" [pending]="busy() || !!notice()" (closed)="closeCost()" />
+          [calendar]="meetingCalendar()"
+          [storage]="storage()" [pending]="busy() || !!notice()" (closed)="closeCost()" />
       }
       <div class="days">
         @for(hotel of hotels;track hotel.key){
@@ -50,7 +51,7 @@
             </div>
             @for(day of hotel.days;track $index){
               <div class="period">
-                <p class="eyebrow">{{$first?'Суббота · до заселения':$last?'Воскресенье · после выезда':'Суббота · после встреч'}}</p>
+                <p class="eyebrow">{{$first?'Суббота · до заселения':$last?'Воскресенье · после выезда':'Суббота · вечер без переезда'}}</p>
                 @if(day.result;as r){
                   <div class="timing">
                     <b>{{clock(r.leave)}}–{{clock(r.end)}}</b>
