@@ -1255,6 +1255,239 @@ describe('Rebuilding a saved journey', () => {
       bufferMinutes: 15,
     });
   });
+  function hotelCostScene() {
+    TestBed.configureTestingModule({ imports: [TripWalkComparisonComponent] });
+    const fixture = TestBed.createComponent(TripWalkComparisonComponent);
+    const root = fixture.nativeElement as HTMLElement;
+    const selected = vi.fn();
+    fixture.componentInstance.chooseDay.subscribe(selected);
+    const date = '2026-10-31';
+    const endDate = '2026-11-01';
+    const stops = [
+      { ...stop, dwellMinutes: 20 },
+      {
+        ...stop,
+        id: 'spb-pevchesky-bridge',
+        dwellMinutes: 15,
+        walkFromPreviousMinutes: 9,
+        incomingEdgeId: 'walk-spb-general-staff-spb-pevchesky-bridge',
+      },
+    ];
+    const sat = { ...option.days[0], date, programmeMinutes: 44, stops };
+    const sun = { ...sat, date: endDate };
+    const prior = {
+      ...option,
+      flight: { ...option.flight, id: 'RT5' },
+      hotel: { ...option.hotel, id: 'H4', nights: 1 },
+      days: [sat, { ...sun, stops: [] }],
+      price: {
+        ...option.price,
+        flightAndStayComplete: true,
+        knownSubtotal: '24000.00',
+        components: [option.price.components[0], { ...option.price.components[1], amount: '6000.00' }],
+      },
+    };
+    const plan = {
+      ...tripsExample,
+      brief: { ...brief, startDate: date, endDate, totalBudget: '30000.00' },
+      expenseEstimates: { meals: '3500.00', transfers: '1500.00' },
+      days: [
+        { date, blocks: [] },
+        { date: endDate, blocks: [] },
+      ],
+      unknownEstimateCount: 0,
+    };
+    const set = (name: string, value: unknown) => fixture.componentRef.setInput(name, value);
+    set('prior', prior);
+    set('costPlan', plan);
+    function render(leave = 1095, next?: string, baggage = 'estimate', blocked = false) {
+      set('entries', [
+        { date, start: '16:00', end: '18:00', blockId: manualId, title: 'Встреча' },
+        ...(next ? [{ date, start: next, end: '20:15', blockId: 'third', title: 'Звонок' }] : []),
+      ]);
+      set('comparison', {
+        request: { baggage, secondBlockId: manualId },
+        days: [
+          {
+            option: {
+              ...prior,
+              morning: {
+                leaveMinute: 645,
+                returnMinute: 729,
+                arrivalMinute: 630,
+                pickupMinute: 830,
+                dropEndMinute: 645,
+              },
+            },
+          },
+          blocked
+            ? { issue: 'Обязательная суббота' }
+            : {
+                option: {
+                  ...prior,
+                  days: [{ ...sat, stops: [] }, sun],
+                  afterCheckout: {
+                    leaveMinute: 735,
+                    returnMinute: 819,
+                    pickupMinute: 875,
+                    airportMinute: 900,
+                    dropEndMinute: 735,
+                  },
+                },
+              },
+        ],
+        evening: { schedule: { leave, back: leave + 84, margin: 1200 - leave - 84, stops: [] } },
+      });
+      fixture.detectChanges();
+    }
+    const get = (id: string) => {
+      const el = root.querySelector<HTMLInputElement>(id);
+      if (!el) throw new Error(id);
+      return el;
+    };
+    const click = (id: string) => {
+      get(id).click();
+      fixture.detectChanges();
+    };
+    const fill = (id: string, value: string) => {
+      const el = get(id);
+      el.value = value;
+      el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input'));
+      fixture.detectChanges();
+    };
+    const summary = () => get('#hotel-cost').textContent?.replace(/\s+/gu, ' ');
+    render();
+    click('#compare-locations');
+    return { get, click, fill, summary, render, root, plan, prior, selected, set, fixture };
+  }
+  it('does not imply a feasible evening when both hotels miss the only checked deadline', () => {
+    const { click, fill, summary, set, fixture } = hotelCostScene();
+    set('comparison', {
+      request: { baggage: 'estimate', secondBlockId: manualId },
+      days: [{ issue: 'Нет утра' }, { issue: 'Воскресенье недоступно' }],
+      evening: { schedule: { leave: 1125, back: 1209, margin: -9, stops: [] } },
+    });
+    fixture.detectChanges();
+    click('[data-cost-for="forum"]');
+    fill('#cost-meetings', 'move');
+    expect(summary()).toContain('Ни один из сравнимых периодов не подходит');
+    expect(summary()).not.toContain('можно погулять утром');
+  });
+  it('handles calendar expenses, missing categories and unsupported prices without taking a selection', () => {
+    const { click, fill, summary, plan, prior, root, selected, set, render } = hotelCostScene();
+    set('costPlan', { ...plan, days: tripsExample.days, unknownEstimateCount: 3 });
+    render();
+    click('[data-cost-for="moika"]');
+    fill('#cost-amount', '3000');
+    expect(summary()).toContain('32 500');
+    expect(summary()).toContain('без оценки в календаре — 3');
+    click('#hotel-cost input[type="checkbox"]');
+    expect(summary()).toContain('32 000');
+    expect(summary()).toContain('минимум на 2 000');
+    fill('#cost-transfers', '');
+    expect(summary()).toContain('30 500');
+    expect(summary()).not.toContain('Можно доплатить');
+    fill('#cost-transfers', '0');
+    expect(summary()).toContain('8 500');
+    fill('#cost-transfers', '9000');
+    expect(summary()).toContain('не хватает 500');
+    set('prior', { ...prior, price: { ...prior.price, flightAndStayComplete: false } });
+    render();
+    click('[data-cost-for="moika"]');
+    expect(summary()).toContain('Для сравнения нужны');
+    expect(root.querySelector('#cost-amount')).toBeNull();
+    expect(selected).not.toHaveBeenCalled();
+  });
+  it('ties the programme to one entrance and the actual meeting deadline', () => {
+    const { click, fill, summary, render, root } = hotelCostScene();
+    expect(root.querySelectorAll('[data-cost-for]')).toHaveLength(2);
+    click('[data-cost-for="moika"]');
+    expect(summary()).toContain('31 мин меньше');
+    expect(summary()).not.toContain('18:52');
+    fill('#cost-meetings', 'fixed');
+    expect(summary()).toContain('между гостиницами');
+    expect(summary()).not.toContain('18:52');
+    fill('#cost-meetings', 'move');
+    expect(summary()).toContain('18:52');
+    expect(summary()).toContain('18:21');
+    render(1095, '19:39');
+    expect(summary()).toContain('18:31');
+    expect(summary()).toContain('18:00');
+    render(1125);
+    expect(summary()).toContain('19:38');
+    expect(summary()).toContain('останется 22 мин');
+    expect(summary()).toContain('20:09');
+    expect(summary()).toContain('10:45–12:09');
+    click('[data-cost-for="forum"]');
+    expect(summary()).toContain('68 мин больше');
+    expect(summary()).not.toContain('17:13');
+    fill('#cost-meetings', 'move');
+    render();
+    expect(summary()).toContain('17:13');
+    expect(summary()).toContain('после выезда');
+    render(1005, '18:09', 'estimate', true);
+    expect(summary()).toContain('При прежнем начале встречи вечер не помещается');
+    expect(summary()).not.toContain('15:22');
+    expect(summary()).not.toContain('после выезда');
+  });
+  it('keeps cost edits outside the parent form, baggage, selection and other addresses', () => {
+    const { click, get, fill, summary, render, plan, prior, root, selected, set } = hotelCostScene();
+    const before = structuredClone({ plan, prior });
+    click('[data-cost-for="moika"]');
+    expect(summary()).toContain('7 000');
+    fill('#cost-amount', '3 000');
+    expect(summary()).toContain('32 000');
+    fill('#cost-transfers', '500');
+    expect(summary()).toContain('31 000');
+    expect(summary()).toContain('8 000');
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    get('#cost-amount').dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(true);
+    click('[data-cost-for="moika"]');
+    click('#compare-carry');
+    render(1095, undefined, 'carry');
+    expect(get('#cost-amount').value).toBe('3 000');
+    expect(get('#cost-transfers').value).toBe('500');
+    set('busy', true);
+    render();
+    expect(root.querySelector('#cost-result')).toBeNull();
+    set('busy', false);
+    set('notice', 'Ошибка пересчёта');
+    render();
+    expect(root.querySelector('#cost-result')).toBeNull();
+    set('notice', '');
+    render();
+    fill('#cost-amount', '-5');
+    expect(get('#cost-amount').getAttribute('aria-invalid')).toBe('true');
+    expect(summary()).not.toContain('31 000');
+    fill('#cost-amount', '');
+    expect(summary()).not.toContain('31 000');
+    fill('#cost-mode', 'price');
+    fill('#cost-amount', '9000');
+    expect(summary()).toContain('31 000');
+    fill('#cost-mode', 'less');
+    expect(get('#cost-amount').value).toBe('');
+    fill('#cost-amount', '2000');
+    expect(summary()).toContain('26 000');
+    click('[data-cost-for="forum"]');
+    expect(get('#cost-amount').value).toBe('');
+    expect(get('#cost-transfers').value).toBe('1500.00');
+    click('#cost-close');
+    expect(root.querySelector('#hotel-cost')).toBeNull();
+    click('[data-cost-for="moika"]');
+    fill('#cost-amount', '3000');
+    click('#locations-back');
+    click('#compare-locations');
+    expect(root.querySelector('#hotel-cost')).toBeNull();
+    click('[data-cost-for="moika"]');
+    set('costPlan', { ...plan, revision: '3', expenseEstimates: { meals: '1000', transfers: '0' } });
+    render();
+    expect(root.querySelector('#hotel-cost')).toBeNull();
+    click('[data-cost-for="moika"]');
+    expect(summary()).toContain('25 000');
+    expect(selected).not.toHaveBeenCalled();
+    expect({ plan, prior }).toEqual(before);
+  });
   it('compares only the prepared entrances and preserves the original choices on return', () => {
     TestBed.configureTestingModule({ imports: [TripWalkComparisonComponent] });
     const fixture = TestBed.createComponent(TripWalkComparisonComponent);
@@ -1294,6 +1527,7 @@ describe('Rebuilding a saved journey', () => {
     fixture.componentRef.setInput('prior', prior);
     input('estimate', [saturday, sunday]);
     click('#compare-locations');
+    expect(root.querySelector('[data-cost-for]')).toBeNull();
     const cards = () => [...root.querySelectorAll('#walk-locations article')].map((card) => card.textContent);
     for (const text of ['Мойка 22', '53 мин', '18 мин пешком', '35 мин', '10:45–11:38', '12:15–13:08', 'Запас 87 мин'])
       expect(cards()[0]).toContain(text);
