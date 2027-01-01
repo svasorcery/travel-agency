@@ -1,7 +1,7 @@
 import type { RailJourneyDetailsResult, RailSearchResult, RailSuggestions } from '@travel/api-client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { railDetailsFixture } from '../../../test-fixtures/rail-details-fixture';
-import { railFixture } from '../../../test-fixtures/rail-fixture';
+import { nextDepartureDate, railFixture } from '../../../test-fixtures/rail-fixture';
 import { RailState, type RailTransport } from './rail-state';
 
 function suggestions(code: string, generation = 'a'.repeat(32)): RailSuggestions {
@@ -195,7 +195,7 @@ describe('Rail click-time fictional selection', () => {
     if (fault === 'null-reference-reception') state.reference!.receivedAt = null;
     if (fault === 'damaged') result.items[0].tickets.damaged = true;
     if (fault === 'missing-attribution') result.attribution = null;
-    if (fault === 'request') state.date = '2027-01-01';
+    if (fault === 'request') state.date = nextDepartureDate(result.request.departureDate);
     if (fault === 'future') state.reference!.receivedAt = new Date(Date.now() + 1001).toISOString();
     if (fault === 'real') result.profile = 'real';
     expect(choice?.isCurrent()).toBe(false);
@@ -277,7 +277,7 @@ describe('Rail retained source receipt edges', () => {
   it('does not revive an old choice after criteria A-B-A and an identical subsequent reply', async () => {
     const { state, result } = await searchable();
     const old = state.captureSelection(result.items[0])!;
-    state.date = '2027-01-01';
+    state.date = nextDepartureDate(result.request.departureDate);
     state.criteriaChanged();
     state.date = result.request.departureDate;
     state.criteriaChanged();

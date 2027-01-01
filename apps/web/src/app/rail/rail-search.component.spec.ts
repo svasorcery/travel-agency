@@ -3,7 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { PLATFORM_ID } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import type { RailSearchResult, RailSuggestions } from '@travel/api-client';
-import { railFixture } from '../../../test-fixtures/rail-fixture';
+import { nextDepartureDate, railFixture } from '../../../test-fixtures/rail-fixture';
 import { RailSearchComponent } from './rail-search.component';
 
 const settle = async () => {
@@ -280,7 +280,7 @@ it.each([
     s.result!.modes[0].kind = 'limited';
     s.result!.modes[0].reasons = ['unrecognized-limit'];
   }
-  if (fault === 'criteria') s.component.state.date = '2027-01-01';
+  if (fault === 'criteria') s.component.state.date = nextDepartureDate(s.component.state.date);
   expect(s.component.selectionReason(row)).not.toBe('');
   s.component.choose(row);
   expect(emitted).toHaveLength(0);

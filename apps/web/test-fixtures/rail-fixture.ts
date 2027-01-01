@@ -1,4 +1,11 @@
 import type { RailJourney, RailRequest, RailSearchResult } from '@travel/api-client';
+
+export function nextDepartureDate(date: string): string {
+  const next = new Date(date);
+  next.setUTCDate(next.getUTCDate() + 1);
+  return next.toISOString().slice(0, 10);
+}
+
 export function railFixture(now = Date.parse('2026-10-20T12:00:00Z')): {
   request: RailRequest;
   result: RailSearchResult;
