@@ -165,6 +165,19 @@ whole journey yourself.
 node tools/trips/local-stack.mjs e2e --profile compare-spb-options --small-subnets --inspect
 ```
 
+For the isolated hotel-rate example, append `--hotel-rate-demo` to that command.
+Only interactive `compare-spb-options` accepts this flag. The launcher builds the
+`trips-rate-demo` Angular entry with a fictional search and rates. Hotels remains
+disabled. The five-minute viewing period starts when opening the example. It
+does not represent live inventory or change the historical trip dates.
+
+Use the saved 31 October–1 November 2026 RT5/H4 weekend for two adults.
+In the walk comparison open «А если жить ближе?», the Moika cost panel and
+«Сравнить тарифы с поездкой». Enter an assumed local check-in separately.
+Rate A has a separate local payment, rate B has a cancellation penalty, and the
+supplier-only control has no traveler price. Return to the manual estimate
+before choosing a walk for the original hotel.
+
 For a new `compare-spb-options` workspace on Docker Desktop's local Windows
 named pipe, the launcher records `windowsComparison` in its owned state. It
 allows up to 420 seconds for the initial PostgreSQL TCP check, including a

@@ -7,9 +7,58 @@
     <button id="cost-close" type="button" (click)="closed.emit()">Закрыть расчёт</button>
   </header>
   @if(costs(); as c){
+    @let snapshot=preview();
+    @let selected=rate();
+    @if(canInspect()){
+      <div class="rates">
+        <div class="rate-head">
+          <strong>Учебные тарифы Hotels</strong>
+          @if(snapshot){<button id="rate-manual" type="button" (click)="preview.set(null)">К ручной оценке</button>}
+        </div>
+        <p class="meta">Вымышленные условия на 31 октября — 1 ноября 2026 года. Один номер на двоих. Наличие не проверяется.</p>
+        @if(!snapshot || !snapshot.choices.length){
+          <button type="button" id="show-hotel-rates" (click)="inspectRates()">Сравнить тарифы с поездкой</button>
+        }
+        @if(snapshot?.message){<p class="warn" role="status">{{snapshot?.message}}</p>}
+        @if(snapshot && snapshot.choices.length){
+          <fieldset class="rate-choices">
+            <legend>Выберите один тариф · пример открыт на 5 минут</legend>
+            @for(item of snapshot.choices;track item.key){
+              <button type="button" [attr.data-trip-rate]="item.rate" [attr.aria-pressed]="selected===item" (click)="selectRate(item)">
+                {{item.supplierOnly?'Только цена поставщика':'Тариф '+item.rate}}
+              </button>
+            }
+          </fieldset>
+        }
+        @if(selected){
+          <div class="terms" role="status">
+            <p><b>{{selected.room}} · тариф {{selected.rate}}</b></p>
+            @if(selected.price;as price){
+              <p>За ночь {{rub(price.base)}} + на месте {{rub(price.local)}}. Всего <b>{{rub(price.total)}}</b>@if(c.roomDelta!==null){, {{delta(c.roomDelta)}} по сравнению с вашим планом}.</p>
+            } @else {
+              <p class="warn">@if(selected.supplierOnly){Известна сумма поставщику, цена для путешественника неизвестна.}@else{Нет полной цены для путешественника в рублях.} Для своей суммы вернитесь к ручной оценке.</p>
+            }
+            <p>@if(selected.breakfast!==null){Завтрак для {{selected.breakfast}} из 2 гостей.}@else{Завтрак не подтверждён.} Оценку питания оставили без изменений.</p>
+            <p>{{selected.cancellation}}.</p>
+          </div>
+        }
+      </div>
+    }
+    @if(!snapshot || selected){
+    @if(!selected){
     <p>Введите свою оценку за всё проживание для всей группы, включая сборы. Цены и наличие номеров не проверены.</p>
+    }
     <div class="columns">
       <div>
+        @if(selected){
+          @if(mapped()){
+            <label>Начало заселения, время Петербурга
+              <input type="time" id="rate-check-in" #checkInField form="" [value]="checkIn()" (input)="checkIn.set(checkInField.value)"
+                aria-describedby="rate-time-help" (keydown.enter)="$event.preventDefault()"/>
+            </label>
+            <p class="meta" id="rate-time-help">Ваше допущение для расчёта. Время заезда и выезда в тарифе не указано. Утро, хранение багажа и воскресенье заново не проверялись.</p>
+          }
+        } @else {
         <div class="pair price">
           <label>Как сравнить
             <select #modeField id="cost-mode" [value]="draft().mode" (change)="mode(modeField.value)">
@@ -28,6 +77,7 @@
           @if(c.invalid.amount){Проверьте сумму. Цена проживания и введённая сумма должны быть от 0 до 999 999 999,99 ₽, до двух знаков после запятой.}
           @else {В вашем плане проживание стоит {{rub(c.stay)}}.@if(c.room!==null && c.roomDelta!==null){ Здесь {{rub(c.room)}} · {{delta(c.roomDelta)}}.}}
         </p>
+        }
         <label>Где пройдут обе встречи?
           <select #meetingField id="cost-meetings" [value]="meetings()" (change)="changeMeetings(meetingField.value)">
             <option value="unknown">Неизвестно или разные адреса</option>
@@ -36,7 +86,7 @@
           </select>
         </label>
         @let travel=rides();
-        @if(fixed()){
+        @if(fixed() && (!selected || mapped())){
           <p class="meta">Обе встречи в гостинице «{{saved().name}}». Между встречами остаёмся там же.</p>
           <div class="pair">
             <label>К встречам, мин
@@ -116,12 +166,14 @@
         </div>
       } @else {<p>Расчёт недоступен до успешной проверки расписания.</p>}
     </div>
-    @if(!pending()){
+    @if(!pending() && timeIssue()){
+      <p class="warn" role="status">{{timeIssue()}}</p>
+    } @else if(!pending()){
       <div class="impact">
         @let walk=walking();
         <b>@if(walk===0){Столько же ходьбы}@else{Пешком на {{walk>0?walk:-walk}} мин {{walk>0?'больше':'меньше'}}}</b> за прогулку от входа и обратно.
-        @if(fixed()){
-          @if(travel && travel.travelMinutes!==null){ На два переезда уйдёт <b>{{travel.travelMinutes}} мин</b>.}
+        @if(fixed() || (selected && meetings()==='move')){
+          @if(fixed() && travel && travel.travelMinutes!==null){ На два переезда уйдёт <b>{{travel.travelMinutes}} мин</b>.}
           <div class="journeys" role="status">
             @if(!travel){
               <p class="warn">Не удалось определить обе встречи по календарю. Проверьте отметки в гостинице.</p>
@@ -129,8 +181,8 @@
               <div>
                 <h5>К первой встрече в {{clock(travel.firstStart)}}</h5>
                 @if(travel.outward;as o){
-                  <p>После оформления выезд в {{clock(o.depart)}}, прибытие в {{clock(o.arrive)}}. На подготовку нужно 15 минут.</p>
-                  @if(o.conflict){<p class="warn">Дорогу перекрывает запись {{o.conflict}}.</p>}
+                  <p>@if(fixed()){После оформления выезд в {{clock(o.depart)}}, прибытие в {{clock(o.arrive)}}.}@else{Оформление до {{clock(o.depart)}}.} На подготовку нужно 15 минут.</p>
+                  @if(o.conflict){<p class="warn">Конфликт с записью {{o.conflict}} во время оформления, дороги или подготовки.</p>}
                   @if(0 > o.margin){
                     <p class="warn">На дорогу и подготовку не хватает {{-o.margin}} мин. Закончить оформление нужно к {{clock(o.finishBy)}}.</p>
                   } @else if(!o.conflict){
@@ -139,12 +191,12 @@
                 } @else {<p>Уточните время дороги к встречам.</p>}
               </div>
               <div>
-                <h5>Вечер с переездом</h5>
+                <h5>{{fixed()?'Вечер с переездом':'После второй встречи'}}</h5>
                 @if(!travel.checked){
                   <p class="warn">{{hotel().days[1].issue || 'Нет проверенного времени выхода для вечерней прогулки.'}}</p>
                 } @else if(travel.evening;as e){
                   @if(!travel.reached){<p class="warn">Только если успеете на первую встречу</p>}
-                  <p>Обратно {{clock(e.depart)}}–{{clock(e.arrive)}}, затем 15 минут отдыха.</p>
+                  <p>@if(fixed()){Обратно {{clock(e.depart)}}–{{clock(e.arrive)}}, затем 15 минут отдыха.}@else{После встречи 15 минут отдыха.}</p>
                   <p>Прогулка <b>{{clock(e.leave)}}–{{clock(e.end)}}</b>.</p>
                   @if(0 > e.margin){
                     <p class="warn">К {{clock(e.deadline)}} не успеете, не хватает {{-e.margin}} мин.</p>
@@ -184,6 +236,7 @@
           <p>Сравниваем только путь от входов. Время и стоимость дороги между гостиницами не учтены. Выполнимость программы с такими встречами неизвестна.</p>
         }
       </div>
+    }
     }
   } @else {
     <p class="warn">Для сравнения нужны прежние даты, состав группы и отдельные полные цены перелёта и проживания в рублях без дополнительных сборов.</p>

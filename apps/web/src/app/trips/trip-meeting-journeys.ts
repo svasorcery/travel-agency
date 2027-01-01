@@ -29,7 +29,8 @@ export function meetingJourneys(
     return null;
 
   const start = minute(first.start);
-  const depart = minute(checkInAt.slice(11, 16)) + 15;
+  const checkIn = minute(checkInAt.slice(11, 16));
+  const depart = checkIn + 15;
   const prepare = start - 15;
   const end = minute(second.end);
   const out = rideMinutes(outbound);
@@ -39,11 +40,16 @@ export function meetingJourneys(
   const invalidOut = !!outbound.trim() && !validOut;
   const invalidBack = !!inbound.trim() && !validBack;
   const events = calendarEvent ? [...entries, calendarEvent] : entries;
+  // An alternative check-in can occupy a different interval from the saved one.
   const conflict =
     validOut &&
-    out > 0 &&
     events.find(
-      (b) => b.date === date && b !== first && b !== second && minute(b.start) < depart + out && minute(b.end) > depart,
+      (b) =>
+        b.date === date &&
+        b !== first &&
+        b !== second &&
+        ((minute(b.start) < depart + out && minute(b.end) > checkIn) ||
+          (minute(b.start) < start && minute(b.end) > prepare)),
     );
   const outward = validOut
     ? {

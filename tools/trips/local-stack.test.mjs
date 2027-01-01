@@ -54,6 +54,31 @@ test('only the fictional preview and comparison accept interactive inspection an
   }
 });
 
+test('the isolated hotel rate build is only available in explicit weekend inspection', async () => {
+  for (const flags of [
+    ['e2e', '--profile', 'compare-spb-options'],
+    ['e2e', '--profile', 'spb-option', '--inspect'],
+    ['up'],
+    ['e2e', '--profile', 'compare-spb-options', '--inspect'],
+  ]) {
+    const child = await implementation.run(
+      process.execPath,
+      ['tools/trips/local-stack.mjs', ...flags, '--hotel-rate-demo'],
+      {
+        allowFailure: true,
+        timeout: 10000,
+      },
+    );
+    assert.equal(child.code, 1);
+    assert.match(
+      child.stderr,
+      flags.includes('--inspect') && flags.includes('compare-spb-options')
+        ? /requires a local interactive terminal/
+        : /--hotel-rate-demo requires/,
+    );
+  }
+});
+
 async function completionWorkspace(t, profile = 'moscow') {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'trips-completion-')));
   const owned = {

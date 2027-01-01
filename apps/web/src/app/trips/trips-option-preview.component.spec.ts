@@ -16,7 +16,9 @@ import {
 } from '@travel/api-client';
 import { tripsExample } from '@travel/api-client/testing/trips';
 import { BehaviorSubject, of } from 'rxjs';
+import { hotelRateExample } from '../../../test-fixtures/trip-hotel-rate-example';
 import type { TravelAuthStatus } from '../auth/keycloak-session';
+import { TRIP_RATE_EXAMPLE } from './trip-hotel-rates';
 import { TripHotelWalkComponent } from './trip-hotel-walk.component';
 import { alternativeRequest, describeMeeting, eveningWalk, meetingIntent, meetingReview } from './trip-meeting';
 import { TripMeetingComponent } from './trip-meeting.component';
@@ -1255,8 +1257,11 @@ describe('Rebuilding a saved journey', () => {
       bufferMinutes: 15,
     });
   });
-  function hotelCostScene() {
-    TestBed.configureTestingModule({ imports: [TripWalkComparisonComponent] });
+  function hotelCostScene(example?: () => ReturnType<typeof hotelRateExample>) {
+    TestBed.configureTestingModule({
+      imports: [TripWalkComparisonComponent],
+      providers: example ? [{ provide: TRIP_RATE_EXAMPLE, useValue: example }] : [],
+    });
     const fixture = TestBed.createComponent(TripWalkComparisonComponent);
     const root = fixture.nativeElement as HTMLElement;
     const selected = vi.fn();
@@ -1360,8 +1365,13 @@ describe('Rebuilding a saved journey', () => {
     click('#compare-locations');
     return { get, click, fill, summary, render, root, plan, prior, selected, set, fixture };
   }
-  function fixedMeetingScene(start = '15:00', end = '18:30', next?: string) {
-    const scene = hotelCostScene();
+  function fixedMeetingScene(
+    start = '15:00',
+    end = '18:30',
+    next?: string,
+    example?: () => ReturnType<typeof hotelRateExample>,
+  ) {
+    const scene = hotelCostScene(example);
     const { set, fixture, click, fill } = scene;
     const prior = decodeSavedTripOption(history)?.preview.option;
     if (!prior) throw new Error('Missing saved programme');
@@ -1407,6 +1417,7 @@ describe('Rebuilding a saved journey', () => {
   }
   it('keeps a late first arrival separate from an otherwise possible evening', () => {
     const { fill, summary, root } = fixedMeetingScene('14:30', '18:00');
+    expect(root.querySelector('#show-hotel-rates')).toBeNull();
     fill('#ride-out', '20');
     fill('#ride-back', '20');
     expect(summary()).toContain('13:55');
@@ -1414,6 +1425,137 @@ describe('Rebuilding a saved journey', () => {
     expect(summary()).toContain('18:35–19:28');
     expect(summary()).toContain('Только если успеете на первую встречу');
     expect(root.querySelector('#rides-fit')).toBeNull();
+  });
+  function rateScene(start = '15:00', example: () => ReturnType<typeof hotelRateExample> = hotelRateExample) {
+    const scene = fixedMeetingScene(start, '18:30', undefined, example);
+    scene.fill('#ride-out', '20');
+    scene.fill('#ride-back', '20');
+    scene.fill('#cost-transfers', '2300');
+    scene.click('#show-hotel-rates');
+    return scene;
+  }
+  it('compares one rate at a time for the same stay and restores the manual comparison', () => {
+    const { click, fill, summary, get, root, selected, plan } = rateScene();
+    const original = structuredClone(plan);
+    click('[data-trip-rate="А"]');
+    expect(summary()).toContain('9 600');
+    expect(summary()).toContain('33 400');
+    expect(summary()).toContain('4 400');
+    expect(summary()).toContain('3 400');
+    expect(summary()).toContain('Завтрак для 1 из 2');
+    expect(summary()).toContain('Невозвратный');
+    expect(root.querySelector('#rides-fit,#cost-amount')).toBeNull();
+    fill('#rate-check-in', '15:00');
+    expect(summary()).toContain('не хватает 50 мин');
+    expect(summary()).toContain('19:05–19:58');
+    expect(root.querySelector('#rides-fit')).toBeNull();
+    click('[data-trip-rate="Б"]');
+    expect(get('#rate-check-in').value).toBe('');
+    expect(root.querySelector('#rides-fit')).toBeNull();
+    expect(summary()).toContain('33 300');
+    expect(summary()).toContain('4 300');
+    expect(summary()).toContain('3 300');
+    expect(summary()).toContain('Завтрак для 2 из 2');
+    expect(summary()).toContain('штраф 1 500');
+    expect(summary()).toContain('6 200');
+    fill('#rate-check-in', '14:00');
+    expect(summary()).toContain('останется 10 мин');
+    expect(get('#rides-fit').textContent).toContain('останется 2 мин');
+    fill('#rate-check-in', '10:00');
+    expect(root.querySelector('#rides-fit')).toBeNull();
+    fill('#rate-check-in', '23:59');
+    expect(summary()).toContain('Оформление не закончится');
+    fill('#rate-check-in', '');
+    expect(root.querySelector('#rides-fit')).toBeNull();
+    click('[data-trip-rate="В"]');
+    expect(summary()).toContain('цена для путешественника неизвестна');
+    expect(summary()).not.toContain('Поездка на');
+    expect(summary()).not.toContain('33 300');
+    expect(summary()).not.toContain('7 800');
+    click('#rate-manual');
+    expect(get('#cost-amount').value).toBe('3000');
+    expect(summary()).toContain('32 800');
+    expect(selected).not.toHaveBeenCalled();
+    expect(plan).toEqual(original);
+  });
+  it('rechecks conflicts at a new assumed check-in and keeps the existing blocked evening', () => {
+    const { fixture, click, fill, summary, root, set } = rateScene();
+    const entries = fixture.componentInstance.entries();
+    set('entries', [
+      ...entries,
+      {
+        ...entries[0],
+        blockId: 'third',
+        selected: false,
+        walkAfter: false,
+        start: '13:10',
+        end: '13:20',
+        title: 'Прочая запись',
+      },
+    ]);
+    fixture.detectChanges();
+    click('[data-trip-rate="Б"]');
+    fill('#rate-check-in', '13:00');
+    expect(summary()).toContain('13:10–13:20');
+    expect(root.querySelector('#rides-fit')).toBeNull();
+    fill('#rate-check-in', '14:00');
+    expect(root.querySelector('#rides-fit')).not.toBeNull();
+    set('comparison', { ...fixture.componentInstance.comparison(), evening: { issue: 'Время занято' } });
+    fixture.detectChanges();
+    expect(summary()).toContain('Время занято');
+    expect(root.querySelector('#rides-fit')).toBeNull();
+  });
+  it('checks both rates against the original 14:30 meeting and uses the new address for the moved meetings', () => {
+    const { click, fill, summary, root } = rateScene('14:30');
+    click('[data-trip-rate="А"]');
+    fill('#rate-check-in', '15:00');
+    expect(summary()).toContain('не хватает 80 мин');
+    click('[data-trip-rate="Б"]');
+    fill('#rate-check-in', '14:00');
+    expect(summary()).toContain('не хватает 20 мин');
+    fill('#cost-meetings', 'move');
+    expect(summary()).toContain('19:38');
+    expect(root.querySelector('#rides-fit')).not.toBeNull();
+    expect(summary()).not.toContain('после выезда уже не поместится');
+    click('[data-cost-for="forum"]');
+    expect(root.querySelector('#show-hotel-rates,#rate-check-in')).toBeNull();
+  });
+  it('retains the financial comparison without attributing another property to the entrance', () => {
+    const { click, summary, root } = rateScene('15:00', () => {
+      const sample = hotelRateExample();
+      sample.entrance.propertyId = 'other';
+      return sample;
+    });
+    click('[data-trip-rate="Б"]');
+    expect(summary()).toContain('33 300');
+    expect(summary()).toContain('Вход не подтверждён');
+    expect(root.querySelector('#rides-fit,#rate-check-in')).toBeNull();
+    expect(summary()).not.toContain('Пешком на');
+  });
+  it('drops the selected rate at expiry and when a new saved revision arrives', () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    try {
+      const { click, fill, summary, fixture, root, plan, set } = rateScene('15:00', () => {
+        const sample = hotelRateExample();
+        sample.rates.expiresAt = new Date(Date.now() + 1000).toISOString();
+        return sample;
+      });
+      click('[data-trip-rate="Б"]');
+      fill('#rate-check-in', '14:00');
+      expect(summary()).toContain('33 300');
+      vi.advanceTimersByTime(1000);
+      fixture.detectChanges();
+      expect(summary()).toContain('истёк');
+      expect(summary()).not.toContain('33 300');
+      expect(root.querySelector('#rate-check-in,#rides-fit')).toBeNull();
+      click('#show-hotel-rates');
+      click('[data-trip-rate="Б"]');
+      set('costPlan', { ...plan, revision: '4' });
+      fixture.detectChanges();
+      expect(root.querySelector('#hotel-cost')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it('uses the checked earlier appointment and never invents a departure for a blocked walk', () => {
     const { summary, fill } = fixedMeetingScene('15:00', '18:00', '19:50');
