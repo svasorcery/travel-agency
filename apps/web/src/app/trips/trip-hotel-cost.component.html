@@ -1,0 +1,131 @@
+<section id="hotel-cost" aria-labelledby="cost-name">
+  <header>
+    <div>
+      <p class="meta">Сравнение с гостиницей «{{saved().name}}» · {{plan().brief.adults}} взр.</p>
+      <h4 id="cost-name" #heading tabindex="-1">{{hotel().name}}</h4>
+    </div>
+    <button id="cost-close" type="button" (click)="closed.emit()">Закрыть расчёт</button>
+  </header>
+  @if(costs(); as c){
+    <p>Введите свою оценку за всё проживание для всей группы, включая сборы. Цены и наличие номеров не проверены.</p>
+    <div class="columns">
+      <div>
+        <div class="pair price">
+          <label>Как сравнить
+            <select #modeField id="cost-mode" [value]="draft().mode" (change)="mode(modeField.value)">
+              <option value="more">Дороже на</option>
+              <option value="less">Дешевле на</option>
+              <option value="price">Цена за всё проживание</option>
+            </select>
+          </label>
+          <label>{{draft().mode==='price'?'Цена':'Разница'}}, ₽
+            <input id="cost-amount" #amount type="text" inputmode="decimal" form="" autocomplete="off" maxlength="18"
+              [attr.aria-invalid]="c.invalid.amount" aria-describedby="price-help"
+              [value]="draft().amount" (input)="edit('amount',amount.value)" (keydown.enter)="$event.preventDefault()"/>
+          </label>
+        </div>
+        <p id="price-help" class="meta" [class.warn]="c.invalid.amount">
+          @if(c.invalid.amount){Проверьте сумму. Цена проживания и введённая сумма должны быть от 0 до 999 999 999,99 ₽, до двух знаков после запятой.}
+          @else {В вашем плане проживание стоит {{rub(c.stay)}}.@if(c.room!==null && c.roomDelta!==null){ Здесь {{rub(c.room)}} · {{delta(c.roomDelta)}}.}}
+        </p>
+        <div class="pair">
+          @for(item of expenses;track item.key){
+            <label>{{item.label}}, ₽
+              <input #expense [id]="'cost-'+item.key" type="text" inputmode="decimal" form="" maxlength="18" autocomplete="off"
+                [attr.aria-invalid]="c.invalid[item.key]" aria-describedby="expense-help" [value]="draft()[item.key]"
+                (input)="edit(item.key,expense.value)" (keydown.enter)="$event.preventDefault()"/>
+            </label>
+          }
+        </div>
+        <p id="expense-help" class="meta" [class.warn]="c.invalid.meals || c.invalid.transfers">
+          @if(c.invalid.meals || c.invalid.transfers){Введите сумму от 0 до 999 999 999,99 ₽ с точностью до копеек.}
+          @else {Правки действуют только для этого расчёта. Пустое поле означает неизвестную сумму, 0 — расхода нет.}
+        </p>
+        @if(c.extras.length){
+          <details>
+            <summary>Дополнительно из календаря · {{rub(c.calendar)}}</summary>
+            <p class="meta">Отметьте уже учтённые расходы, чтобы убрать их из обоих расчётов.</p>
+            @for(block of c.extras;track block.blockId){
+              <label class="block"><input type="checkbox" [checked]="block.excluded" (change)="toggle(block.blockId)"/>
+                {{block.title}} · {{rub(block.amount)}}
+              </label>
+            }
+          </details>
+        }
+        <label>Обе встречи пройдут в новой гостинице?
+          <select #meetingField id="cost-meetings" [value]="meetings()" (change)="meetings.set(meetingField.value)">
+            <option value="unknown">Пока неизвестно</option>
+            <option value="move">Да, обе здесь</option>
+            <option value="fixed">По прежнему адресу</option>
+          </select>
+        </label>
+      </div>
+      @if(!pending()){
+        <div class="result" id="cost-result" role="status">
+          <p class="meta">По указанным расходам · перелёт {{rub(c.fare)}}</p>
+          <h5>{{saved().name}} <strong>{{rub(c.current.total)}}</strong></h5>
+          @if(c.current.missing.length){<p class="meta">Не учтено в плане — {{c.current.missing.join(', ')}}.</p>}
+          @if(c.current.balance!==null){<p class="meta" [class.warn]="c.current.balance<0">{{balance(c.current.balance,!!c.unknownBlocks || !!c.current.missing.length)}}</p>}
+          <h5>{{hotel().name}}
+            @if(c.room!==null && !c.invalid.meals && !c.invalid.transfers){<strong>{{rub(c.alternative.total)}}</strong>}
+            @else{<span>—</span>}
+          </h5>
+          @if(c.alternative.missing.length){<p class="meta">Не учтено в этом варианте — {{c.alternative.missing.join(', ')}}.</p>}
+          @if(c.tripDelta!==null){<p>Поездка {{delta(c.tripDelta)}}.</p>}
+          @if(c.budget!==null){
+            <div class="budget">
+              <b>Бюджет {{rub(c.budget)}}</b>
+              @if(c.alternative.balance!==null && c.room!==null && !c.invalid.meals && !c.invalid.transfers){
+                <p [class.warn]="c.alternative.balance<0">{{balance(c.alternative.balance,!!c.unknownBlocks || !!c.alternative.missing.length)}}</p>
+              }
+              @if(c.roomLimit!==null && c.surchargeLimit!==null){
+                @if(0 > c.roomLimit){
+                  <p class="warn">Даже без оплаты номера не хватает {{rub(c.roomLimit)}}.</p>
+                } @else {
+                  <p>На проживание до <b>{{rub(c.roomLimit)}}</b>.
+                    @if(0 > c.surchargeLimit){Нужно дешевле минимум на {{rub(c.surchargeLimit)}}.}
+                    @else if(c.surchargeLimit>0){Можно доплатить до {{rub(c.surchargeLimit)}}.}
+                    @else{Запаса на доплату нет.}
+                  </p>
+                }
+              }
+            </div>
+          }
+          @if(c.unknownBlocks){<p class="meta">Записей без оценки в календаре — {{c.unknownBlocks}}. Их расходы не учтены.</p>}
+        </div>
+      } @else {<p>Расчёт недоступен до успешной проверки расписания.</p>}
+    </div>
+    @if(!pending()){
+      <div class="impact">
+        @let walk=walking();
+        <b>@if(walk===0){Столько же ходьбы}@else{Пешком на {{walk>0?walk:-walk}} мин {{walk>0?'больше':'меньше'}}}</b> за прогулку от входа и обратно.
+        @if(impact(); as info){
+          @for(change of info.changes;track change){<p><b>{{change}}</b></p>}
+          @if(info.comparable && !info.changes.length){<p>{{info.fits?'По времени подходят те же проверенные периоды.':'Ни один из сравнимых периодов не подходит.'}}</p>}
+          @if(info.evening;as e){
+            <p>Возврат вечером в {{clock(e.other.end)}} вместо {{clock(e.current.end)}}.
+              @if(e.other.margin>0){До {{clock(e.current.deadline)}} останется {{e.other.margin}} мин.}
+              @else if(e.other.margin===0){Ровно к {{clock(e.current.deadline)}}, без запаса.}
+              @else{К {{clock(e.current.deadline)}} не успеете, не хватает {{-e.other.margin}} мин.}
+            </p>
+            @if(e.limits.length){
+              <p>Когда закончить вторую встречу, чтобы успеть отдохнуть 15 минут и погулять?</p>
+              @for(limit of e.limits;track limit.name){
+                <div>{{limit.name}} · <b>{{limit.finish || 'При прежнем начале встречи вечер не помещается'}}</b></div>
+              }
+            }
+          }
+          @if(info.morning;as morning){
+            <p>Если оставить гостиницу «{{saved().name}}», можно погулять утром {{clock(morning.leave)}}–{{clock(morning.end)}} без доплаты за проживание
+              @if(storage()){ при подтверждённом бесплатном хранении багажа.}@else{ с вещами.}
+            </p>
+          }
+        } @else {
+          <p>Сравниваем только путь от входов. Время и стоимость дороги между гостиницами не учтены. Выполнимость программы с такими встречами неизвестна.</p>
+        }
+      </div>
+    }
+  } @else {
+    <p class="warn">Для сравнения нужны прежние даты, состав группы и отдельные полные цены перелёта и проживания в рублях без дополнительных сборов.</p>
+  }
+</section>

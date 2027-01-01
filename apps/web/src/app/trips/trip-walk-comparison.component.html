@@ -15,16 +15,32 @@
   }
   @if(panel && locations(); as hotels){
     <div id="walk-locations">
-      <p class="summary">Арка Главного штаба → Певческий мост. От «Мойки 22» <strong>на {{hotels[2].walking-hotels[0].walking}} мин меньше ходьбы</strong>, чем от вашей гостиницы.</p>
+      <p class="summary">Арка Главного штаба → Певческий мост</p>
       <p class="meta">Время выхода, встречи и трансферы оставили как в вашем плане. Вечером вещи в номере. До заселения и после выезда
         @if(storage()){ предполагаем бесплатное хранение. Условия нужно уточнить.}
         @else{ вещи остаются с вами.}
       </p>
+      @let selected=selectedLocation();
+      @let saved=savedLocation();
+      @let source=costPlan();
+      @if(selected && saved && source){
+        <app-trip-hotel-cost [plan]="source" [prior]="prior()" [hotel]="selected" [saved]="saved"
+          [secondStart]="secondStart()" [storage]="storage()" [pending]="busy() || !!notice()" (closed)="closeCost()" />
+      }
       <div class="days">
-        @for(hotel of hotels;track hotel.name){
-          <article>
+        @for(hotel of hotels;track hotel.key){
+          <article [class.selected]="hotel.key===costKey()">
             <h4>{{hotel.name}}</h4>
             <span class="meta">{{hotel.address}}</span>
+            @if(source){
+              @if(hotel.key!=='saved'){
+                <button #priceButton type="button" class="compare-price" [attr.data-cost-for]="hotel.key"
+                  [attr.aria-expanded]="hotel.key===costKey()" [attr.aria-label]="'Сравнить стоимость · '+hotel.name"
+                  (click)="compareCost(hotel.key,priceButton)">{{hotel.key===costKey()?'К расчёту':'Сравнить стоимость'}}</button>
+              } @else {
+                <span class="saved-price">В сохранённом плане</span>
+              }
+            }
             <div class="interval"><strong>{{hotel.duration}} мин</strong><span>из них <b>{{hotel.walking}} мин пешком</b></span></div>
             <div class="legs">
               <div><span>До Арки @if(hotel.toArch){ · {{hotel.toArch}} м}</span><b>{{hotel.out}} мин</b></div>

@@ -13,12 +13,13 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import type { TripHotelEvent } from '@travel/api-client';
+import type { TripHotelEvent, TripWorkspacePlan } from '@travel/api-client';
+import { TripHotelCostComponent } from './trip-hotel-cost.component';
 import type { HotelWalkChoice } from './trip-hotel-walk.component';
 import { type eveningWalk, reviewedEvening } from './trip-meeting';
 import { displayAmount } from './trip-option-comparison';
 import { type CalendarEntry, clock, hotelWalkDetails, minute } from './trip-walk-calendar';
-import { compareLocations } from './trip-walk-locations';
+import { compareLocations, type EntranceKey } from './trip-walk-locations';
 import { placeName, type WalkingOption, walkPrice } from './trip-walk-rebuild';
 
 export interface WalkComparison {
@@ -30,6 +31,7 @@ export interface WalkComparison {
 
 @Component({
   selector: 'app-trip-walk-comparison',
+  imports: [TripHotelCostComponent],
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './trip-walk-comparison.component.html',
@@ -37,6 +39,7 @@ export interface WalkComparison {
 })
 export class TripWalkComparisonComponent {
   readonly comparison = input.required<WalkComparison>();
+  readonly costPlan = input<TripWorkspacePlan | null>(null);
   readonly entries = input.required<CalendarEntry[]>();
   readonly calendarEvent = input<TripHotelEvent>();
   readonly prior = input.required<WalkingOption>();
@@ -81,6 +84,27 @@ export class TripWalkComparisonComponent {
     ),
   );
   readonly showLocations = signal(false);
+  readonly costKey = linkedSignal({
+    source: () => [this.costPlan(), this.prior(), this.showLocations()],
+    computation: (): EntranceKey | null => null,
+  });
+  readonly selectedLocation = computed(() => this.locations()?.find((h) => h.key === this.costKey()));
+  readonly savedLocation = computed(() => this.locations()?.find((h) => h.key === 'saved'));
+  readonly secondStart = computed(() => {
+    const second = this.entries().find((b) => b.blockId === this.comparison().request.secondBlockId);
+    return second ? minute(second.start) : null;
+  });
+  private opener?: HTMLButtonElement;
+  compareCost(key: EntranceKey, button: HTMLButtonElement) {
+    this.opener = button;
+    this.costKey.set(key);
+    afterNextRender(() => this.costPanel()?.focus(), { injector: this.injector });
+  }
+  private readonly costPanel = viewChild(TripHotelCostComponent);
+  closeCost() {
+    this.costKey.set(null);
+    this.opener?.focus();
+  }
   readonly hasChoice = computed(() => this.days().some((day) => day.walk));
   readonly difference = computed(() => {
     const [sat, sun] = this.days();

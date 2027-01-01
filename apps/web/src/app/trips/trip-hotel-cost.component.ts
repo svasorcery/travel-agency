@@ -1,0 +1,133 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  type ElementRef,
+  input,
+  linkedSignal,
+  output,
+  viewChild,
+} from '@angular/core';
+import { type TripWorkspacePlan, tripDecimal } from '@travel/api-client';
+import { compareHotelCost, type HotelCostDraft } from './trip-hotel-cost';
+import { displayAmount } from './trip-option-comparison';
+import { clock } from './trip-walk-calendar';
+import type { WalkLocation } from './trip-walk-locations';
+import type { WalkingOption } from './trip-walk-rebuild';
+
+@Component({
+  selector: 'app-trip-hotel-cost',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './trip-hotel-cost.component.html',
+  styleUrl: './trip-hotel-cost.component.scss',
+})
+export class TripHotelCostComponent {
+  readonly plan = input.required<TripWorkspacePlan>();
+  readonly prior = input.required<WalkingOption>();
+  readonly saved = input.required<WalkLocation>();
+  readonly hotel = input.required<WalkLocation>();
+  readonly secondStart = input.required<number | null>();
+  readonly storage = input.required<boolean>();
+  readonly pending = input.required<boolean>();
+  readonly closed = output<void>();
+  readonly clock = clock;
+  readonly expenses = [
+    { key: 'meals', label: 'Питание' },
+    { key: 'transfers', label: 'Трансфер' },
+  ] as const;
+  private readonly heading = viewChild<ElementRef<HTMLElement>>('heading');
+
+  // Baggage recalculation replaces the timings, but not the selected entrance.
+  private readonly key = computed(() => this.hotel().key);
+  readonly meetings = linkedSignal(() => {
+    this.key();
+    return 'unknown';
+  });
+  readonly draft = linkedSignal<HotelCostDraft>(() => {
+    this.key();
+    const estimates = this.plan().expenseEstimates;
+    return {
+      mode: 'more',
+      amount: '',
+      meals: estimates?.meals ?? '',
+      transfers: estimates?.transfers ?? '',
+      excludedBlockIds: [],
+    };
+  });
+  readonly costs = computed(() => compareHotelCost(this.prior(), this.plan(), this.draft()));
+  readonly walking = computed(() => this.hotel().walking - this.saved().walking);
+  readonly impact = computed(() => {
+    if (this.meetings() !== 'move') return null;
+    const source = this.saved().days,
+      target = this.hotel().days;
+    const changes: string[] = [];
+    const periods = ['до заселения', 'после встреч', 'после выезда'];
+    let comparable = 0;
+    let fits = false;
+    for (const [i, day] of source.entries()) {
+      const a = day.result,
+        b = target[i].result;
+      if (!a || !b) continue;
+      comparable++;
+      const savedFits = a.margin >= 0;
+      const alternativeFits = b.margin >= 0;
+      fits ||= alternativeFits;
+      if (savedFits !== alternativeFits) {
+        changes.push(
+          alternativeFits ? `Появится время для прогулки ${periods[i]}.` : `Прогулка ${periods[i]} уже не поместится.`,
+        );
+      }
+    }
+    const current = source[1].result,
+      other = target[1].result;
+    const start = this.secondStart();
+    const evening =
+      current && other
+        ? {
+            current,
+            other,
+            limits:
+              start === null
+                ? []
+                : [this.saved(), this.hotel()].map((location) => {
+                    const finish = current.deadline - location.duration - 15;
+                    return { name: location.name, finish: finish > start ? clock(finish) : null };
+                  }),
+          }
+        : null;
+    return { changes, comparable, fits, evening, morning: current && current.margin < 0 ? source[0].result : null };
+  });
+
+  focus() {
+    const el = this.heading()?.nativeElement;
+    el?.focus({ preventScroll: true });
+    el?.scrollIntoView?.({ block: 'start', behavior: 'instant' });
+  }
+  mode(value: string) {
+    if (value === 'price' || value === 'less' || value === 'more')
+      this.draft.update((d) => ({ ...d, mode: value, amount: '' }));
+  }
+  edit(field: 'amount' | 'meals' | 'transfers', value: string) {
+    this.draft.update((d) => ({ ...d, [field]: value }));
+  }
+  toggle(id: string) {
+    this.draft.update((d) => ({
+      ...d,
+      excludedBlockIds: d.excludedBlockIds.includes(id)
+        ? d.excludedBlockIds.filter((x) => x !== id)
+        : [...d.excludedBlockIds, id],
+    }));
+  }
+  rub(amount: bigint) {
+    return displayAmount(tripDecimal(amount < 0n ? -amount : amount), 'RUB');
+  }
+  delta(amount: bigint) {
+    if (amount === 0n) return 'без изменения цены';
+    return `на ${this.rub(amount)} ${amount > 0n ? 'дороже' : 'дешевле'}`;
+  }
+  balance(value: bigint, partial: boolean) {
+    if (value < 0n) return `Превышение ${partial ? 'минимум ' : ''}на ${this.rub(value)}`;
+    if (value === 0n) return 'Учтённые расходы равны бюджету';
+    return `Остаток по оценкам ${this.rub(value)}`;
+  }
+}

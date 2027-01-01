@@ -37,6 +37,10 @@ input{accent-color:#07564b;margin:.18rem 0 0;width:1.15rem;height:1.15rem;flex:n
 .problem{background:#fffbf1;border-color:#dbc08e}
 .warning{margin-top:1rem;color:#87460d}
 #compare-locations{margin-top:.25rem}
+.compare-price{margin-top:.65rem}
+.saved-price{margin-top:.65rem;display:grid;place-items:center;min-height:44px;background:#edf7f2;color:#07564b;border-radius:6px;font-weight:600}
+article.selected{border-color:#07564b;box-shadow:inset 0 0 0 1px #07564b}
+.compare-price[aria-expanded=true]{background:#e4f4ed}
 .legs div,.timing{display:flex;align-items:baseline;justify-content:space-between;gap:.45rem;flex-wrap:wrap}
 .legs div{margin:.25rem 0}
 .period{border-top:1px solid #d5e5dd;margin-top:.7rem;padding-top:.25rem}

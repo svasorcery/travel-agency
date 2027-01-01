@@ -89,6 +89,7 @@
             (chooseBaggage)="suggest($event)" (backRequested)="backFromHotelWalk()" (returnRequested)="close()"/>
         } @else if(!s.draft.candidate && s.comparison;as comparison){
           <app-trip-walk-comparison [comparison]="comparison" [prior]="original" [busy]="busy()" [notice]="message()"
+            [costPlan]="saved().preview.catalogueVersion === 'C' ? s.plan : null"
             [entries]="s.entries" [calendarEvent]="s.calendarEvent" [budget]="s.plan.brief.totalBudget" [exclusions]="excludedNames()"
             (switchMode)="compareWalks($event)" (chooseDay)="suggest($event)" (backRequested)="backFromHotelWalk()" (returnRequested)="close()"/>
         } @else if(canMove() && priceBasisChanged()){

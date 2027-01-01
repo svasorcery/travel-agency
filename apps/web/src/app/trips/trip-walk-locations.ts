@@ -3,9 +3,12 @@ import type { WalkingOption } from './trip-walk-rebuild';
 
 // OSM, 2026-12-27. Entrance → Arch, Singing Bridge → entrance. See trips-hotel-walk-locations/routes.md.
 const entrances = [
-  { name: 'Гранд Отель Мойка 22', address: 'Набережная реки Мойки, 22', toArch: 290, fromBridge: 50 },
-  { name: 'Невский Форум', address: 'Невский проспект, 69', toArch: 2350, fromBridge: 2440 },
-];
+  { key: 'moika', name: 'Гранд Отель Мойка 22', address: 'Набережная реки Мойки, 22', toArch: 290, fromBridge: 50 },
+  { key: 'forum', name: 'Невский Форум', address: 'Невский проспект, 69', toArch: 2350, fromBridge: 2440 },
+] as const;
+
+export type EntranceKey = (typeof entrances)[number]['key'];
+export type WalkLocation = NonNullable<ReturnType<typeof compareLocations>>[number];
 
 type Period = { walk: ReturnType<typeof hotelWalkDetails>; issue?: string };
 
@@ -56,6 +59,7 @@ export function compareLocations(
     { slot: daytime(periods[1]), issue: periods[1].issue },
   ];
   const reference = {
+    key: 'saved' as const,
     name: prior.hotel.name,
     address: 'Ваша гостиница · условная дорога',
     toArch: null,
