@@ -94,6 +94,65 @@ async function setup(flightLinks: object = { availability: () => of(false) }, in
   return { fixture, page: fixture.componentInstance, api, auth, plan };
 }
 
+describe('Whole-trip estimates on a saved plan', () => {
+  it('starts empty, undoes a first edit and sends only the explicitly saved category', async () => {
+    const { fixture, page, api, plan } = await setup();
+    const root = fixture.nativeElement as HTMLElement;
+    const meals = root.querySelector<HTMLInputElement>('#trip-expense-meals');
+    const transfers = root.querySelector<HTMLInputElement>('#trip-expense-transfers');
+    if (!meals || !transfers) throw new Error('Missing expense inputs on saved plan');
+    const fill = async (input: HTMLInputElement, value: string) => {
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+      await fixture.whenStable();
+    };
+    expect([meals.value, transfers.value]).toEqual(['', '']);
+    expect(root.querySelectorAll('.estimates')).toHaveLength(1);
+    expect(page.state.dirty()).toBe(false);
+    await fill(meals, '3 500,20');
+    expect(page.state.totals()?.subtotal).toBe('4000.20');
+    await fill(meals, '');
+    expect(page.state.dirty()).toBe(false);
+    expect(page.state.buffer()).not.toHaveProperty('expenseEstimates');
+    await page.submit();
+    expect(api.replace).not.toHaveBeenCalled();
+    await fill(transfers, '0');
+    expect(page.state.dirty()).toBe(true);
+    const expenseEstimates = { meals: null, transfers: '0.00' };
+    api.replace.mockReturnValue(of({ ...plan, revision: '3', expenseEstimates }));
+    await page.submit();
+    expect(api.replace).toHaveBeenCalledExactlyOnceWith(
+      plan.tripId,
+      plan.revision,
+      expect.objectContaining({ expenseEstimates, days: plan.days }),
+      'token',
+    );
+    expect(page.state.dirty()).toBe(false);
+    await fill(transfers, '');
+    api.replace.mockReturnValue(of({ ...plan, revision: '4' }));
+    await page.submit();
+    expect(api.replace.mock.calls[1][2].expenseEstimates).toEqual({ meals: null, transfers: null });
+    await fixture.whenStable();
+    expect(root.querySelector('#trip-expense-transfers')).not.toBeNull();
+    expect(page.state.dirty()).toBe(false);
+  });
+  it('rejects invalid first amounts and keeps an edited sibling during a correction', async () => {
+    const { page, api, plan } = await setup();
+    page.state.updateExpenseEstimate('meals', '3 500,20');
+    page.state.updateExpenseEstimate('transfers', '-1');
+    await page.submit();
+    expect(api.replace).not.toHaveBeenCalled();
+    expect(page.errorField()).toBe('trip-expense-transfers');
+    page.state.updateExpenseEstimate('transfers', '0');
+    const expenseEstimates = { meals: '3500.20', transfers: '0.00' };
+    api.replace.mockReturnValue(of({ ...plan, revision: '3', expenseEstimates, knownUserEstimateSubtotal: '4000.20' }));
+    await page.submit();
+    expect(api.replace.mock.calls[0][2].expenseEstimates).toEqual(expenseEstimates);
+    page.state.updateExpenseEstimate('meals', '');
+    expect(page.state.buffer()?.expenseEstimates).toEqual({ meals: null, transfers: '0.00' });
+  });
+});
+
 describe('Manual stays on the Trips calendar', () => {
   it('shows checkout before check-in on the same date and preserves the applied list through corrections', async () => {
     const raw = {
