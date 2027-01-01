@@ -53,6 +53,10 @@
           "extractLicenses": false,
           "sourceMap": true
         },
+        "trips-rate-demo": {
+          "browser": "apps/web/src/main.trips-rate-demo.ts",
+          "outputHashing": "all"
+        },
         "trips-demo": {
           "optimization": false,
           "extractLicenses": false,

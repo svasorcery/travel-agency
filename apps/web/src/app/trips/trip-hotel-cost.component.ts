@@ -3,6 +3,8 @@ import {
   Component,
   computed,
   type ElementRef,
+  effect,
+  inject,
   input,
   linkedSignal,
   output,
@@ -10,6 +12,7 @@ import {
 } from '@angular/core';
 import { type TripWorkspacePlan, tripDecimal } from '@travel/api-client';
 import { compareHotelCost, type HotelCostDraft } from './trip-hotel-cost';
+import { readTripRates, TRIP_RATE_EXAMPLE, type TripRate, type TripRates } from './trip-hotel-rates';
 import { type MeetingCalendar, meetingJourneys } from './trip-meeting-journeys';
 import { displayAmount } from './trip-option-comparison';
 import { clock, minute } from './trip-walk-calendar';
@@ -55,7 +58,67 @@ export class TripHotelCostComponent {
       excludedBlockIds: [],
     };
   });
-  readonly costs = computed(() => compareHotelCost(this.prior(), this.plan(), this.draft()));
+  private readonly example = inject(TRIP_RATE_EXAMPLE, { optional: true });
+  readonly canInspect = computed(() => !!this.example && this.key() === 'moika' && this.plan().brief.adults === 2);
+  readonly preview = linkedSignal({
+    source: () => [this.key(), this.plan()],
+    computation: (): TripRates | null => null,
+  });
+  readonly rate = linkedSignal({
+    source: this.preview,
+    computation: (): TripRate | null => null,
+  });
+  readonly checkIn = linkedSignal(() => {
+    this.rate();
+    return '';
+  });
+  readonly mapped = computed(() => this.rate()?.entrance === this.key());
+  readonly timeIssue = computed(() => {
+    if (!this.rate()) return '';
+    if (!this.mapped()) return 'Вход не подтверждён. Можно сравнить только расходы.';
+    const time = this.checkIn();
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time))
+      return 'Укажите предполагаемое время заселения, чтобы проверить встречи.';
+    const prior = this.prior();
+    const earliest = minute(prior.flight.outbound.arrivesAt.slice(11, 16)) + prior.arrivalTransferMinutes;
+    if (minute(time) < earliest) return `По условиям поездки вы приедете в гостиницу только в ${clock(earliest)}.`;
+    if (minute(time) + 15 >= 1440) return 'Оформление не закончится в день заезда.';
+    return '';
+  });
+  constructor() {
+    effect((onCleanup) => {
+      const current = this.preview();
+      if (!current?.expiresAt) return;
+      const timer = setTimeout(() => this.expire(current), Math.max(0, current.expiresAt - Date.now()));
+      onCleanup(() => clearTimeout(timer));
+    });
+  }
+  private expire(current: TripRates) {
+    if (this.preview() === current)
+      this.preview.set({ choices: [], expiresAt: 0, message: 'Срок примера истёк. Откройте тарифы заново.' });
+  }
+  inspectRates() {
+    if (!this.example || !this.canInspect() || this.pending()) return;
+    this.preview.set(readTripRates(this.example(), this.plan().brief, Date.now()));
+  }
+  selectRate(rate: TripRate) {
+    const current = this.preview();
+    if (!current || this.pending() || !current.choices.includes(rate)) return;
+    if (Date.now() >= current.expiresAt) {
+      this.expire(current);
+      return;
+    }
+    this.rate.set(rate);
+  }
+  readonly costs = computed(() => {
+    const selected = this.rate();
+    const draft = this.draft();
+    return compareHotelCost(
+      this.prior(),
+      this.plan(),
+      selected ? { ...draft, mode: 'price', amount: selected.price ? tripDecimal(selected.price.total) : '' } : draft,
+    );
+  });
   readonly fixed = computed(() => this.meetings() === 'fixed');
   readonly outbound = linkedSignal(() => {
     this.key();
@@ -65,17 +128,20 @@ export class TripHotelCostComponent {
     this.key();
     return '';
   });
-  readonly rides = computed(() =>
-    this.fixed()
-      ? meetingJourneys(
-          this.calendar(),
-          this.hotel().days[1].result,
-          this.hotel().duration,
-          this.outbound(),
-          this.inbound(),
-        )
-      : null,
-  );
+  readonly rides = computed(() => {
+    if (this.timeIssue() || !(this.fixed() || (this.rate() && this.meetings() === 'move'))) return null;
+    const calendar = this.calendar();
+    const checked = this.rate()
+      ? { ...calendar, checkInAt: `${this.plan().brief.startDate}T${this.checkIn()}` }
+      : calendar;
+    return meetingJourneys(
+      checked,
+      this.hotel().days[1].result,
+      this.hotel().duration,
+      this.fixed() ? this.outbound() : '0',
+      this.fixed() ? this.inbound() : '0',
+    );
+  });
   changeMeetings(value: string) {
     if (this.fixed() !== (value === 'fixed')) {
       this.outbound.set('');
@@ -86,7 +152,7 @@ export class TripHotelCostComponent {
   }
   readonly walking = computed(() => this.hotel().walking - this.saved().walking);
   readonly impact = computed(() => {
-    if (this.meetings() !== 'move') return null;
+    if (this.meetings() !== 'move' || this.rate()) return null;
     const source = this.saved().days,
       target = this.hotel().days;
     const changes: string[] = [];

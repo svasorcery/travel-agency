@@ -774,7 +774,7 @@ async function verifyOwned(state, { ports = true } = {}) {
   return inventory;
 }
 
-async function build(state, daemon) {
+async function build(state, daemon, hotelRateDemo = false) {
   if (!['x86_64', 'amd64', 'aarch64', 'arm64'].includes(daemon.architecture))
     throw new Error('Unsupported local Docker architecture.');
   const rid = ['aarch64', 'arm64'].includes(daemon.architecture) ? 'linux-arm64' : 'linux-x64';
@@ -804,14 +804,16 @@ async function build(state, daemon) {
       { timeout: 1_200_000 },
     );
   }
-  process.stdout.write('Building ordinary Angular client assets.\n');
+  process.stdout.write(
+    hotelRateDemo ? 'Building fictional hotel rate inspection assets.\n' : 'Building ordinary Angular client assets.\n',
+  );
   await run(
     process.execPath,
     [
       await resolveLocalCli('nx'),
       'build',
       'web',
-      '--configuration=production',
+      hotelRateDemo ? '--configuration=trips-rate-demo' : '--configuration=production',
       `--outputPath=${path.join(state.stateDir, 'web-build')}`,
       '--skip-nx-cache',
     ],
@@ -1564,7 +1566,15 @@ async function status(state) {
   };
 }
 
-async function startFresh(mode, stateDir, profile = 'moscow', smallSubnets = false, optionCatalogue, decemberPackage) {
+async function startFresh(
+  mode,
+  stateDir,
+  profile = 'moscow',
+  smallSubnets = false,
+  optionCatalogue,
+  decemberPackage,
+  hotelRateDemo = false,
+) {
   await validateOwnedPath(stateDir);
   if (mode === 'demo' && path.basename(stateDir) !== 'demo')
     throw new Error('A fresh interactive demo must use the demo directory.');
@@ -1603,7 +1613,7 @@ async function startFresh(mode, stateDir, profile = 'moscow', smallSubnets = fal
   await mkdir(stateDir, { recursive: true, mode: 0o700 });
   await writeFile(path.join(stateDir, 'state.json'), json(state), { flag: 'wx', mode: 0o600 });
   await writeStackConfiguration(owned);
-  await build(owned, daemon);
+  await build(owned, daemon, hotelRateDemo);
   if (decemberPackage) await stageDecemberPackage(owned, decemberPackage);
   await run('dotnet', [
     path.join(stateDir, 'tool/Travel.Trips.LocalStack.dll'),
@@ -2203,7 +2213,14 @@ function inspectionControl() {
   };
 }
 
-async function e2e(profile = 'moscow', smallSubnets = false, optionCatalogue, inspect = false, decemberPackage) {
+async function e2e(
+  profile = 'moscow',
+  smallSubnets = false,
+  optionCatalogue,
+  inspect = false,
+  decemberPackage,
+  hotelRateDemo = false,
+) {
   const id = randomBytes(16).toString('hex');
   const stateDir = path.join(basePath(), `e2e-${id}`);
   const manualStaysRollback = profile === 'hotel-links' && process.env.TRIPS_STACK_MANUAL_STAYS_ROLLBACK === '1';
@@ -2216,6 +2233,7 @@ async function e2e(profile = 'moscow', smallSubnets = false, optionCatalogue, in
     ...(optionCatalogue && { optionCatalogue }),
     ...(smallSubnets ? { networkPrefixLength: 24 } : {}),
     ...(manualStaysRollback ? { manualStaysRollback: true } : {}),
+    ...(hotelRateDemo ? { hotelRateDemo: true } : {}),
     stages: {},
     source: {},
   };
@@ -2263,6 +2281,7 @@ async function e2e(profile = 'moscow', smallSubnets = false, optionCatalogue, in
           ? 'B'
           : optionCatalogue,
       decemberPackage,
+      hotelRateDemo,
     );
     receipt.stages.start = 'passed';
     if (state.windowsComparison) receipt.windowsComparison = true;
@@ -2406,6 +2425,13 @@ async function main(args) {
       throw new Error('--inspect requires e2e --profile spb-option or compare-spb-options.');
     rest.splice(inspectIndex, 1);
   }
+  const rateDemoIndex = rest.indexOf('--hotel-rate-demo');
+  const hotelRateDemo = rateDemoIndex >= 0;
+  if (hotelRateDemo) {
+    if (!inspect || profile !== 'compare-spb-options')
+      throw new Error('--hotel-rate-demo requires e2e --profile compare-spb-options --inspect.');
+    rest.splice(rateDemoIndex, 1);
+  }
   let savedMode;
   for (const [flag, target] of [
     ['--read-saved-only', 'history'],
@@ -2457,7 +2483,7 @@ async function main(args) {
       for (const version of inspect ? ['A'] : ['A', 'B']) await e2e(profile, smallSubnets, version, inspect);
     } else {
       const decemberPackage = profile === DECEMBER_PROFILE ? await readDecemberPackage(packageDirectory) : undefined;
-      await e2e(profile, smallSubnets, undefined, inspect, decemberPackage);
+      await e2e(profile, smallSubnets, undefined, inspect, decemberPackage, hotelRateDemo);
     }
     return;
   }

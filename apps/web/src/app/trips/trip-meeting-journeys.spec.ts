@@ -102,4 +102,16 @@ describe('Both meetings at the original hotel', () => {
     }
     expect(calculate('20', '20', [first, { ...second, end: '18:00' }])?.fits).toBe(false);
   });
+  it.each([
+    ['14:01', '14:15'],
+    ['14:45', '14:55'],
+  ])('rejects a timed entry during check-in or preparation at %s', (start, end) => {
+    const result = calculate('10', '20', [
+      first,
+      second,
+      { ...first, blockId: 'third', selected: false, walkAfter: false, start, end },
+    ]);
+    expect(result?.fits).toBe(false);
+    expect(result?.outward?.conflict).toBe(`${start}–${end}`);
+  });
 });

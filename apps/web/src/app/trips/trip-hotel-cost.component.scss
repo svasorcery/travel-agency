@@ -27,5 +27,14 @@ strong{font-size:1.3rem;white-space:nowrap}
 .budget,.impact{border-top:1px solid #b2d2c4;padding-top:.7rem}
 .budget{margin-top:.7rem}
 .warn{color:#91360c}
+.rates{padding:.75rem 1rem;margin-block:.7rem 1rem;background:#f2f7f5;border-left:3px solid #16715e}
+.rate-head,.rate-choices{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap}
+.rate-head{justify-content:space-between}
+.rate-choices{border:0;min-width:0;padding:0;margin:.5rem 0 0}
+.rate-choices legend{padding:0;margin-bottom:.35rem}
+.rate-head strong{font-size:1.04rem;white-space:normal}
+.rate-choices button[aria-pressed=true]{background:#07564b;color:white;border-color:#07564b}
+.terms{margin-top:.65rem;border-top:1px solid #b2d2c4}
+.terms p{margin-block:.35rem}
 @container trip-comparison (width < 46rem){.columns,.journeys{grid-template-columns:1fr}.journeys{gap:0}}
 @container trip-comparison (width < 29rem){.price{grid-template-columns:1fr}section{padding:.75rem} .result{padding:.6rem}}
