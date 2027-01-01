@@ -728,9 +728,17 @@ export class TripsStateService {
   }
   updateExpenseEstimate(kind: keyof TripWorkspaceExpenseEstimates, value: string): void {
     const draft = this.buffer();
-    if (draft?.expenseEstimates) {
-      this.edit({ ...draft, expenseEstimates: { ...draft.expenseEstimates, [kind]: value === '' ? null : value } });
-    }
+    const saved = this.baseline();
+    if (!draft || !saved) return;
+    const expenses = {
+      ...(draft.expenseEstimates ?? { meals: null, transfers: null }),
+      [kind]: value === '' ? null : value,
+    };
+    const next = { ...draft };
+    // Undoing a first edit restores omission. Clearing saved amounts requires explicit nulls.
+    if (!saved.expenseEstimates && expenses.meals === null && expenses.transfers === null) delete next.expenseEstimates;
+    else next.expenseEstimates = expenses;
+    this.edit(next);
   }
   removeBlock(blockId: string): void {
     const d = this.buffer();

@@ -399,3 +399,17 @@ Whole-trip estimates SHALL be private plan data outside the day's activities. Th
 
 - **WHEN** the traveler edits the estimates in the current workspace using a decimal comma or grouped digits and saves at the current revision
 - **THEN** the client submits exact canonical monetary amounts, the updated subtotal appears, and a fresh read returns the same saved amounts.
+
+### Requirement: Add the first estimates after saving a plan
+
+The saved plan editor SHALL offer meal and transfer inputs even when the current workspace omits expense estimates. Viewing empty fields SHALL preserve a clean draft and existing calendar totals.
+
+#### Scenario: Add one estimate
+- **WHEN** a traveler enters an amount for only one category and explicitly saves
+- **THEN** the ordinary revision-checked update includes that amount, preserves an unknown second category, and reopening shows the saved value. An explicit zero remains a known amount.
+
+#### Scenario: Undo first entry or erase a saved value
+- **WHEN** both newly entered amounts are cleared before saving a plan that had no estimates
+- **THEN** the original absence is restored and no update is needed for those fields.
+- **WHEN** a previously saved amount is cleared and saved
+- **THEN** the submitted object explicitly clears that category, preserves any other category, and the fields remain available for future entry.
