@@ -5,7 +5,7 @@
       <p class="eyebrow">Петербург · местное время</p>
       <h3 id="walk-compare-heading" #heading tabindex="-1">{{panel?'Откуда удобнее гулять?':'Когда погулять?'}}</h3>
     </div>
-    <fieldset class="modes" aria-label="Багаж всей группы">
+    <fieldset class="modes" aria-label="Багаж всей группы до заселения и после выезда">
       <button id="compare-storage" type="button" [attr.aria-pressed]="storage()" (click)="changeMode('estimate')">Со сдачей багажа</button>
       <button id="compare-carry" type="button" [attr.aria-pressed]="!storage()" (click)="changeMode('carry')">Без сдачи багажа</button>
     </fieldset>
@@ -15,10 +15,10 @@
   }
   @if(panel && locations(); as hotels){
     <div id="walk-locations">
-      <p class="summary">Арка Главного штаба → Певческий мост. От «Мойки 22» <strong>на {{hotels[1].walking-hotels[0].walking}} мин меньше ходьбы</strong>.</p>
-      <p class="meta">Время выхода, встречи и дорогу в аэропорт оставили как в вашем плане.
-        @if(storage()){Считаем, что вещи можно оставить бесплатно. Условия нужно уточнить.}
-        @else{Вещи остаются с вами.}
+      <p class="summary">Арка Главного штаба → Певческий мост. От «Мойки 22» <strong>на {{hotels[2].walking-hotels[0].walking}} мин меньше ходьбы</strong>, чем от вашей гостиницы.</p>
+      <p class="meta">Время выхода, встречи и трансферы оставили как в вашем плане. Вечером вещи в номере. До заселения и после выезда
+        @if(storage()){ предполагаем бесплатное хранение. Условия нужно уточнить.}
+        @else{ вещи остаются с вами.}
       </p>
       <div class="days">
         @for(hotel of hotels;track hotel.name){
@@ -27,14 +27,14 @@
             <span class="meta">{{hotel.address}}</span>
             <div class="interval"><strong>{{hotel.duration}} мин</strong><span>из них <b>{{hotel.walking}} мин пешком</b></span></div>
             <div class="legs">
-              <div><span>До Арки · {{hotel.toArch}} м</span><b>{{hotel.out}} мин</b></div>
+              <div><span>До Арки @if(hotel.toArch){ · {{hotel.toArch}} м}</span><b>{{hotel.out}} мин</b></div>
               <div><span>От Арки до моста</span><b>{{hotel.between}} мин</b></div>
-              <div><span>Обратно · {{hotel.fromBridge}} м</span><b>{{hotel.back}} мин</b></div>
+              <div><span>Обратно @if(hotel.fromBridge){ · {{hotel.fromBridge}} м}</span><b>{{hotel.back}} мин</b></div>
               <div><span>Осмотр двух мест</span><b>{{hotel.duration-hotel.walking}} мин</b></div>
             </div>
             @for(day of hotel.days;track $index){
               <div class="period">
-                <p class="eyebrow">{{$first?'Суббота · до заселения':'Воскресенье · после выезда'}}</p>
+                <p class="eyebrow">{{$first?'Суббота · до заселения':$last?'Воскресенье · после выезда':'Суббота · после встреч'}}</p>
                 @if(day.result;as r){
                   <div class="timing">
                     <b>{{clock(r.leave)}}–{{clock(r.end)}}</b>
@@ -44,7 +44,7 @@
                       @else{Не хватает {{-r.margin}} мин}
                     </span>
                   </div>
-                  <span class="meta">Вернуться {{r.label}}@if(!r.appointment){ в {{clock(r.deadline)}}}</span>
+                  <span class="meta">Вернуться {{r.label}}</span>
                 } @else {
                   <p class="warning">Нет расчёта. {{day.issue}}</p>
                 }
@@ -53,7 +53,8 @@
           </article>
         }
       </div>
-      <p class="meta">Сравниваем только путь от входа и обратно. Гостиница «{{prior().hotel.name}}» и цена поездки не меняются.</p>
+      <p class="meta">Сравниваем только путь от входа и обратно. Цены и наличие номеров не проверяли. Гостиница «{{prior().hotel.name}}» и цена поездки не меняются.</p>
+      <p class="meta">Проход вечером не подтверждён. У моста есть участок без освещения по карте.</p>
       <p class="meta">Расчёт пути · 45 м/мин · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>, 27.12.2026. Часы доступа не подтверждены.</p>
     </div>
   } @else {
@@ -61,18 +62,55 @@
     <p class="summary">В этом режиме нет подходящего времени выхода для сравнения гостиниц.</p>
   }
   @if(difference(); as diff){
-    <p class="summary">@if(diff.minutes){В {{diff.day}} до следующего дела останется <strong>на {{diff.minutes}} мин больше</strong>.} @else {После прогулки в оба дня остаётся одинаковый запас времени.} Встречи остаются на месте.</p>
+    <p class="summary">@if(diff.minutes){В {{diff.day}} {{diff.day==='субботу'?'до заселения':'после выезда'}} до следующего дела останется <strong>на {{diff.minutes}} мин больше</strong>, чем {{diff.day==='субботу'?'после выезда':'до заселения'}}.} @else {До заселения и после выезда одинаковый запас времени.} Встречи остаются на месте.</p>
   }
   @if(storage() && hasChoice()){
-    <p class="meta">Предварительный расчёт. Подтвердите бесплатное хранение для всей группы в выбранный день.</p>
+    <p class="meta">До заселения и после выезда предполагаем бесплатное хранение. Подтвердите его для всей группы в выбранный день.</p>
   } @else if(!storage()){
-    <p class="meta">Вещи остаются с вами. Время на сдачу и получение не требуется.</p>
+    <p class="meta">До заселения и после выезда вещи остаются с вами. Время на сдачу и получение не требуется.</p>
   }
   @if(locations()){
-    <button id="compare-locations" type="button" (click)="showLocations.set(true)">Сравнить расположение гостиниц</button>
+    <button id="compare-locations" type="button" (click)="showLocations.set(true)">А если жить ближе?</button>
   }
   <div class="days">
     @for(item of days();track $index;let i=$index){
+      @if(i===1){
+        @let plan=evening();
+        <article id="compare-evening" [class.problem]="!plan || plan.gap<0 || !reviewed()">
+          <p class="eyebrow">Суббота · {{dateLabel(prior().days[0].date)}}</p>
+          <h4>После встреч</h4>
+          @if(plan){
+            <div class="interval"><strong>{{clock(plan.leave)}}–{{clock(plan.back)}}</strong>
+              <span>{{plan.back-plan.leave}} мин с дорогой</span>
+            </div>
+            <div class="route">
+              @for(stop of plan.stops;track $index){
+                <div><b>{{stop.start}}–{{stop.end}}</b>{{stop.name}}</div>
+              }
+            </div>
+            <p class="gap" [class.late]="plan.gap<0">
+              @if(0 > plan.gap){Не хватает <strong>{{-plan.gap}} мин</strong>}
+              @else{<strong>{{plan.gap}} мин</strong> запаса}
+              до {{1200 > plan.deadline?'записи в ':''}}{{clock(plan.deadline)}}
+            </p>
+            <div class="details">
+              <div><b>{{clock(plan.leave-15)}}–{{clock(plan.leave)}}</b> Отдых</div>
+              <div>Вещи в номере. Воскресенье без изменений.</div>
+              @if(reviewed()){
+                <p class="warning">Проход вечером не подтверждён. У моста есть участок без освещения по карте. Проверьте перекрытия перед выходом.</p>
+              } @else {
+                <p class="warning">Этот путь не проверен для вечера. Сохранение недоступно.</p>
+              }
+            </div>
+            @if(reviewed() && plan.gap>=0){
+              <div class="choose"><button id="choose-evening" type="button" (click)="chooseEvening()">Выбрать вечер до 20:00</button></div>
+            }
+          } @else {
+            <strong class="warning">Не подходит</strong>
+            <p>{{comparison().evening?.issue || 'Нет расчёта вечерней прогулки.'}}</p>
+          }
+        </article>
+      }
       @let key=i===0?'morning':'checkout';
       @let label=i===0?'субботу':'воскресенье';
       <article [id]="'compare-'+key" [class.problem]="!item.walk">
@@ -109,7 +147,7 @@
                 <span>Гостиница подтвердила бесплатное хранение в {{label}} с {{clock(walk.from)}} до {{clock(walk.until)}}</span>
               </label>
             }
-            <button type="button" [id]="'choose-'+key" [disabled]="storage()&&!confirmed()[i]" (click)="choose(i)">Выбрать {{label}}</button>
+            <button type="button" [id]="'choose-'+key" [disabled]="storage()&&!confirmed()[i]" (click)="choose(i)">{{i===0?'Выбрать утро':'Перенести на воскресенье'}}</button>
           </div>
         } @else {
           <strong class="warning">Не подходит</strong>
@@ -133,7 +171,7 @@
   }
   <div class="actions">
     @if(panel){
-      <button id="locations-back" type="button" (click)="showLocations.set(false)">К выбору дня</button>
+      <button id="locations-back" type="button" (click)="showLocations.set(false)">К выбору времени</button>
     } @else {
       <button id="compare-back" type="button" (click)="backRequested.emit()">Другие варианты</button>
     }
